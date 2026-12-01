@@ -323,8 +323,8 @@
 }
 
 .tickets-grid {
-  grid-template-columns: 64px minmax(120px, 2fr) minmax(72px, .8fr) 76px minmax(82px, 1fr) minmax(145px, 1.5fr) 82px 84px 52px;
-  gap: 0 8px;
+  grid-template-columns: 64px minmax(180px, 2.2fr) minmax(90px, .85fr) 76px minmax(105px, 1.1fr) minmax(190px, 1.8fr) 86px 88px 58px;
+  gap: 0 10px;
 }
 
 .tickets-table {
@@ -339,9 +339,17 @@
   box-sizing: border-box;
 }
 
+.tickets-table-head {
+  padding-top: 14px;
+  padding-bottom: 14px;
+  letter-spacing: .01em;
+}
+
 .tickets-table-row {
   align-items: start;
-  min-height: 72px;
+  min-height: 78px;
+  padding-top: 15px;
+  padding-bottom: 15px;
 }
 
 .tickets-table-row:hover {
@@ -378,9 +386,11 @@
 }
 
 .tickets-table-cvit {
-  font-size: 12px;
+  font-size: 11px;
   color: var(--color-text-muted);
-  overflow-wrap: anywhere;
+  line-height: 1.45;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .tickets-table-severity,
@@ -402,9 +412,9 @@
 
 .tickets-table-ci .tickets-pipeline-status-label,
 .tickets-table-ci .tickets-deployment-target {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .tickets-table-ci .tickets-pipeline-status-actions {
@@ -424,10 +434,11 @@
 
 .tickets-table-ci .tickets-pipeline-error {
   display: -webkit-box;
-  max-height: 2.9em;
+  max-height: 4.35em;
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
+  line-height: 1.45;
 }
 
 .tickets-table-refs {
@@ -455,8 +466,8 @@
 
 @media (max-width: 1250px) {
   .tickets-grid {
-    grid-template-columns: 54px minmax(105px, 1.8fr) minmax(64px, .7fr) 70px minmax(70px, .9fr) minmax(120px, 1.4fr) 76px 74px 46px;
-    gap: 0 6px;
+    grid-template-columns: 54px minmax(140px, 1.8fr) minmax(75px, .8fr) 70px minmax(86px, 1fr) minmax(155px, 1.5fr) 76px 76px 48px;
+    gap: 0 7px;
     font-size: 11px;
   }
 }
