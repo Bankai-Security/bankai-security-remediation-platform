@@ -1,0 +1,5 @@
+/* Keep the branded loading mark still in a regular browser. Desktop retains
+   its existing animation because the Electron shell sets this root attribute. */
+:root:not([data-bankai-desktop]) .bankai-loading-mark {
+  animation: none;
+}
