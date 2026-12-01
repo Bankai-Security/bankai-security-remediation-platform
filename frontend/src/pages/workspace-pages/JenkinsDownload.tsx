@@ -92,6 +92,7 @@ declare global {
       resumeJenkinsJob: (jobUrl: string, buildUrl?: string | null) => Promise<JenkinsJobProgress>;
       findRecentJenkinsBuild: (jobUrl: string, since?: string | null) => Promise<{ url: string; timestamp: number } | null>;
       getJenkinsJobParameters: (url: string) => Promise<{ supported: boolean; reason: string | null; parameters: JenkinsParameterDefinition[] }>;
+      getJenkinsArtifact: (buildUrl: string, artifactPath: string) => Promise<string | null>;
       getJenkinsBuildLog: (url: string) => Promise<string>;
       cancelJenkinsJob: (url: string) => Promise<{ requested: boolean }>;
       onJenkinsJobProgress: (callback: (progress: JenkinsJobProgress) => void) => () => void;

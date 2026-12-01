@@ -132,6 +132,17 @@ async function getJenkinsJobParameters(credentials, jobUrl) {
   })).filter((item) => item.name && item.name.length <= 100);
   return { supported: true, reason: null, parameters };
 }
+async function getJenkinsArtifact(credentials, buildUrl, artifactPath) {
+  const build = validateJenkinsResourceUrl(credentials, buildUrl);
+  if (!/^artifacts\/[A-Za-z0-9._/-]{1,180}$/.test(artifactPath) || artifactPath.includes('..')) throw new Error('Choose a valid archived Jenkins artifact.');
+  const artifactUrl = `${build.toString().replace(/\/$/, '')}/artifact/${artifactPath.split('/').map(encodeURIComponent).join('/')}`;
+  const response = await jenkinsFetch(credentials, artifactUrl, { headers: { Accept: 'application/octet-stream' } });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`Could not read the Jenkins verification artifact (HTTP ${response.status}).`);
+  const body = await response.text();
+  if (body.length > 65536) throw new Error('The Jenkins verification report is too large.');
+  return body;
+}
 async function listJenkinsJobs(credentials, repo = null) {
   const jobs = await collectJenkinsJobs(credentials, async (url) => {
     const response = await jenkinsFetch(credentials, `${url.replace(/\/$/, '')}/api/json?tree=jobs[name,url,color,_class,properties[_class,branch[head[_class,name,id,number]]]],views[name,url,_class]`);
@@ -704,6 +715,12 @@ ipcMain.handle('bankai:jenkins-get-job-parameters', async (event, url) => {
   const credentials = await readJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins first.');
   return getJenkinsJobParameters(credentials, url);
+});
+ipcMain.handle('bankai:jenkins-get-artifact', async (event, buildUrl, artifactPath) => {
+  assertBankaiSender(event);
+  const credentials = await readJenkinsCredentials();
+  if (!credentials) throw new Error('Connect to Jenkins first.');
+  return getJenkinsArtifact(credentials, buildUrl, artifactPath);
 });
 app.setAsDefaultProtocolClient('bankai');
 app.on('second-instance', (_event, argv) => {

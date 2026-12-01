@@ -126,6 +126,8 @@ function DeploymentStatus({ ticket, projectId, onCancel }: { ticket: Ticket; pro
   return <span className="tickets-pipeline-status" title={ticket.cdError ?? label}>
     {ticket.cdRunUrl ? <a href={ticket.cdRunUrl} target="_blank" rel="noreferrer">{label}</a> : label}
     {ticket.cdTargetUrl && <a className="tickets-deployment-target" href={ticket.cdTargetUrl} target="_blank" rel="noreferrer">Open target</a>}
+    <span title={ticket.cdVerificationError ?? undefined}> · Verification {ticket.cdVerificationStatus === 'passed' ? 'passed' : ticket.cdVerificationStatus === 'failed' ? 'failed' : ticket.cdVerificationStatus === 'needs_review' ? 'needs review' : ticket.cdVerificationStatus === 'running' ? 'running' : 'not configured'}{ticket.cdVerificationEnvironment ? ` · ${ticket.cdVerificationEnvironment}` : ''}</span>
+    {ticket.cdVerificationError && <span className="tickets-pipeline-error">{ticket.cdVerificationError}</span>}
     {['failed', 'needs_review', 'cancelled'].includes(ticket.cdStatus) && <Link className="tickets-deployment-target" to={`/workspace/${projectId}/jenkins`}>Review Jenkins setup</Link>}
     {ticket.cdError && <span className="tickets-pipeline-error">{ticket.cdError}</span>}
     {ticket.cdStatus === 'running' && onCancel && ticket.cdRunUrl && <button className="tickets-pipeline-cancel" type="button" onClick={onCancel}>Stop deployment</button>}

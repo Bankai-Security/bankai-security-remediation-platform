@@ -571,6 +571,9 @@ export interface Ticket {
   ciRunUrl: string | null;
   ciError: string | null;
   cdStatus: "not_configured" | "queued" | "running" | "passed" | "failed" | "needs_review" | "cancelled";
+  cdVerificationStatus: "not_configured" | "queued" | "running" | "passed" | "failed" | "needs_review" | "cancelled";
+  cdVerificationEnvironment: string | null;
+  cdVerificationError: string | null;
   cdRunUrl: string | null;
   cdError: string | null;
   cdTargetUrl: string | null;
@@ -580,6 +583,7 @@ export interface Ticket {
 export interface JenkinsPipelineClaim {
   runId: string; ticketId: string; commitSha: string | null; branch: string; pullRequestNumber: number;
   retryCount: number; jobUrl: string; resume?: boolean; manualRetry?: boolean; buildUrl?: string | null; buildNumber?: number | null; buildSearchSince?: string | null;
+  deploymentStatus?: string | null; deploymentBuildUrl?: string | null; deploymentJobUrl?: string | null; verificationStatus?: string | null;
 }
 export function claimJenkinsPipeline(projectId: string, input: { deviceId: string; jobUrl: string }): Promise<JenkinsPipelineClaim | undefined> {
   return apiFetch(`/projects/${projectId}/pipeline/claim`, { method: "POST", body: JSON.stringify(input) });
@@ -598,9 +602,15 @@ export function reportJenkinsPipelineProgress(projectId: string, runId: string, 
 }
 export function reportJenkinsDeployment(projectId: string, runId: string, input: {
   deviceId: string; state: "running" | "passed" | "failed" | "needs_review" | "cancelled";
-  jobUrl?: string; buildUrl?: string; buildNumber?: number | null; targetUrl?: string | null; error?: string;
+  jobUrl?: string; buildUrl?: string; buildNumber?: number | null; targetUrl?: string | null; error?: string; verificationEnvironment?: string;
 }): Promise<{ cdStatus: string }> {
   return apiFetch(`/projects/${projectId}/pipeline/runs/${runId}/deployment`, { method: "POST", body: JSON.stringify(input) });
+}
+export function reportJenkinsDeploymentVerification(projectId: string, runId: string, input: {
+  deviceId: string; state: "running" | "passed" | "failed" | "needs_review";
+  environment: string; buildUrl: string; observedCommitSha?: string; checks?: Array<{ name: string; passed: boolean; detail?: string }>;
+}): Promise<{ verificationStatus: string }> {
+  return apiFetch(`/projects/${projectId}/pipeline/runs/${runId}/verification`, { method: "POST", body: JSON.stringify(input) });
 }
 export function cancelQueuedJenkinsPipeline(projectId: string, ticketId: string): Promise<{ cancelled: boolean }> {
   return apiFetch(`/projects/${projectId}/pipeline/tickets/${ticketId}/cancel`, { method: "POST" });
