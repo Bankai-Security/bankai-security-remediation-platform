@@ -237,6 +237,20 @@
   height: 11px;
 }
 
+.ldg-brand-mark,
+.ldg-brand-wordmark,
+.ldg-footer-wordmark {
+  filter: brightness(0);
+}
+
+@media (prefers-color-scheme: dark) {
+  .ldg-brand-mark,
+  .ldg-brand-wordmark,
+  .ldg-footer-wordmark {
+    filter: brightness(0) invert(1);
+  }
+}
+
 .ldg-nav-actions {
   display: flex;
   align-items: center;
