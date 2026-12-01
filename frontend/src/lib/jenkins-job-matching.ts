@@ -50,10 +50,22 @@ export function findPullRequestJob<T extends JenkinsJobCandidate>(jobs: T[], sel
   const selectedPrJob = jobs.find((job) => isExpectedName(job) && job.supportsPullRequests && sameJobUrl(job.url, selectedUrl));
   if (selectedPrJob) return selectedPrJob;
 
-  return jobs.find((job) => isJobNestedUnder(scope, job.url) && (
+  const prJob = jobs.find((job) => isJobNestedUnder(scope, job.url) && (
     (job.supportsPullRequests && (isExpectedName(job) || (job.branchName != null && expectedNames.has(job.branchName.toLowerCase()))))
     || isConventionalPullRequestName(job)
   ));
+  if (prJob) return prJob;
+
+  // Origin branch discovery can expose the PR head as remediation%2F...
+  // while the PR-number job is absent. Only use a direct job of this parent.
+  return jobs.find((job) => {
+    if (job.pullRequestNumber != null || !isJobNestedUnder(scope, job.url)) return false;
+    try {
+      const name = decodeURIComponent(job.name);
+      const child = new URL(job.url).pathname.slice(new URL(scope).pathname.replace(/\/+$/, "").length);
+      return /^\/job\/[^/]+\/?$/.test(child) && name.startsWith("remediation/") && expectedNames.has(name);
+    } catch { return false; }
+  });
 }
 
 // A saved selection may point to main or to a PR that Jenkins has since pruned.
