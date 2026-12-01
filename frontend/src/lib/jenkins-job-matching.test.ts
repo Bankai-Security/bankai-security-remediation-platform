@@ -61,5 +61,13 @@ describe("findPullRequestJob", () => {
     ];
     expect(findPullRequestJob(incompleteMetadataJobs, jobs[0]!.url, new Set(["pr-10"]), 10)).toBe(incompleteMetadataJobs[1]);
   });
+
+  it("matches the exact encoded remediation branch when Jenkins omits PR metadata", () => {
+    const branchJobs = [
+      jobs[0]!,
+      { name: "remediation%2Fbt-22-pyyaml", url: "http://localhost:8080/job/bankai-scan-fixtures/job/remediation%252Fbt-22-pyyaml/", supportsPullRequests: false },
+    ];
+    expect(findPullRequestJob(branchJobs, jobs[0]!.url, new Set(["pr-3", "remediation/bt-22-pyyaml"]), 3)).toBe(branchJobs[1]);
+  });
 });
 

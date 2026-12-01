@@ -50,6 +50,20 @@ export function findPullRequestJob<T extends JenkinsJobCandidate>(jobs: T[], sel
   const selectedPrJob = jobs.find((job) => isExpectedName(job) && job.supportsPullRequests && sameJobUrl(job.url, selectedUrl));
   if (selectedPrJob) return selectedPrJob;
 
+  // Jenkins can omit PullRequestSCMHead metadata for an origin branch that
+  // serves as the source branch of an open PR. The run's saved branch name is
+  // exact and unique within this multibranch parent, so it is safe to match it
+  // even when Jenkins does not classify the item as a PR.
+  const exactBranchJob = jobs.find((job) => isJobNestedUnder(scope, job.url) && (
+    isExpectedName(job)
+    || (job.branchName != null && expectedNames.has(job.branchName.toLowerCase()))
+    || (() => {
+      try { return expectedNames.has(decodeURIComponent(job.name).toLowerCase()); }
+      catch { return false; }
+    })()
+  ));
+  if (exactBranchJob) return exactBranchJob;
+
   const prJob = jobs.find((job) => isJobNestedUnder(scope, job.url) && (
     (job.supportsPullRequests && (isExpectedName(job) || (job.branchName != null && expectedNames.has(job.branchName.toLowerCase()))))
     || isConventionalPullRequestName(job)
