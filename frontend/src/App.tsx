@@ -16,7 +16,7 @@ function AppStart() {
   const { user, loading } = useCurrentUser();
   const location = useLocation();
   const isDesktopLaunch = new URLSearchParams(location.search).has('_bankaiDesktopLaunch');
-  if (!isDesktopLaunch) return <Suspense fallback={<BrandLoadingScreen />}><Landing /></Suspense>;
+  if (!isDesktopLaunch) return <Suspense fallback={null}><Landing /></Suspense>;
   if (loading) return <BrandLoadingScreen />;
   return <Navigate to={user ? '/projects' : '/login'} replace />;
 }
