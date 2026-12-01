@@ -323,18 +323,19 @@
 }
 
 .tickets-grid {
-  grid-template-columns: 84px minmax(240px, 2.2fr) minmax(90px, 0.8fr) 90px minmax(120px, 1fr) minmax(210px, 1.55fr) 100px 116px 76px;
-  gap: 0 12px;
+  grid-template-columns: 64px minmax(120px, 2fr) minmax(72px, .8fr) 76px minmax(82px, 1fr) minmax(145px, 1.5fr) 82px 84px 52px;
+  gap: 0 8px;
 }
 
 .tickets-table {
-  overflow-x: auto;
-  overflow-y: hidden;
+  width: 100%;
+  overflow: hidden;
 }
 
 .tickets-table-head,
 .tickets-table-row {
-  min-width: 1220px;
+  width: 100%;
+  min-width: 0;
   box-sizing: border-box;
 }
 
@@ -452,9 +453,10 @@
   margin: 0;
 }
 
-@media (max-width: 1100px) {
-  .tickets-table-head,
-  .tickets-table-row {
-    min-width: 1150px;
+@media (max-width: 1250px) {
+  .tickets-grid {
+    grid-template-columns: 54px minmax(105px, 1.8fr) minmax(64px, .7fr) 70px minmax(70px, .9fr) minmax(120px, 1.4fr) 76px 74px 46px;
+    gap: 0 6px;
+    font-size: 11px;
   }
 }
