@@ -25,6 +25,11 @@ if (!gotLock) app.quit();
 let mainWindow;
 let jenkinsBrowserView;
 const JENKINS_STORE = () => path.join(app.getPath('userData'), 'jenkins-connection.bin');
+app.on('browser-window-created', (_event, window) => {
+  window.webContents.on('dom-ready', () => {
+    if (window === mainWindow) window.webContents.executeJavaScript("document.documentElement.setAttribute('data-bankai-desktop', 'true')").catch(() => undefined);
+  });
+});
 
 function validateJenkinsUrl(value) {
   let url;
@@ -561,6 +566,9 @@ function createMainWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false },
   });
   hardenBankaiWindow(mainWindow);
+  mainWindow.webContents.on('dom-ready', () => {
+    mainWindow?.webContents.executeJavaScript("document.documentElement.setAttribute('data-bankai-desktop', 'true')").catch(() => undefined);
+  });
   const projectId = startupProject;
   const route = startupAuthResult ? desktopAuthRoute(startupAuthResult)
     : projectId && /^[\w-]+$/.test(projectId) ? `/workspace/${projectId}/jenkins` : '/';
@@ -650,7 +658,9 @@ ipcMain.handle('bankai:jenkins-browser-close', (event) => {
 });
 ipcMain.handle('bankai:open-external', (event, value) => {
   assertBankaiSender(event);
-  const url = new URL(value);
+  if (typeof value !== 'string' || value.length > 4096) throw new Error('Enter a valid link.');
+  let url;
+  try { url = new URL(value, WEB_ORIGIN); } catch { throw new Error('Enter a valid link.'); }
   const localHttp = isLocalDev && url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if ((url.protocol !== 'https:' && !localHttp) || url.username || url.password) throw new Error('Only HTTPS links or local development links can be opened externally.');
   return shell.openExternal(url.toString());

@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import BrandLoadingScreen from './components/BrandLoadingScreen';
 import { useCurrentUser } from './lib/auth-context';
+import './app-mode.css';
 import AccountSettings from './pages/AccountSettings';
 import DesktopAuthCallback from './pages/DesktopAuthCallback';
 
