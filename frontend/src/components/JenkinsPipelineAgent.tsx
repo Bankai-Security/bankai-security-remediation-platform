@@ -97,13 +97,19 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
         const run = await claimJenkinsPipeline(projectId, { deviceId: desktopId(), jobUrl: scope });
         if (!run) return;
         activeRun = run;
+        const expectedNames = new Set([`pr-${run.pullRequestNumber}`.toLowerCase(), `pr_${run.pullRequestNumber}`.toLowerCase(), `pr/${run.pullRequestNumber}`.toLowerCase(), run.branch.toLowerCase()]);
+        // Jenkins normally discovers the PR from GitHub's webhook. Reuse its
+        // exact job when it is already present; starting another multibranch
+        // scan first can temporarily hide branch jobs and needlessly delay
+        // verification (or hit the GitHub API limiter again).
+        let job = findPullRequestJob(jobs, scope, expectedNames, run.pullRequestNumber);
         let indexingSupported = false;
         let indexingResult: string | null = null;
         let indexingSummary: { rateLimitDelay: string | null; rateLimitDelayMs?: number; result: string | null } | null = null;
         // A retry with a persisted build should reconcile that build directly.
         // Other retries need fresh indexing so Jenkins can rediscover a missing
         // PR branch before Bankai looks for its job.
-        if (!run.buildUrl && desktop.scanJenkinsMultibranch) {
+        if (!job && !run.buildUrl && desktop.scanJenkinsMultibranch) {
           const scan = await desktop.scanJenkinsMultibranch(scope);
           if (desktop.getJenkinsMultibranchIndexingStatus) {
             // Jenkins may be sleeping for a long GitHub API quota window. Extend
@@ -148,12 +154,10 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
             }
           }
         }
-        const expectedNames = new Set([`pr-${run.pullRequestNumber}`.toLowerCase(), `pr_${run.pullRequestNumber}`.toLowerCase(), `pr/${run.pullRequestNumber}`.toLowerCase(), run.branch.toLowerCase()]);
-        let job: { name: string; url: string; color: string; supportsPullRequests?: boolean; pullRequestNumber?: number; branchName?: string } | undefined;
         for (let attempt = 0; attempt < 18 && !job; attempt += 1) {
           if (stopped || localStorage.getItem(`bankai-jenkins-choice:${projectId}`) !== "enabled") break;
-          const jobs = await desktop.listJenkinsJobs();
-          job = findPullRequestJob(jobs, scope, expectedNames, run.pullRequestNumber);
+          const refreshedJobs = await desktop.listJenkinsJobs();
+          job = findPullRequestJob(refreshedJobs, scope, expectedNames, run.pullRequestNumber);
           if (!job && attempt < 17) await new Promise((resolve) => window.setTimeout(resolve, 5_000));
         }
         if (stopped || localStorage.getItem(`bankai-jenkins-choice:${projectId}`) !== "enabled") {
