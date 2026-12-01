@@ -36,7 +36,7 @@ function inline(text: string): ReactNode[] {
   return result;
 }
 
-export default function MarkdownText({ children, className = '' }: { children: string; className?: string }) {
+export default function MarkdownText({ children, className = '', title }: { children: string; className?: string; title?: string }) {
   const lines = children.replace(/\r\n?/g, '\n').split('\n');
   const blocks: ReactNode[] = [];
   let index = 0;
@@ -83,5 +83,5 @@ export default function MarkdownText({ children, className = '' }: { children: s
     }
     blocks.push(<p key={`paragraph-${index}`}>{paragraph}</p>);
   }
-  return <div className={`markdown-text ${className}`.trim()}>{blocks}</div>;
+  return <div className={`markdown-text ${className}`.trim()} title={title}>{blocks}</div>;
 }

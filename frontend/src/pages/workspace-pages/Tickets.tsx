@@ -91,7 +91,16 @@ function canRetryJenkinsVerification(ticket: Ticket): boolean {
   return ['failed', 'needs_review'].includes(ticket.ciStatus ?? '') && ticket.githubPrState === 'open';
 }
 
-function PipelineStatus({ ticket, onCancel, onRetry, retrying = false }: { ticket: Ticket; onCancel?: () => void; onRetry?: () => void; retrying?: boolean }) {
+function StatusDetails({ message, compact = false }: { message: string | null | undefined; compact?: boolean }) {
+  if (!message) return null;
+  if (!compact) return <span className="tickets-pipeline-error">{message}</span>;
+  return <details className="tickets-status-details">
+    <summary>View details</summary>
+    <span className="tickets-pipeline-error">{message}</span>
+  </details>;
+}
+
+function PipelineStatus({ ticket, onCancel, onRetry, retrying = false, compact = false }: { ticket: Ticket; onCancel?: () => void; onRetry?: () => void; retrying?: boolean; compact?: boolean }) {
   if (!ticket.ciStatus) return null;
   const label = ticket.ciStatus === 'pending_setup' ? 'CI setup pending' : ticket.ciStatus === 'passed' ? 'CI passed' : ticket.ciStatus === 'failed' ? 'CI failed'
     : ticket.ciStatus === 'retrying' ? 'AI retrying' : ticket.ciStatus === 'needs_review' ? 'CI needs review'
@@ -112,11 +121,11 @@ function PipelineStatus({ ticket, onCancel, onRetry, retrying = false }: { ticke
       </span>
     </div>
     {reviewHint && <span className="tickets-pipeline-review-hint">{reviewHint}</span>}
-    {ticket.ciError && <span className="tickets-pipeline-error">{ticket.ciError}</span>}
+    <StatusDetails message={ticket.ciError} compact={compact} />
   </div>;
 }
 
-function DeploymentStatus({ ticket, projectId, onCancel }: { ticket: Ticket; projectId: string; onCancel?: () => void }) {
+function DeploymentStatus({ ticket, projectId, onCancel, compact = false }: { ticket: Ticket; projectId: string; onCancel?: () => void; compact?: boolean }) {
   if (ticket.cdStatus === 'not_configured') {
     return <span className="tickets-pipeline-status"><Link to={`/workspace/${projectId}/jenkins`}>CD not configured · Set up</Link></span>;
   }
@@ -127,9 +136,9 @@ function DeploymentStatus({ ticket, projectId, onCancel }: { ticket: Ticket; pro
     {ticket.cdRunUrl ? <a href={ticket.cdRunUrl} target="_blank" rel="noreferrer">{label}</a> : label}
     {ticket.cdTargetUrl && <a className="tickets-deployment-target" href={ticket.cdTargetUrl} target="_blank" rel="noreferrer">Open target</a>}
     <span title={ticket.cdVerificationError ?? undefined}> · Verification {ticket.cdVerificationStatus === 'passed' ? 'passed' : ticket.cdVerificationStatus === 'failed' ? 'failed' : ticket.cdVerificationStatus === 'needs_review' ? 'needs review' : ticket.cdVerificationStatus === 'running' ? 'running' : 'not configured'}{ticket.cdVerificationEnvironment ? ` · ${ticket.cdVerificationEnvironment}` : ''}</span>
-    {ticket.cdVerificationError && <span className="tickets-pipeline-error">{ticket.cdVerificationError}</span>}
+    <StatusDetails message={ticket.cdVerificationError} compact={compact} />
     {['failed', 'needs_review', 'cancelled'].includes(ticket.cdStatus) && <Link className="tickets-deployment-target" to={`/workspace/${projectId}/jenkins`}>Review Jenkins setup</Link>}
-    {ticket.cdError && <span className="tickets-pipeline-error">{ticket.cdError}</span>}
+    <StatusDetails message={ticket.cdError} compact={compact} />
     {ticket.cdStatus === 'running' && onCancel && ticket.cdRunUrl && <button className="tickets-pipeline-cancel" type="button" onClick={onCancel}>Stop deployment</button>}
   </span>;
 }
@@ -510,7 +519,7 @@ export default function Tickets() {
                   <div key={t.id} className="ws-table-row tickets-grid">
                     <span className="ws-mono tickets-table-key">{t.jiraIssueKey ?? t.key}</span>
                     <span className="tickets-table-title">
-                      <MarkdownText className="tickets-table-title-markdown">{t.title}</MarkdownText>
+                      <MarkdownText className="tickets-table-title-markdown" title={t.title}>{t.title}</MarkdownText>
                       <RemediationProgress ticket={t} compact />
                       <RemediationIssue ticket={t}
                         onRetry={editable && canRetryFix(t) ? () => void handleRetryFix(t.id) : undefined}
@@ -518,11 +527,11 @@ export default function Tickets() {
                     </span>
                     <span className="tickets-table-service">{t.service}</span>
                     <span className="tickets-table-severity"><span className={sevBadgeClass(t.severity)}>{t.severity}</span></span>
-                    <span className="ws-mono tickets-table-cvit">{t.findingExternalId ?? '—'}</span>
+                    <span className="ws-mono tickets-table-cvit" title={t.findingExternalId ?? undefined}>{t.findingExternalId ?? '—'}</span>
                     <span className="tickets-table-ci">
                       <PipelineStatus ticket={t} onCancel={editable && (t.ciStatus === 'queued' || t.ciStatus === 'retrying' || (t.ciStatus === 'running' && Boolean(t.ciRunUrl && window.bankaiDesktop))) ? () => void handleCancelPipeline(t.id) : undefined}
-                        onRetry={editable && verificationProvider === 'jenkins' && canRetryJenkinsVerification(t) ? () => void handleRetryJenkins(t.id) : undefined} retrying={retryingPipelineId === t.id} />
-                      <DeploymentStatus ticket={t} projectId={project?.id ?? ''} onCancel={editable && Boolean(window.bankaiDesktop) ? () => void handleStopDeployment(t.id) : undefined} />
+                        onRetry={editable && verificationProvider === 'jenkins' && canRetryJenkinsVerification(t) ? () => void handleRetryJenkins(t.id) : undefined} retrying={retryingPipelineId === t.id} compact />
+                      <DeploymentStatus ticket={t} projectId={project?.id ?? ''} onCancel={editable && Boolean(window.bankaiDesktop) ? () => void handleStopDeployment(t.id) : undefined} compact />
                     </span>
                     <span className="tickets-table-status"><span className="ws-dot-status" style={{ color: sc.color }}><span className="ws-dot" style={{ background: sc.dot }} />{t.status}</span></span>
                     <span className="ws-col-right tickets-table-due" style={{ color: t.overdue ? 'var(--color-error)' : 'var(--color-text-muted)' }}>
