@@ -7,6 +7,8 @@ type JenkinsParametersResult = { supported: boolean; reason: string | null; para
 
 export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId: string; jobs: JenkinsJob[] }) {
   const [enabled, setEnabled] = useState(false);
+  const [verifyAfterDeploy, setVerifyAfterDeploy] = useState(false);
+  const [environment, setEnvironment] = useState("");
   const [jobUrl, setJobUrl] = useState("");
   const [definitions, setDefinitions] = useState<JenkinsParametersResult | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
@@ -33,6 +35,8 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
 
   useEffect(() => {
     setEnabled(localStorage.getItem(`bankai-cd-enabled:${projectId}`) === "true");
+    setVerifyAfterDeploy(localStorage.getItem(`bankai-cd-verify:${projectId}`) === "true");
+    setEnvironment(localStorage.getItem(`bankai-cd-environment:${projectId}`) || "staging");
     const saved = localStorage.getItem(`bankai-cd-job:${projectId}`) || "";
     if (deployableJobs.some((job) => job.url === saved)) {
       setJobUrl(saved);
@@ -63,6 +67,16 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
       <div className="jenkinsfile-setup-heading"><div><span className="jenkinsfile-setup-eyebrow">Optional CD</span><h2>Deployment job</h2></div></div>
       <p className="jenkins-download-note">Choose an existing Jenkins job. That job defines the environment and deployment destination. Bankai starts it only after the remediation PR build passes. Keep Bankai Desktop open.</p>
       <label className="jenkins-deployment-enable"><input type="checkbox" checked={enabled} onChange={(event) => setChoice(event.target.checked)} /> Enable automatic deployment after passing checks</label>
+      {enabled && <div>
+        <label className="jenkins-deployment-enable"><input type="checkbox" checked={verifyAfterDeploy} onChange={(event) => {
+          setVerifyAfterDeploy(event.target.checked);
+          localStorage.setItem(`bankai-cd-verify:${projectId}`, String(event.target.checked));
+        }} /> Verify the deployed version and health</label>
+        {verifyAfterDeploy && <><label htmlFor="jenkins-cd-environment">Environment name</label><input id="jenkins-cd-environment" value={environment} maxLength={100} onChange={(event) => {
+          setEnvironment(event.target.value);
+          localStorage.setItem(`bankai-cd-environment:${projectId}`, event.target.value);
+        }} /><p className="jenkins-download-note">The Jenkins job must archive a verification report with the running commit and health check results. Bankai Desktop will submit that report after the deployment job finishes.</p></>}
+      </div>}
       {enabled && <>
         <label htmlFor="jenkins-deployment-job">Deployment job</label>
         <select id="jenkins-deployment-job" value={jobUrl} onChange={(event) => selectJob(event.target.value)} disabled={!deployableJobs.length || busy}>
