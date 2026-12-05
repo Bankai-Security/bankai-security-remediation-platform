@@ -67,22 +67,20 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
       <div className="jenkinsfile-setup-heading"><div><span className="jenkinsfile-setup-eyebrow">Optional CD</span><h2>Deployment job</h2></div></div>
       <p className="jenkins-download-note">Choose an existing Jenkins job. That job defines the environment and deployment destination. Bankai starts it only after the remediation PR build passes. Keep Bankai Desktop open.</p>
       <label className="jenkins-deployment-enable"><input type="checkbox" checked={enabled} onChange={(event) => setChoice(event.target.checked)} /> Enable automatic deployment after passing checks</label>
-      {enabled && <div>
+      {enabled && <div className="jenkins-deployment-options">
         <label className="jenkins-deployment-enable"><input type="checkbox" checked={verifyAfterDeploy} onChange={(event) => {
           setVerifyAfterDeploy(event.target.checked);
           localStorage.setItem(`bankai-cd-verify:${projectId}`, String(event.target.checked));
         }} /> Verify the deployed version and health</label>
-        {verifyAfterDeploy && <><label htmlFor="jenkins-cd-environment">Environment name</label><input id="jenkins-cd-environment" value={environment} maxLength={100} onChange={(event) => {
+        {verifyAfterDeploy && <div className="jenkins-deployment-field"><label htmlFor="jenkins-cd-environment">Environment name</label><input id="jenkins-cd-environment" value={environment} maxLength={100} onChange={(event) => {
           setEnvironment(event.target.value);
           localStorage.setItem(`bankai-cd-environment:${projectId}`, event.target.value);
-        }} /><p className="jenkins-download-note">The Jenkins job must archive a verification report with the running commit and health check results. Bankai Desktop will submit that report after the deployment job finishes.</p></>}
-      </div>}
-      {enabled && <>
-        <label htmlFor="jenkins-deployment-job">Deployment job</label>
+        }} /><p className="jenkins-download-note">Jenkins must archive a verification report with the running commit and health results. Bankai Desktop submits the report when the deployment finishes.</p></div>}
+        <div className="jenkins-deployment-field"><label htmlFor="jenkins-deployment-job">Deployment job</label>
         <select id="jenkins-deployment-job" value={jobUrl} onChange={(event) => selectJob(event.target.value)} disabled={!deployableJobs.length || busy}>
           <option value="">{deployableJobs.length ? "Choose an existing Jenkins job" : "No deployment jobs found"}</option>
           {deployableJobs.map((job) => <option key={job.url} value={job.url}>{job.name}</option>)}
-        </select>
+        </select></div>
         {busy && <p className="jenkins-download-note">Checking the job’s parameters…</p>}
         {definitions?.supported && definitions.parameters.length === 0 && <p className="jenkins-download-note">No parameters are required. The deployment destination and credentials remain configured in Jenkins.</p>}
         {definitions?.supported && definitions.parameters.map((parameter) => (
@@ -101,7 +99,7 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
         {error && <p className="jenkins-browser-error" role="alert">{error}</p>}
         {enabled && !jobUrl && <p className="jenkins-download-note">CD is not configured yet. Select a deployment job to enable it.</p>}
         {enabled && jobUrl && definitions?.supported && <p className="jenkins-download-note">Parameter values are saved on this computer only. Do not enter secrets here; store deployment credentials in Jenkins.</p>}
-      </>}
+      </div>}
     </section>
   );
 }
