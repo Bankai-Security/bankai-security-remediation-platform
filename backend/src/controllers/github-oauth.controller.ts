@@ -73,6 +73,18 @@ export function authorizeGithubAccount(req: Request, res: Response): void {
   res.redirect(buildAuthorizeUrl(state));
 }
 
+// API callers can request the provider URL without navigating the browser to
+// this protected endpoint. This lets the frontend refresh an expired session
+// and show a useful error instead of rendering a raw 401 JSON response.
+export function getGithubAuthorizationUrl(req: Request, res: Response): void {
+  const state = encodeState({
+    nonce: randomBytes(24).toString("hex"),
+    userId: req.user!.id,
+    issuedAt: Date.now(),
+  });
+  res.status(200).json({ authorizationUrl: buildAuthorizeUrl(state) });
+}
+
 // The callback is also a top-level browser navigation (GitHub redirecting
 // back), so — same as authorize — every path here ends in a redirect to the
 // frontend, never a raw JSON error response, which the browser would just

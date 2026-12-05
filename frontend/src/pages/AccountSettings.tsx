@@ -15,7 +15,7 @@ import {
   getGithubAccountStatus,
   getJiraAccountOAuthStatus,
   startJiraAccountOAuth,
-  githubAuthorizeUrl,
+  startGithubAccountOAuth,
   openOAuthUrl,
   listProjects,
   listTeams,
@@ -186,9 +186,10 @@ export default function AccountSettings() {
 
   const handleConnectGithubAccount = async () => {
     setGithubAccountBusy(true);
-    try { await openOAuthUrl(githubAuthorizeUrl()); }
-    catch { setGithubAccountBanner('error'); }
-    finally { setGithubAccountBusy(false); }
+    try {
+      const { authorizationUrl } = await startGithubAccountOAuth();
+      await openOAuthUrl(authorizationUrl);
+    } catch { setGithubAccountBanner('error'); setGithubAccountBusy(false); }
   };
 
   const handleDisconnectGithubAccount = async () => {
@@ -436,6 +437,7 @@ export default function AccountSettings() {
               Could not connect your GitHub account. Please try again.
             </div>
           )}
+          {githubAccountBusy && <div className="account-settings-hint" role="status" style={{ marginTop: 12 }}>Opening GitHub authorization…</div>}
 
           {githubAccount?.connected ? (
             <div className="new-project-actions" style={{ marginTop: 16 }}>
@@ -452,8 +454,8 @@ export default function AccountSettings() {
             </div>
           ) : (
             <div className="new-project-actions" style={{ marginTop: 16 }}>
-              <button type="button" className="new-project-create-btn" onClick={handleConnectGithubAccount}>
-                Connect GitHub account
+              <button type="button" className="new-project-create-btn" onClick={() => void handleConnectGithubAccount()} disabled={githubAccountBusy}>
+                {githubAccountBusy ? 'Opening GitHub…' : 'Connect GitHub account'}
               </button>
             </div>
           )}

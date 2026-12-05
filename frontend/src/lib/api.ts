@@ -416,9 +416,10 @@ export function listMyGithubRepos(): Promise<{ repos: GithubUserRepo[] }> {
   return apiFetch("/auth/github/repos", { method: "GET" });
 }
 
-// Authorization URL for connecting the GitHub account used by repo pickers.
-export function githubAuthorizeUrl(): string {
-  return `${API_BASE_URL}/api/auth/github/authorize`;
+// Fetch the authorization URL through apiFetch so expired sessions refresh
+// before the browser leaves Bankai for GitHub.
+export function startGithubAccountOAuth(): Promise<{ authorizationUrl: string }> {
+  return apiFetch("/auth/github/authorize-url", { method: "POST", body: JSON.stringify({}) });
 }
 
 // ---------------------------------------------------------------------

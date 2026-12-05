@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   authorizeGithubAccount,
   disconnectGithubAccount,
+  getGithubAuthorizationUrl,
   getGithubAccountStatus,
   githubAccountCallback,
   listMyGithubRepos,
@@ -16,6 +17,7 @@ import { requireAuth } from "../middleware/require-auth.js";
 export const githubOAuthRouter = Router();
 
 githubOAuthRouter.get("/authorize", requireAuth, authorizeGithubAccount);
+githubOAuthRouter.post("/authorize-url", requireAuth, getGithubAuthorizationUrl);
 githubOAuthRouter.get("/callback", githubAccountCallback);
 githubOAuthRouter.get("/status", requireAuth, getGithubAccountStatus);
 githubOAuthRouter.post("/disconnect", requireAuth, disconnectGithubAccount);

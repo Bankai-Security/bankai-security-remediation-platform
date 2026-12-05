@@ -17,7 +17,7 @@ import {
   getJiraOAuthProjects,
   getJiraOAuthSites,
   getGithubAccountStatus,
-  githubAuthorizeUrl,
+  startGithubAccountOAuth,
   openOAuthUrl,
   selectJiraOAuthProject,
   startJiraAccountOAuth,
@@ -559,11 +559,11 @@ export default function NewProject() {
                   Generate a{' '}
                   <a href="https://github.com/settings/tokens?type=beta" target="_blank" rel="noreferrer">personal access token</a>{' '}
                   with contents read/write access to the repo, or{' '}
-                  <a href={githubAuthorizeUrl()} onClick={(event) => {
-                    if (!window.bankaiDesktop) return;
-                    event.preventDefault();
-                    void openOAuthUrl(githubAuthorizeUrl()).catch(() => setGithubError('Could not open your browser for GitHub authorization.'));
-                  }}>connect your GitHub account</a> to pick from a list instead.
+                  <button type="button" className="new-project-cancel-link" onClick={() => {
+                    void startGithubAccountOAuth().then(({ authorizationUrl }) => openOAuthUrl(authorizationUrl)).catch((err) => {
+                      setGithubError(err instanceof ApiError ? err.message : 'Could not start GitHub authorization. Please try again.');
+                    });
+                  }}>connect your GitHub account</button> to pick from a list instead.
                 </div>
                 <div className="new-project-jira-grid">
                   <div className="new-project-field">
