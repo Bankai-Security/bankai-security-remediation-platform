@@ -259,6 +259,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
             }
             let values: Record<string, string> = {};
             try { values = JSON.parse(localStorage.getItem(`bankai-cd-parameters:${projectId}:${deploymentJobUrl}`) || "{}"); } catch { /* use Jenkins defaults */ }
+            values.BANKAI_COMMIT_SHA = run.commitSha;
             const verifyDeployment = localStorage.getItem(`bankai-cd-verify:${projectId}`) === "true";
             const environment = localStorage.getItem(`bankai-cd-environment:${projectId}`) || "staging";
             await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "running", jobUrl: deploymentJobUrl,

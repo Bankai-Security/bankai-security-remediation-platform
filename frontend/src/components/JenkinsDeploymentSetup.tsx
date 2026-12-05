@@ -83,7 +83,7 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
         </select></div>
         {busy && <p className="jenkins-download-note">Checking the job’s parameters…</p>}
         {definitions?.supported && definitions.parameters.length === 0 && <p className="jenkins-download-note">No parameters are required. The deployment destination and credentials remain configured in Jenkins.</p>}
-        {definitions?.supported && definitions.parameters.map((parameter) => (
+        {definitions?.supported && definitions.parameters.filter((parameter) => parameter.name !== "BANKAI_COMMIT_SHA").map((parameter) => (
           <div className="jenkins-deployment-parameter" key={parameter.name}>
             <label htmlFor={`jenkins-cd-param-${parameter.name}`}>{parameter.name}{parameter.defaultValue ? <span> · default: {parameter.defaultValue}</span> : null}</label>
             {parameter.description && <span className="jenkins-deployment-param-help">{parameter.description}</span>}
@@ -97,6 +97,7 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
         ))}
         {definitions && !definitions.supported && <p className="jenkins-browser-error" role="alert">{definitions.reason}</p>}
         {error && <p className="jenkins-browser-error" role="alert">{error}</p>}
+        {definitions?.supported && definitions.parameters.some((parameter) => parameter.name === "BANKAI_COMMIT_SHA") && <p className="jenkins-download-note">Bankai supplies the exact remediation PR commit to this parameter automatically.</p>}
         {enabled && !jobUrl && <p className="jenkins-download-note">CD is not configured yet. Select a deployment job to enable it.</p>}
         {enabled && jobUrl && definitions?.supported && <p className="jenkins-download-note">Parameter values are saved on this computer only. Do not enter secrets here; store deployment credentials in Jenkins.</p>}
       </div>}

@@ -459,9 +459,6 @@ export async function reportJenkinsDeploymentVerification(req: Request, res: Res
   if (run.verification_expected_environment?.toLowerCase() !== report.environment.toLowerCase()) {
     throw new HttpError(409, "The verification report does not match this deployment attempt, build, or configured environment.");
   }
-  if (run.deployment_status === "failed" && report.deploymentOutcome !== "passed") {
-    throw new HttpError(409, "Verification requires evidence that rollout completed before post-deployment checks started.");
-  }
   if (typeof req.body?.buildUrl !== "string" || !req.body.buildUrl.trim()) throw new HttpError(400, "A Jenkins deployment build URL is required.");
   const result = report.deploymentOutcome === "failed" ? "failed"
     : state === "failed" || report.checks.some((check: any) => !check.passed) ? "failed"
