@@ -129,7 +129,8 @@ function DeploymentStatus({ ticket, projectId, onCancel, compact = false }: { ti
   if (ticket.cdStatus === 'not_configured') {
     return <span className="tickets-pipeline-status"><Link to={`/workspace/${projectId}/jenkins`}>CD not configured · Set up</Link></span>;
   }
-  const label = ticket.cdStatus === 'passed' ? 'Deployment passed' : ticket.cdStatus === 'failed' ? 'Deployment failed'
+  const verificationFailureAfterDeploy = ticket.cdStatus === 'passed' && ticket.cdVerificationStatus === 'failed';
+  const label = verificationFailureAfterDeploy ? 'Deployed · Health check failed' : ticket.cdStatus === 'passed' ? 'Deployment passed' : ticket.cdStatus === 'failed' ? 'Deployment failed'
     : ticket.cdStatus === 'needs_review' ? 'Deployment needs review' : ticket.cdStatus === 'running' ? 'Deploying'
       : ticket.cdStatus === 'queued' ? 'Deployment queued' : 'Deployment cancelled';
   return <span className="tickets-pipeline-status" title={ticket.cdError ?? label}>

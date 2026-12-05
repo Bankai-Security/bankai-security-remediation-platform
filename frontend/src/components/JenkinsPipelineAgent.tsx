@@ -33,22 +33,26 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
     let activeDeploymentRunId: string | null = null;
     let activeDeploymentJobUrl: string | null = null;
     const terminalReports = new Set<string>();
-    const submitVerificationReport = async (runId: string, buildUrl: string, expectedEnvironment = localStorage.getItem(`bankai-cd-environment:${projectId}`) || "staging") => {
+    const submitVerificationReport = async (runId: string, buildUrl: string, expectedEnvironment = localStorage.getItem(`bankai-cd-environment:${projectId}`) || "staging", deploymentOutcome: "passed" | "failed" = "passed", deploymentCompletedAt = new Date().toISOString()) => {
       for (let attempt = 0; attempt < 6 && !stopped; attempt += 1) {
         try {
           const artifact = await desktop.getJenkinsArtifact(buildUrl, "bankai-verification.json");
           if (artifact) {
-            const report = JSON.parse(artifact) as { environment?: string; observedCommitSha?: string; checks?: Array<{ name: string; passed: boolean; detail?: string }> };
+            const report = JSON.parse(artifact) as { environment?: string; observedCommitSha?: string; deploymentOutcome?: "passed" | "failed"; deploymentCompletedAt?: string; checks?: Array<{ name: string; passed: boolean; detail?: string }> };
             const hasFailedCheck = (report.checks ?? []).some((check) => !check.passed);
-            await reportJenkinsDeploymentVerification(projectId, runId, { deviceId: desktopId(), state: hasFailedCheck ? "failed" : "passed",
-              environment: report.environment ?? expectedEnvironment, buildUrl, observedCommitSha: report.observedCommitSha, checks: report.checks ?? [] });
+            const outcome = report.deploymentOutcome ?? deploymentOutcome;
+            if (outcome === "passed") await reportJenkinsDeployment(projectId, runId, { deviceId: desktopId(), state: "passed", buildUrl,
+              verificationEnvironment: expectedEnvironment, error: undefined });
+            await reportJenkinsDeploymentVerification(projectId, runId, { deviceId: desktopId(), state: outcome === "failed" || hasFailedCheck ? "failed" : "passed",
+              environment: report.environment ?? expectedEnvironment, buildUrl, observedCommitSha: report.observedCommitSha, deploymentOutcome: outcome,
+              deploymentCompletedAt: report.deploymentCompletedAt ?? deploymentCompletedAt, checks: report.checks ?? [] });
             return;
           }
         } catch { /* Retry reading the same immutable build artifact. */ }
         await new Promise((resolve) => window.setTimeout(resolve, 5000));
       }
       await reportJenkinsDeploymentVerification(projectId, runId, { deviceId: desktopId(), state: "needs_review",
-        environment: expectedEnvironment, buildUrl, checks: [] }).catch(() => undefined);
+        environment: expectedEnvironment, buildUrl, deploymentOutcome, deploymentCompletedAt, checks: [] }).catch(() => undefined);
     };
     const unsubscribe = desktop.onJenkinsJobProgress((progress) => {
       if (!progress.buildUrl) return;
@@ -75,7 +79,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
             const state = progress.state === "success" ? "passed" : progress.state === "aborted" ? "cancelled" : "failed";
             await reportJenkinsDeployment(projectId, runId, { deviceId: desktopId(), state, buildUrl: progress.buildUrl,
               buildNumber: progress.number, error: state === "failed" ? "Jenkins deployment failed. Review its build output." : undefined });
-            if (state === "passed" && localStorage.getItem(`bankai-cd-verify:${projectId}`) === "true") await submitVerificationReport(runId, progress.buildUrl!);
+              if ((state === "passed" || state === "failed") && localStorage.getItem(`bankai-cd-verify:${projectId}`) === "true") await submitVerificationReport(runId, progress.buildUrl!, undefined, state, new Date().toISOString());
           })().catch(() => undefined);
         }
       }
@@ -265,7 +269,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
               const deploymentState = deployment.state === "success" ? "passed" : deployment.state === "aborted" ? "cancelled" : "failed";
               await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: deploymentState, buildUrl: deployment.buildUrl,
                 buildNumber: deployment.number, targetUrl: deployment.targetUrl, error: deploymentState === "failed" ? "Jenkins deployment failed. Review its build output." : undefined });
-              if (deploymentState === "passed" && verifyDeployment && deployment.buildUrl) await submitVerificationReport(run.runId, deployment.buildUrl, environment);
+              if ((deploymentState === "passed" || deploymentState === "failed") && verifyDeployment && deployment.buildUrl) await submitVerificationReport(run.runId, deployment.buildUrl, environment, deploymentState, new Date().toISOString());
             } catch (reason) {
               await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "needs_review",
                 error: recoveryMessage(reason) });

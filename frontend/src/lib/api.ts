@@ -609,7 +609,7 @@ export function reportJenkinsDeployment(projectId: string, runId: string, input:
 }
 export function reportJenkinsDeploymentVerification(projectId: string, runId: string, input: {
   deviceId: string; state: "running" | "passed" | "failed" | "needs_review";
-  environment: string; buildUrl: string; observedCommitSha?: string; checks?: Array<{ name: string; passed: boolean; detail?: string }>;
+  environment: string; buildUrl: string; observedCommitSha?: string; deploymentOutcome?: "passed" | "failed"; deploymentCompletedAt?: string; checks?: Array<{ name: string; passed: boolean; detail?: string }>;
 }): Promise<{ verificationStatus: string }> {
   return apiFetch(`/projects/${projectId}/pipeline/runs/${runId}/verification`, { method: "POST", body: JSON.stringify(input) });
 }

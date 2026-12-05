@@ -353,6 +353,8 @@ export async function reportJenkinsDeployment(req: Request, res: Response): Prom
     || !ticket.github_fix_commit_sha || ticket.github_fix_commit_sha.toLowerCase() !== run.commit_sha.toLowerCase()) {
     throw new HttpError(409, "Deployment is only available for the currently verified remediation pull request commit.");
   }
+  const verifiedRolloutCorrection = run.deployment_status === "failed" && state === "passed" && !!run.verification_expected_environment
+    && typeof buildUrl === "string" && run.deployment_build_url === buildUrl;
   if (run.deployment_status === state && state !== "running" && (!buildUrl || run.deployment_build_url === buildUrl)) {
     res.status(200).json({ cdStatus: state, duplicate: true }); return;
   }
@@ -384,7 +386,7 @@ export async function reportJenkinsDeployment(req: Request, res: Response): Prom
       deployment_started_at: new Date().toISOString() }).eq("id", run.id).is("deployment_status", null).select("id").maybeSingle();
     if (error) throw new HttpError(500, "Could not save the deployment recovery state.");
     if (!updated) throw new HttpError(409, "A deployment update was already recorded.");
-  } else if (run.deployment_status !== "running") throw new HttpError(409, "This deployment is not running.");
+  } else if (run.deployment_status !== "running" && !verifiedRolloutCorrection) throw new HttpError(409, "This deployment is not running.");
 
   let safeTargetUrl: string | null = null;
   if (targetUrl != null) {
@@ -425,11 +427,13 @@ export async function reportJenkinsDeployment(req: Request, res: Response): Prom
 
 export async function reportJenkinsDeploymentVerification(req: Request, res: Response): Promise<void> {
   requireRole(req.project!.myRole, ["owner", "admin", "editor"]);
-  const { deviceId, state, environment, observedCommitSha, checks } = req.body ?? {};
+  const { deviceId, state, environment, observedCommitSha, deploymentOutcome, deploymentCompletedAt, checks } = req.body ?? {};
   if (typeof deviceId !== "string" || !/^[\w.-]{8,100}$/.test(deviceId)
     || !["running", "passed", "failed", "needs_review"].includes(state)
     || typeof environment !== "string" || !environment.trim() || environment.length > 100
     || (observedCommitSha != null && (typeof observedCommitSha !== "string" || !/^[a-f0-9]{40}$/i.test(observedCommitSha)))
+    || (deploymentOutcome != null && !["passed", "failed"].includes(deploymentOutcome))
+    || (deploymentCompletedAt != null && (typeof deploymentCompletedAt !== "string" || Number.isNaN(Date.parse(deploymentCompletedAt))))
     || !Array.isArray(checks) || checks.length > 30
     || checks.some((check: any) => !check || typeof check.name !== "string" || !check.name.trim() || check.name.length > 120 || typeof check.passed !== "boolean"
       || (check.detail != null && (typeof check.detail !== "string" || check.detail.length > 1000)))) {
@@ -438,8 +442,10 @@ export async function reportJenkinsDeploymentVerification(req: Request, res: Res
   const { data: run, error } = await supabaseAdmin.from("pipeline_runs")
     .select("id,ticket_id,commit_sha,claimed_by,deployment_status,deployment_build_url,verification_status,verification_report,verification_expected_environment,verification_build_url,verification_device_id")
     .eq("id", req.params.runId).eq("project_id", req.project!.id).maybeSingle();
-  if (error || !run || !run.commit_sha || run.deployment_status !== "passed") throw new HttpError(409, "Verification requires a completed deployment for this pipeline run.");
+  if (error || !run || !run.commit_sha || !["passed", "failed"].includes(run.deployment_status ?? "")) throw new HttpError(409, "Verification requires a completed deployment for this pipeline run.");
   const report = { environment: environment.trim(), observedCommitSha: observedCommitSha?.toLowerCase() ?? null,
+    deploymentOutcome: deploymentOutcome === "failed" ? "failed" : "passed",
+    deploymentCompletedAt: typeof deploymentCompletedAt === "string" ? new Date(deploymentCompletedAt).toISOString() : null,
     checks: checks.map((check: any) => ({ name: check.name.trim(), passed: check.passed, ...(typeof check.detail === "string" ? { detail: redact(check.detail).slice(0, 500) } : {}) })) };
   let requestedBuildUrl: string;
   try {
@@ -453,8 +459,12 @@ export async function reportJenkinsDeploymentVerification(req: Request, res: Res
   if (run.verification_expected_environment?.toLowerCase() !== report.environment.toLowerCase()) {
     throw new HttpError(409, "The verification report does not match this deployment attempt, build, or configured environment.");
   }
+  if (run.deployment_status === "failed" && report.deploymentOutcome !== "passed") {
+    throw new HttpError(409, "Verification requires evidence that rollout completed before post-deployment checks started.");
+  }
   if (typeof req.body?.buildUrl !== "string" || !req.body.buildUrl.trim()) throw new HttpError(400, "A Jenkins deployment build URL is required.");
-  const result = state === "failed" || report.checks.some((check: any) => !check.passed) ? "failed"
+  const result = report.deploymentOutcome === "failed" ? "failed"
+    : state === "failed" || report.checks.some((check: any) => !check.passed) ? "failed"
     : state === "passed" && report.observedCommitSha?.toLowerCase() === run.commit_sha.toLowerCase()
     && report.checks.length > 0 && report.checks.every((check: any) => check.passed) ? "passed"
     : state === "running" ? "running" : "needs_review";
@@ -474,7 +484,8 @@ export async function reportJenkinsDeploymentVerification(req: Request, res: Res
   if (saveError) throw new HttpError(500, "Could not save the deployment verification report.");
   const { error: ticketError } = await supabaseAdmin.from("tickets").update({
     cd_verification_status: ticketResult, cd_verification_environment: report.environment,
-    cd_verification_error: result === "passed" ? null : result === "failed" ? "One or more deployment checks failed." : result === "needs_review" ? "The deployed commit or verification report could not be confirmed." : null,
+    cd_verification_error: result === "passed" ? null : result === "failed" ? report.deploymentOutcome === "failed" ? "Deployment did not complete successfully." : "Deployment completed, but one or more health checks failed."
+      : result === "needs_review" ? "The deployed commit or verification report could not be confirmed." : null,
   }).eq("id", run.ticket_id).eq("project_id", req.project!.id);
   if (ticketError) throw new HttpError(500, "Could not update the ticket verification status.");
   await publishJenkinsEvidence(req.project!.id, run.ticket_id);

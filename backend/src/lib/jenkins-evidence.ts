@@ -49,7 +49,7 @@ export async function publishJenkinsEvidence(projectId: string, ticketId: string
     if (!ticket || !github || !ticket.github_pr_number || ticket.github_pr_state !== "open") return;
 
     const { data: runs, error: runsError } = await supabaseAdmin.from("pipeline_runs")
-      .select("created_at,started_at,completed_at,commit_sha,conclusion,jenkins_build_url,html_url,jenkins_build_number,retry_count,deployment_status,deployment_job_url,deployment_build_url,deployment_build_number,deployment_target_url,deployment_started_at,deployment_completed_at,verification_status,verification_environment,verification_commit_sha,verification_report")
+      .select("created_at,started_at,completed_at,commit_sha,conclusion,jenkins_build_url,html_url,jenkins_build_number,retry_count,deployment_status,deployment_job_url,deployment_build_url,deployment_build_number,deployment_target_url,deployment_started_at,deployment_completed_at,verification_status,verification_environment,verification_commit_sha,verification_build_url,verification_report")
       .eq("ticket_id", ticketId).eq("project_id", projectId).order("created_at", { ascending: false }).limit(10);
     if (runsError) throw runsError;
     const latest = runs?.[0];
@@ -62,11 +62,14 @@ export async function publishJenkinsEvidence(projectId: string, ticketId: string
     const deploymentLink = safeLink(latest.deployment_build_number ? `Deployment #${latest.deployment_build_number}` : "Deployment job", latest.deployment_build_url ?? latest.deployment_job_url);
     const targetLink = safeLink("Open deployment target", latest.deployment_target_url);
     const retryCount = Math.max(0, ...((runs ?? []).map((run) => Number.isInteger(run.retry_count) ? run.retry_count : 0)));
+    const verificationChecks = Array.isArray((latest.verification_report as any)?.checks) ? (latest.verification_report as any).checks as Array<{ name?: string; passed?: boolean }> : [];
+    const failedCheckNames = verificationChecks.filter((check) => check.passed === false).map((check) => safeText(check.name)).slice(0, 5);
+    const verificationDeploymentOutcome = (latest.verification_report as any)?.deploymentOutcome;
     const manualAction = ticket.ci_status !== "passed"
       ? "Review the Jenkins result and pull request changes before deciding what to do next."
       : latest.deployment_status === "running" || latest.deployment_status === "queued"
         ? "Wait for deployment to finish, then review the pull request."
-        : latest.deployment_status === "failed" || latest.deployment_status === "needs_review"
+        : latest.deployment_status === "failed" || latest.deployment_status === "needs_review" || latest.verification_status === "failed" || latest.verification_status === "needs_review"
           ? "Review the deployment result and pull request changes; resolve any issue before merging."
           : "Review the pull request diff and checks, then merge manually if satisfied.";
 
@@ -79,10 +82,11 @@ export async function publishJenkinsEvidence(projectId: string, ticketId: string
       `- **Build started:** ${formatDate(latest.started_at)}`,
       `- **Build completed:** ${formatDate(latest.completed_at)}`,
       `- **AI remediation retries:** ${retryCount}`,
-      `- **Deployment:** ${deploymentStatus}${deploymentLink ? ` · ${deploymentLink}` : ""}${targetLink ? ` · ${targetLink}` : ""}`,
+      `- **Deployment:** ${latest.verification_status === "failed" && verificationDeploymentOutcome !== "failed" ? "Deployed · Health check failed" : deploymentStatus}${deploymentLink ? ` · ${deploymentLink}` : ""}${targetLink ? ` · ${targetLink}` : ""}`,
       `- **Deployment started:** ${formatDate(latest.deployment_started_at)}`,
       `- **Deployment completed:** ${formatDate(latest.deployment_completed_at)}`,
-      `- **Deployment verification:** ${verificationStatus}${latest.verification_environment ? ` · ${safeText(latest.verification_environment)}` : ""}${latest.verification_commit_sha ? ` · commit \`${safeText(latest.verification_commit_sha)}\`` : ""}`,
+      `- **Deployment verification:** ${verificationStatus}${latest.verification_environment ? ` · ${safeText(latest.verification_environment)}` : ""}${latest.verification_commit_sha ? ` · commit \`${safeText(latest.verification_commit_sha)}\`` : ""}${latest.verification_build_url ? ` · ${safeLink("Jenkins report", latest.verification_build_url)}` : ""}`,
+      ...(failedCheckNames.length ? [`- **Failed checks:** ${failedCheckNames.join(", ")}`] : []),
       "",
       `**Next step:** ${manualAction}`,
       "",
