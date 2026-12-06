@@ -147,7 +147,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
               const delay = indexingSummary?.rateLimitDelay;
               await finishJenkinsPipeline(projectId, run.runId, { deviceId: desktopId(), state: "needs_review",
                 failureLog: delay
-                  ? `Jenkins has not completed pull request discovery. Its GitHub API limiter delayed requests by ${delay}. Bankai waited 15 minutes and found no PR build. Check the indexing log in Jenkins; adding GitHub API credentials to the Jenkins GitHub Branch Source can prevent anonymous API throttling.`
+                  ? `Jenkins GitHub API rate limit delayed pull request discovery by ${delay}. Bankai waited 15 minutes and found no PR build. In Bankai Desktop → Jenkins, create a GitHub App credential in Jenkins, enter its credential ID under GitHub branch discovery, and choose Save credential and rescan. Then retry CI verification. Avoid repeated scans until authenticated discovery is configured.`
                   : "Jenkins has not completed pull request discovery. Bankai waited 15 minutes without seeing this scan finish. Check the multibranch indexing log in Jenkins for source permissions, API throttling, or a missing pull request discovery trait, then retry verification." });
               return;
             }
@@ -171,7 +171,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
         if (!job) {
           await finishJenkinsPipeline(projectId, run.runId, { deviceId: desktopId(), state: "needs_review",
             failureLog: indexingSummary?.rateLimitDelay
-              ? `Jenkins completed branch discovery, but did not expose a PR job for PR #${run.pullRequestNumber}. Its GitHub API limiter delayed requests by ${indexingSummary.rateLimitDelay}. Check the indexing log and Jenkins GitHub Branch Source credentials; Bankai did not start a build.`
+              ? `Jenkins GitHub API rate limit delayed branch discovery by ${indexingSummary.rateLimitDelay}, and Jenkins did not expose a job for PR #${run.pullRequestNumber}. In Bankai Desktop → Jenkins, configure a GitHub App credential ID under GitHub branch discovery and choose Save credential and rescan. Then retry CI verification. Bankai did not start a build.`
               : `Jenkins completed branch discovery but did not expose a job for PR #${run.pullRequestNumber}. Bankai checked the selected multibranch job. Check its indexing log for GitHub API throttling or source configuration errors; Bankai did not start a build.` });
           return;
         }

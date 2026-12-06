@@ -152,6 +152,11 @@
 .jenkins-connected-row strong { color: var(--color-text); font-size: 14px; }
 .jenkins-connected-row span { overflow: hidden; color: var(--color-text-faint); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .jenkins-connected-row .jenkins-connected-actions { flex-direction: row; align-items: center; gap: 4px; }
+.jenkins-branch-source-credentials { margin: 0 0 22px; padding: 15px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface-alt); }
+.jenkins-branch-source-credentials h3 { margin: 0 0 8px; color: var(--color-text); font-size: 14px; }
+.jenkins-branch-source-credentials p { margin: 0 0 12px; }
+.jenkins-branch-source-credentials input { width: 100%; box-sizing: border-box; }
+.jenkins-branch-source-credentials .jenkins-text-button { margin-top: 2px; }
 .jenkins-text-button { padding: 7px 9px; border: 0; background: transparent; color: var(--color-blue); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 .jenkins-text-button:disabled { opacity: .5; cursor: wait; }
 .jenkins-job-picker { position: relative; z-index: 2; width: 100%; margin-bottom: 14px; }

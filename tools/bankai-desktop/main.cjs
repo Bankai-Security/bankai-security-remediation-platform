@@ -272,12 +272,47 @@ async function getJenkinsMultibranchIndexingStatus(credentials, jobUrl, scan = {
 }
 async function setupRepositoryMultibranchPipeline(credentials, repo) {
   const pipeline = await createRepositoryMultibranchPipeline(credentials, repo);
-  await scanJenkinsMultibranchPipeline(credentials, pipeline.url);
+  // Creating a new multibranch source needs an initial index. Re-opening the
+  // Jenkins page should only read the existing job list; repeatedly indexing
+  // every project on page load consumes GitHub API quota.
+  if (pipeline.created) await scanJenkinsMultibranchPipeline(credentials, pipeline.url);
   const jobs = await listJenkinsJobs(credentials, repo);
   if (!jobs.some((job) => job.url.replace(/\/$/, '') === pipeline.url.replace(/\/$/, ''))) {
     jobs.unshift({ name: pipeline.name, url: pipeline.url, color: 'notbuilt', supportsPullRequests: true });
   }
   return { pipeline, jobs };
+}
+async function configureJenkinsGithubBranchCredential(credentials, repo, credentialId) {
+  const { name, owner, repository } = repositoryName(repo);
+  const id = String(credentialId || '').trim();
+  if (!id || id.length > 128 || !/^[A-Za-z0-9_.-]+$/.test(id)) {
+    throw new Error('Enter the ID of a GitHub credential already stored in Jenkins.');
+  }
+  const jobsResponse = await jenkinsFetch(credentials, jenkinsApiUrl(credentials.url, 'api/json?tree=jobs[name,url,_class]'));
+  if (!jobsResponse.ok) throw new Error(`Could not find the Bankai repository pipeline (HTTP ${jobsResponse.status}).`);
+  const jobs = (await jobsResponse.json()).jobs || [];
+  const job = jobs.find((item) => item.name === name && String(item._class || '').toLowerCase().includes('multibranch'));
+  if (!job?.url) throw new Error(`Create or refresh the Bankai multibranch pipeline for ${owner}/${repository} first.`);
+  const target = validateJenkinsResourceUrl(credentials, `${String(job.url).replace(/\/$/, '')}/config.xml`);
+  const configResponse = await jenkinsFetch(credentials, target.toString(), { headers: { Accept: 'application/xml' } });
+  if (!configResponse.ok) throw new Error(`Could not read the Bankai pipeline configuration (HTTP ${configResponse.status}).`);
+  const xml = await configResponse.text();
+  const sourceMatch = xml.match(/<source\b(?=[^>]*org\.jenkinsci\.plugins\.github_branch_source\.GitHubSCMSource)[^>]*>[\s\S]*?<\/source>/);
+  if (!sourceMatch || !sourceMatch[0].includes(`<repoOwner>${owner}</repoOwner>`) || !sourceMatch[0].includes(`<repository>${repository}</repository>`)) {
+    throw new Error('The selected Jenkins job is not Bankai’s GitHub source for this repository.');
+  }
+  const updatedSource = sourceMatch[0]
+    .replace(/<credentialsId>[\s\S]*?<\/credentialsId>/, '')
+    .replace(`<repository>${repository}</repository>`, `<repository>${repository}</repository><credentialsId>${id}</credentialsId>`);
+  const updatedXml = xml.replace(sourceMatch[0], updatedSource);
+  const crumbResponse = await jenkinsFetch(credentials, jenkinsApiUrl(credentials.url, 'crumbIssuer/api/json'));
+  const crumb = crumbResponse.ok ? await crumbResponse.json() : null;
+  const save = await jenkinsFetch(credentials, target.toString(), {
+    method: 'POST', headers: { ...jenkinsCrumbHeaders(crumb), 'Content-Type': 'application/xml' }, body: updatedXml,
+  });
+  if (![200, 201, 302, 303].includes(save.status)) throw new Error(`Jenkins could not save the GitHub Branch Source credential (HTTP ${save.status}).`);
+  const scan = await scanJenkinsMultibranchPipeline(credentials, job.url);
+  return { credentialId: id, scan };
 }
 async function getJenkinsCheckedOutCommit(credentials, buildUrl) {
   const target = validateJenkinsResourceUrl(credentials, buildUrl);
@@ -691,6 +726,12 @@ ipcMain.handle('bankai:jenkins-ensure-pipeline', async (event, repo) => {
   if (!credentials) throw new Error('Connect to Jenkins first.');
   const { pipeline, jobs } = await setupRepositoryMultibranchPipeline(credentials, repo);
   return { pipeline, jobs };
+});
+ipcMain.handle('bankai:jenkins-configure-github-credential', async (event, repo, credentialId) => {
+  assertBankaiSender(event);
+  const credentials = await readJenkinsCredentials();
+  if (!credentials) throw new Error('Connect to Jenkins first.');
+  return configureJenkinsGithubBranchCredential(credentials, repo, credentialId);
 });
 ipcMain.handle('bankai:jenkins-scan-multibranch', async (event, jobUrl) => {
   assertBankaiSender(event);

@@ -127,6 +127,21 @@ function PipelineStatus({ ticket, onCancel, onRetry, retrying = false, compact =
 
 function DeploymentStatus({ ticket, projectId, onCancel, compact = false }: { ticket: Ticket; projectId: string; onCancel?: () => void; compact?: boolean }) {
   if (ticket.cdStatus === 'not_configured') {
+    let cdEnabled = false;
+    let deploymentJob = '';
+    try {
+      cdEnabled = localStorage.getItem(`bankai-cd-enabled:${projectId}`) === 'true';
+      deploymentJob = localStorage.getItem(`bankai-cd-job:${projectId}`) || '';
+    } catch { /* Treat unavailable local settings as not configured. */ }
+    if (cdEnabled && deploymentJob) {
+      const waitingForCi = ticket.ciStatus !== 'passed';
+      return <span className="tickets-pipeline-status">
+        CD configured · {waitingForCi ? 'waiting for CI to pass' : 'starts after CI passes'}
+        {ticket.cdVerificationStatus !== 'not_configured' && ` · verification ${ticket.cdVerificationStatus}`}
+        {' · '}<Link to={`/workspace/${projectId}/jenkins`}>CD settings</Link>
+      </span>;
+    }
+    if (cdEnabled) return <span className="tickets-pipeline-status"><Link to={`/workspace/${projectId}/jenkins`}>CD setup incomplete · choose a deployment job</Link></span>;
     return <span className="tickets-pipeline-status"><Link to={`/workspace/${projectId}/jenkins`}>CD not configured · Set up</Link></span>;
   }
   const verificationFailureAfterDeploy = ticket.cdStatus === 'passed' && ticket.cdVerificationStatus === 'failed';

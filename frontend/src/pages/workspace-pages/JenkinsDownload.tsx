@@ -84,6 +84,7 @@ declare global {
       getJenkinsConnection: () => Promise<JenkinsConnection>;
       connectJenkins: (input: { url: string; username: string; apiToken: string; repo: string }) => Promise<JenkinsConnection & { jobs: JenkinsJob[]; pipeline: { name: string; url: string; created: boolean } }>;
       ensureJenkinsPipeline: (repo: string) => Promise<{ jobs: JenkinsJob[]; pipeline: { name: string; url: string; created: boolean } }>;
+      configureJenkinsGithubCredential: (repo: string, credentialId: string) => Promise<{ credentialId: string; scan: { startedAt: number; previousTimestamp: number | string | null } }>;
       scanJenkinsMultibranch: (jobUrl: string) => Promise<{ startedAt: number; previousTimestamp: number | string | null }>;
       getJenkinsMultibranchIndexingStatus: (jobUrl: string, scan: { startedAt: number; previousTimestamp: number | string | null }, includeLog?: boolean) => Promise<{ supported: boolean; current: boolean; building: boolean; result: string | null; timestamp: number | string | null; summary: { rateLimitDelay: string | null; rateLimitDelayMs?: number; result: string | null } | null }>;
       listJenkinsJobs: (repo?: string) => Promise<JenkinsJob[]>;
@@ -111,6 +112,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
   const [deploymentJobs, setDeploymentJobs] = useState<JenkinsJob[]>([]);
   const [selectedJob, setSelectedJob] = useState('');
   const [selectedJobSupportsPr, setSelectedJobSupportsPr] = useState(false);
+  const [githubCredentialId, setGithubCredentialId] = useState(() => localStorage.getItem(`bankai-jenkins-github-credential:${projectId}`) || '');
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -326,6 +328,21 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
     catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(false); }
   };
+  const saveGithubBranchSourceCredential = async () => {
+    if (!api) return;
+    setBusy(true); setError(null); setMessage(null);
+    try {
+      const github = await getGithubConnection(projectId);
+      if (!github.connected || !github.repo) throw new Error('Connect a GitHub repository to this project before configuring branch discovery.');
+      const result = await api.configureJenkinsGithubCredential(github.repo, githubCredentialId.trim());
+      localStorage.setItem(`bankai-jenkins-github-credential:${projectId}`, result.credentialId);
+      const discovered = await api.listJenkinsJobs(github.repo);
+      setJobs(discovered);
+      setDeploymentJobs(discovered.filter((job) => !job.supportsPullRequests));
+      setMessage(`Saved Jenkins credential ${result.credentialId} for ${github.repo} and started a repository rescan.`);
+    } catch (reason) { setError(errorMessage(reason)); }
+    finally { setBusy(false); }
+  };
   const disconnect = async () => {
     if (!api) return;
     setBusy(true); setError(null);
@@ -461,6 +478,13 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
             <button className="jenkins-download-cta" type="submit" disabled={busy}>{busy ? 'Connecting…' : 'Connect and find jobs'}</button>
           </form> : <>
             <div className="jenkins-connected-row"><div><strong>Connected to Jenkins</strong><span>{connection.url} · {connection.username}</span></div><div className="jenkins-connected-actions"><button className="jenkins-text-button" type="button" onClick={() => void openJenkinsDashboard()}>Open Jenkins</button><button className="jenkins-text-button" type="button" onClick={() => void disconnect()} disabled={busy}>Disconnect</button></div></div>
+            <section className="jenkins-branch-source-credentials" aria-label="GitHub branch discovery authentication">
+              <h3>GitHub branch discovery</h3>
+              <p className="jenkins-download-note">Anonymous GitHub API requests are rate-limited. Create a GitHub App credential in Jenkins, then enter its credential ID here. Bankai sends only the ID; the credential secret stays in Jenkins.</p>
+              <label htmlFor="jenkins-github-credential-id">Jenkins credential ID</label>
+              <input id="jenkins-github-credential-id" value={githubCredentialId} onChange={(event) => setGithubCredentialId(event.target.value)} maxLength={128} placeholder="github-branch-source" />
+              <button className="jenkins-text-button" type="button" onClick={() => void saveGithubBranchSourceCredential()} disabled={busy || !githubCredentialId.trim()}>{busy ? 'Saving and rescanning…' : 'Save credential and rescan'}</button>
+            </section>
             <label htmlFor="jenkins-job-trigger">Build job</label>
             <JenkinsJobPicker jobs={jobs} value={selectedJob} onChange={chooseJob} disabled={!jobs.length || busy} />
             <div className="jenkins-job-actions">
