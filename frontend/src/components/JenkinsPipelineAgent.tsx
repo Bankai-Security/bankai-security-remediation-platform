@@ -257,6 +257,10 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
               await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "needs_review", error: jobParameters.reason ?? "The selected Jenkins deployment job is no longer available." });
               return;
             }
+            if (!run.commitSha) {
+              await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "needs_review", error: "Bankai could not confirm the remediation commit to deploy. Review the pull request before retrying." });
+              return;
+            }
             let values: Record<string, string> = {};
             try { values = JSON.parse(localStorage.getItem(`bankai-cd-parameters:${projectId}:${deploymentJobUrl}`) || "{}"); } catch { /* use Jenkins defaults */ }
             values.BANKAI_COMMIT_SHA = run.commitSha;

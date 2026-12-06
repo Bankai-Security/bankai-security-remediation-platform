@@ -445,6 +445,14 @@ export default function AccountSettings() {
               <button
                 type="button"
                 className="new-project-create-btn"
+                onClick={() => void handleConnectGithubAccount()}
+                disabled={githubAccountBusy}
+              >
+                {githubAccountBusy ? 'Opening GitHub…' : 'Reconnect GitHub'}
+              </button>
+              <button
+                type="button"
+                className="new-project-create-btn"
                 style={{ background: 'var(--color-red)' }}
                 onClick={() => void handleDisconnectGithubAccount()}
                 disabled={githubAccountBusy}

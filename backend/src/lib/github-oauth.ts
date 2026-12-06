@@ -67,7 +67,7 @@ export async function getAuthenticatedGithubUser(token: string): Promise<GithubA
   });
 
   if (res.status === 401) {
-    throw new GithubApiError("This GitHub authorization is no longer valid.", 401);
+    throw new GithubApiError("Your GitHub account authorization expired or was revoked. Reconnect GitHub in Account Settings, then retry.", 401);
   }
   if (!res.ok) {
     throw new GithubApiError(`Could not read the authenticated GitHub user (status ${res.status}).`, res.status);
@@ -105,7 +105,7 @@ export async function listAuthenticatedUserRepos(token: string): Promise<GithubU
     });
 
     if (res.status === 401) {
-      throw new GithubApiError("This GitHub authorization is no longer valid.", 401);
+      throw new GithubApiError("Your GitHub account authorization expired or was revoked. Reconnect GitHub in Account Settings, then retry.", 401);
     }
     if (!res.ok) {
       throw new GithubApiError(`Could not list GitHub repositories (status ${res.status}).`, res.status);

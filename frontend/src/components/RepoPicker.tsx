@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { ApiError, listMyGithubRepos, type GithubUserRepo } from '../lib/api';
 import './RepoPicker.css';
 
@@ -39,7 +40,11 @@ export default function RepoPicker({ onSelect, selectedFullName }: RepoPickerPro
   }, [repos, query]);
 
   if (error) {
-    return <div className="repo-picker-error">{error}</div>;
+    const authorizationExpired = error.toLowerCase().includes('github account authorization');
+    return <div className="repo-picker-error">
+      <div>{error}</div>
+      {authorizationExpired && <Link to="/settings" className="repo-picker-reconnect">Reconnect GitHub in Account Settings</Link>}
+    </div>;
   }
 
   return (

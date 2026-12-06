@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="frontend/src/assets/bankai-wordmark.svg" alt="Bankai" width="240" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="frontend/src/assets/bankai-wordmark.svg" />
+    <img src="frontend/src/assets/bankai-wordmark-dark.svg" alt="Bankai" width="240" />
+  </picture>
 </p>
 
 <h3 align="center">Vulnerability Remediation Platform</h3>
