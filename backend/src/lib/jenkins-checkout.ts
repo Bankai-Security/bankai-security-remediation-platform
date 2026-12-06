@@ -9,6 +9,12 @@ async function request(path: string, token: string, init: RequestInit = {}) {
     headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "Content-Type": "application/json" } });
 }
 
+export function getJenkinsfileReadiness(content: string | null, branch: string, validate: (content: string) => string | null) {
+  if (!content) return {ready:false,message:`Add a reviewed Jenkinsfile to ${branch} before enabling automatic Jenkins CI.`};
+  const error = validate(content);
+  return error ? {ready:false,message:`The Jenkinsfile on ${branch} needs review: ${error}`} : {ready:true,message:`Reviewed Jenkinsfile found on ${branch}.`};
+}
+
 export async function prepareCheckout(creds: GithubCredentials, pr: number, sha: string,
   app: { id?: string | undefined; key?: string | undefined; slug?: string | undefined }) {
   if (!Number.isSafeInteger(pr) || pr < 1 || typeof sha !== "string" || !/^[a-f0-9]{40}$/.test(sha)) throw new HttpError(400, "Invalid PR or checkout revision.");
@@ -32,15 +38,17 @@ export async function prepareCheckout(creds: GithubCredentials, pr: number, sha:
   if (!base || head !== base) throw new HttpError(409, "Review and merge the Jenkinsfile on the default branch before running automatic checks.");
   if (repo.visibility === "public") return { repo: creds.repo, token: null };
   if (!app.id || !app.key || !app.slug) throw new HttpError(503, "The Bankai operator must configure the GitHub App for private checkouts.");
+  const appId = Number(app.id);
+  if (!Number.isSafeInteger(appId) || appId < 1) throw new HttpError(503, "The Bankai GitHub App ID is invalid.");
   const now = Math.floor(Date.now() / 1000);
   const encode = (obj: object) => Buffer.from(JSON.stringify(obj)).toString("base64url");
-  const body = encode({alg:"RS256",typ:"JWT"}) + "." + encode({iss:app.id,iat:now-60,exp:now+540});
+  const body = encode({alg:"RS256",typ:"JWT"}) + "." + encode({iss:appId,iat:now-60,exp:now+540});
   const jwt = body + "." + createSign("RSA-SHA256").update(body).sign(app.key.replaceAll("\\n", "\n"), "base64url");
   const install = await request(root + "/installation", jwt);
   if (install.status === 404) throw new HttpError(422, `Grant Bankai access to this repository at https://github.com/apps/${app.slug}/installations/new and retry.`);
   if (!install.ok) throw new HttpError(502, "GitHub could not verify the Bankai installation.");
-  const {id} = identity.parse(await install.json());
-  const issued = await request(`/app/installations/${id}/access_tokens`, jwt, {method:"POST", body: JSON.stringify({repository_ids:[repo.id], permissions:{contents:"read"}})});
+  const installation = identity.parse(await install.json());
+  const issued = await request(`/app/installations/${installation.id}/access_tokens`, jwt, {method:"POST", body: JSON.stringify({repository_ids:[repo.id], permissions:{contents:"read"}})});
   if (!issued.ok) throw new HttpError(502, "GitHub could not issue a read-only repository checkout token.");
   const {token} = z.object({token:z.string().min(1)}).parse(await issued.json());
   if (typeof token !== "string" || !token) throw new HttpError(502, "GitHub returned no checkout token.");

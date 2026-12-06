@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
 import { prepareCheckout } from "./jenkins-checkout.js";
+import { getJenkinsfileReadiness } from "./jenkins-checkout.js";
 
 const sha = "a".repeat(40);
 const creds = {repo:"owner/repo",token:"existing-project-token"};
@@ -39,4 +40,10 @@ it("binds the private token to one repository and read-only contents", async () 
 it("refuses stale PR heads before checkout", async () => {
   mock();
   await expect(prepareCheckout(creds,1,"b".repeat(40),{})).rejects.toThrow("current");
+});
+it("marks missing or invalid Jenkinsfiles as not ready", () => {
+  const validate = (value:string) => value.includes("pipeline") ? null : "invalid syntax";
+  expect(getJenkinsfileReadiness(null,"main",validate).ready).toBe(false);
+  expect(getJenkinsfileReadiness("bad","main",validate).ready).toBe(false);
+  expect(getJenkinsfileReadiness("pipeline{}","main",validate).ready).toBe(true);
 });

@@ -1,4 +1,4 @@
-import { prepareCheckout } from "../lib/jenkins-checkout.js";
+import { getJenkinsfileReadiness, prepareCheckout } from "../lib/jenkins-checkout.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Request, Response } from "express";
@@ -571,9 +571,7 @@ export async function inspectJenkinsfile(req: Request, res: Response): Promise<v
 }
 
 export function inspectJenkinsfileContent(content: string | null, branch: string): {ready: boolean; message: string} {
-  if (!content) return {ready:false,message:`Add a reviewed Jenkinsfile to ${branch} before enabling automatic Jenkins CI.`};
-  const validation = validateJenkinsfile(content);
-  return validation ? {ready:false,message:`The Jenkinsfile on ${branch} needs review: ${validation}`} : {ready:true,message:`Reviewed Jenkinsfile found on ${branch}.`};
+  return getJenkinsfileReadiness(content, branch, validateJenkinsfile);
 }
 export async function inspectDefaultBranchJenkinsfile(creds: GithubCredentials, branch: string): Promise<{ready: boolean; message: string}> {
   try {

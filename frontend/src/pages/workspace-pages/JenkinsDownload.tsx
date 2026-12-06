@@ -299,15 +299,13 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
       const github = await getGithubConnection(projectId);
       if (!github.connected || !github.repo) throw new Error('Connect a GitHub repository in project settings before connecting Jenkins.');
       const result = await api.connectJenkins({ url, username, apiToken, repo: github.repo });
-      void recordJenkinsAuditAction(projectId, 'connected').catch(() => undefined);
-      setConnection(result); setJobs(result.jobs); setDeploymentJobs(result.jobs.filter((job) => !job.supportsPullRequests)); setApiToken('');
       const setup = await getJenkinsCheckoutSetup(projectId);
       setReadiness(setup);
-      if (setup.jenkinsfileReady) {
-        await setVerificationProvider(projectId, 'jenkins');
-        setChoice('enabled');
-        try { localStorage.setItem(`bankai-jenkins-choice:${projectId}`, 'enabled'); } catch { /* preference is optional */ }
-      }
+      await setVerificationProvider(projectId, 'jenkins');
+      setChoice('enabled');
+      try { localStorage.setItem(`bankai-jenkins-choice:${projectId}`, 'enabled'); } catch { /* preference is optional */ }
+      void recordJenkinsAuditAction(projectId, 'connected').catch(() => undefined);
+      setConnection(result); setJobs(result.jobs); setDeploymentJobs(result.jobs.filter((job) => !job.supportsPullRequests)); setApiToken('');
       let savedJob = '';
       try { savedJob = localStorage.getItem(`bankai-jenkins-job:${projectId}`) || ''; } catch { /* optional convenience */ }
       const validSavedJob = result.jobs.find((job) => job.url === result.pipeline.url) || result.jobs.find((job) => job.url === savedJob);
@@ -318,7 +316,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
         if (validSavedJob?.supportsPullRequests) localStorage.setItem(`bankai-jenkins-pr-job:${projectId}`, validSavedJob.url);
         else localStorage.removeItem(`bankai-jenkins-pr-job:${projectId}`);
       } catch { /* optional readiness hint */ }
-      setMessage(`${result.pipeline.created ? 'Created' : 'Verified'} repository checks folder ${result.pipeline.name} for ${github.repo}. Found ${result.jobs.length} Jenkins job${result.jobs.length === 1 ? '' : 's'}.`);
+      setMessage(`${result.pipeline.created ? 'Created' : 'Verified'} repository checks folder ${result.pipeline.name} for ${github.repo}. ${setup.jenkinsfileReady ? setup.jenkinsfileMessage : `Automatic CI is waiting. ${setup.jenkinsfileMessage}`}`);
     } catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(false); }
   };
@@ -331,6 +329,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
       const setup = await api.ensureJenkinsPipeline(github.repo);
       const readinessResult = await getJenkinsCheckoutSetup(projectId);
       setReadiness(readinessResult);
+      if (!readinessResult.jenkinsfileReady) setError(readinessResult.jenkinsfileMessage);
       const discovered = setup.jobs;
       const availableDeploymentJobs = discovered.filter((job) => !job.supportsPullRequests);
       setJobs(discovered);

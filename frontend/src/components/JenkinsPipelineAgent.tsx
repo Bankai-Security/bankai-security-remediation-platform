@@ -88,8 +88,6 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
     });
     const poll = async () => {
       if (stopped || working || document.hidden) return;
-      const selectedJob = localStorage.getItem(`bankai-jenkins-job:${projectId}`);
-      if (!selectedJob) return;
       working = true;
       try {
         const connection = await desktop.getJenkinsConnection();
@@ -111,6 +109,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
           await reportJenkinsSetupFailure(projectId, readiness.jenkinsfileMessage);
           return;
         }
+        const selectedJob = localStorage.getItem(`bankai-jenkins-job:${projectId}`);
         if (selectedJob !== scope) localStorage.setItem(`bankai-jenkins-job:${projectId}`, scope);
         const run = await claimJenkinsPipeline(projectId, { deviceId: desktopId(), jobUrl: scope });
         if (!run) return;

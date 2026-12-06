@@ -220,6 +220,7 @@ export async function listMyGithubRepos(req: Request, res: Response): Promise<vo
     if (err instanceof GithubApiError) {
       if (err.status === 401) {
         await supabase.from("profiles").update({ github_user_id: null, github_login: null, github_user_token_enc: null, github_oauth_scope: null, github_oauth_connected_at: null }).eq("id", req.user!.id);
+        await supabaseAdmin.from("projects").update({ github_token_enc: null, github_oauth_user_id: null }).eq("github_oauth_user_id", req.user!.id);
         throw new HttpError(422, "GitHub authorization expired or was revoked. Reconnect GitHub in Account Settings.");
       }
       throw new HttpError(502, err.message);

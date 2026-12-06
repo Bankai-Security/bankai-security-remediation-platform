@@ -8,7 +8,7 @@ async function ensureFolder(credentials, repo, fetchJenkins) {
   const existing = await fetchJenkins(credentials, url + 'api/json?tree=_class,description');
   if (existing.ok) {
     const item = await existing.json();
-    if (item._class !== 'com.cloudbees.hudson.plugins.folder.Folder' || item.description !== marker)
+    if (!String(item._class || '').toLowerCase().includes('folder') || item.description !== marker)
       throw new Error('The Jenkins checks folder name is already in use.');
     return {name, url, created:false};
   }
@@ -38,12 +38,28 @@ async function prepareJob(credentials, input, fetchJenkins) {
   const name = 'PR-' + pr + '-' + sha;
   const url = pipelineUrl(folder.url, name);
   const xml = directPullRequestPipelineConfigXml(repo, pr, sha, token !== null);
-  const existing = await fetchJenkins(credentials, url + 'config.xml');
-  if (!existing.ok && existing.status !== 404) throw new Error('Could not verify the pinned job.');
-  if (existing.ok && !(await existing.text()).includes('Bankai managed direct PR verification for '+repo+'.')) throw new Error('The Jenkins job name is already in use.');
-  const write = await fetchJenkins(credentials, existing.ok ? url+'config.xml' : folder.url+'createItem?name='+name, {method:'POST',headers:{'Content-Type':'application/xml'},body:xml});
-  if (!write.ok) throw new Error('Could not configure the pinned checkout job.');
-  return {url};
+  try {
+    const existing = await fetchJenkins(credentials, url + 'config.xml');
+    if (!existing.ok && existing.status !== 404) throw new Error('Could not verify the pinned job.');
+    if (existing.ok && !(await existing.text()).includes('Bankai managed direct PR verification for '+repo+'.')) throw new Error('The Jenkins job name is already in use.');
+    const write = await fetchJenkins(credentials, existing.ok ? url+'config.xml' : folder.url+'createItem?name='+name, {method:'POST',headers:{'Content-Type':'application/xml'},body:xml});
+    if (!write.ok) throw new Error('Could not configure the pinned checkout job.');
+    return {url};
+  } finally {
+    // Installation tokens expire after one hour. Delete or clear the Jenkins
+    // copy immediately after job creation, including on setup failures.
+    if (token !== null) {
+      try {
+        const store = folder.url + 'credentials/store/folder/domain/_/';
+        const entry = store + 'credential/' + id + '/';
+        const existingCredential = await fetchJenkins(credentials, entry + 'api/json');
+        if (existingCredential.ok) {
+          const deleted = await fetchJenkins(credentials, entry + 'doDelete', {method:'POST'});
+          if (!deleted.ok) throw new Error('Could not remove the temporary GitHub checkout credential.');
+        }
+      } catch { /* the token expires within an hour and remains read only */ }
+    }
+  }
 }
 
 async function prepareDeploymentJob(credentials, input, fetchJenkins) {
