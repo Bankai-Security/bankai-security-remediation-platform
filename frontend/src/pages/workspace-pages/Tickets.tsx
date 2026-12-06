@@ -171,17 +171,21 @@ function DeploymentStatus({ ticket, projectId, onCancel, onRetry, retrying = fal
   const deploymentNeedsReview = ticket.cdStatus === 'needs_review';
   const verificationStatus = ticket.cdVerificationStatus;
   const verificationLabel = verificationStatus === 'passed' ? 'passed' : verificationStatus === 'failed' ? 'failed'
-    : verificationStatus === 'needs_review' ? 'needs review' : verificationStatus === 'running' ? 'running' : 'not configured';
+    : verificationStatus === 'needs_review' ? 'needs review' : verificationStatus === 'queued' ? 'queued'
+      : verificationStatus === 'running' ? 'running' : 'not configured';
   const verificationIcon = verificationStatus === 'passed'
     ? <svg className="tickets-ci-icon tickets-ci-icon--passed" aria-label="Verification passed" role="img" viewBox="0 0 16 16"><path d="m3 8.2 3.1 3.1L13 4.5" /></svg>
     : verificationStatus === 'failed'
       ? <svg className="tickets-ci-icon tickets-ci-icon--failed" aria-label="Verification failed" role="img" viewBox="0 0 16 16"><path d="m4 4 8 8m0-8-8 8" /></svg>
       : verificationStatus === 'needs_review'
         ? <svg className="tickets-ci-icon tickets-ci-icon--review" aria-label="Verification needs review" role="img" viewBox="0 0 16 16"><path d="M8 2.5 14 13H2L8 2.5Z" /><path d="M8 6v3.2m0 1.8h.01" /></svg>
+        : verificationStatus === 'queued' || verificationStatus === 'running'
+          ? <svg className="tickets-ci-icon tickets-ci-icon--pending" aria-label={`Verification ${verificationStatus}`} role="img" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" /><path d="M8 4.5V8l2.5 1.5" /></svg>
         : null;
   const verificationClass = verificationStatus === 'passed' ? ' tickets-verification-status--passed'
     : verificationStatus === 'failed' ? ' tickets-verification-status--failed'
-      : verificationStatus === 'needs_review' ? ' tickets-verification-status--review' : '';
+      : verificationStatus === 'needs_review' ? ' tickets-verification-status--review'
+        : verificationStatus === 'queued' || verificationStatus === 'running' ? ' tickets-verification-status--pending' : '';
   return <div className="tickets-pipeline-status" title={ticket.cdError ?? label}>
     <div className="tickets-pipeline-status-heading">
       {deploymentPassed && <svg className="tickets-ci-icon tickets-ci-icon--passed" aria-label="Deployment passed" role="img" viewBox="0 0 16 16"><path d="m3 8.2 3.1 3.1L13 4.5" /></svg>}
