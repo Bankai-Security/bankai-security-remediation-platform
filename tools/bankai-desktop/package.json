@@ -38,6 +38,8 @@
       "jenkins-job-listing.cjs",
       "jenkins-indexing.cjs",
       "jenkins-multibranch.cjs",
+      "jenkins-direct.cjs",
+      "jenkins-verification.cjs",
       "preload.cjs",
       "package.json",
       "build/**/*"

@@ -63,6 +63,9 @@ const envSchema = z.object({
   // to pasting a PAT per project. Register a GitHub OAuth App at
   // https://github.com/settings/developers with callback URL
   // {BACKEND_PUBLIC_URL or http://localhost:PORT}/api/auth/github/callback.
+  BANKAI_GITHUB_APP_ID: optionalNonEmptyString,
+  BANKAI_GITHUB_APP_PRIVATE_KEY: optionalNonEmptyString,
+  BANKAI_GITHUB_APP_SLUG: optionalNonEmptyString,
   GITHUB_OAUTH_CLIENT_ID: z.string().min(1),
   GITHUB_OAUTH_CLIENT_SECRET: z.string().min(1),
   ATLASSIAN_OAUTH_CLIENT_ID: optionalNonEmptyString,

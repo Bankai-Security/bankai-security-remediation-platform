@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('bankaiDesktop', Object.freeze({
   openExternal: (url) => ipcRenderer.invoke('bankai:open-external', url),
   getJenkinsConnection: () => ipcRenderer.invoke('bankai:jenkins-get-connection'),
   connectJenkins: (input) => ipcRenderer.invoke('bankai:jenkins-connect', input),
+  prepareDirectJob: (input) => ipcRenderer.invoke('bankai:jenkins-prepare-direct', input),
   ensureJenkinsPipeline: (repo) => ipcRenderer.invoke('bankai:jenkins-ensure-pipeline', repo),
   scanJenkinsMultibranch: (jobUrl) => ipcRenderer.invoke('bankai:jenkins-scan-multibranch', jobUrl),
   getJenkinsMultibranchIndexingStatus: (jobUrl, scan, includeLog) => ipcRenderer.invoke('bankai:jenkins-indexing-status', jobUrl, scan, includeLog),
@@ -22,6 +23,7 @@ contextBridge.exposeInMainWorld('bankaiDesktop', Object.freeze({
   findRecentJenkinsBuild: (jobUrl, since, expectedCommitSha) => ipcRenderer.invoke('bankai:jenkins-find-recent-build', jobUrl, since, expectedCommitSha),
   getJenkinsJobParameters: (url) => ipcRenderer.invoke('bankai:jenkins-get-job-parameters', url),
   getJenkinsArtifact: (buildUrl, artifactPath) => ipcRenderer.invoke('bankai:jenkins-get-artifact', buildUrl, artifactPath),
+  getJenkinsDeploymentVerification: (jobUrl, buildUrl, sha, environment) => ipcRenderer.invoke('bankai:jenkins-deployment-verification', jobUrl, buildUrl, sha, environment),
   getJenkinsBuildLog: (url) => ipcRenderer.invoke('bankai:jenkins-build-log', url),
   cancelJenkinsJob: (url) => ipcRenderer.invoke('bankai:jenkins-cancel-build', url),
   onJenkinsJobProgress: (callback) => {

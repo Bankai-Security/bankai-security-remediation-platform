@@ -34,12 +34,23 @@ function directPullRequestPipelineUrl(jenkinsUrl, repo) {
   return pipelineUrl(jenkinsUrl, directPullRequestJobName(repo));
 }
 
-function directPullRequestPipelineConfigXml(repo) {
+function directPullRequestPipelineConfigXml(repo, pr, sha, privateRepo) {
   const { owner, repository } = repositoryName(repo);
+  if (!Number.isSafeInteger(pr) || pr < 1 || typeof sha !== 'string' || !/^[a-f0-9]{40}$/.test(sha)) throw new Error('Invalid PR revision.');
   const remote = xmlEscape(`https://github.com/${owner}/${repository}.git`);
   const description = xmlEscape(`Bankai managed direct PR verification for ${owner}/${repository}. Uses Git refs and does not call the GitHub API.`);
   return `<?xml version="1.0" encoding="UTF-8"?>
-<flow-definition plugin="workflow-job"><actions/><description>${description}</description><keepDependencies>false</keepDependencies><properties><hudson.model.ParametersDefinitionProperty><parameterDefinitions><hudson.model.StringParameterDefinition><name>BANKAI_PR_NUMBER</name><description>Pull request number provided by Bankai.</description><defaultValue></defaultValue><trim>true</trim></hudson.model.StringParameterDefinition><hudson.model.StringParameterDefinition><name>BANKAI_COMMIT_SHA</name><description>Exact pull request head commit provided by Bankai.</description><defaultValue></defaultValue><trim>true</trim></hudson.model.StringParameterDefinition></parameterDefinitions></hudson.model.ParametersDefinitionProperty></properties><definition class="org.jenkinsci.plugins.workflow.cps.CpsScmFlowDefinition" plugin="workflow-cps"><scm class="hudson.plugins.git.GitSCM" plugin="git"><configVersion>2</configVersion><userRemoteConfigs><hudson.plugins.git.UserRemoteConfig><url>${remote}</url><credentialsId></credentialsId><refspec>+refs/pull/\${BANKAI_PR_NUMBER}/head:refs/remotes/origin/bankai/pr/\${BANKAI_PR_NUMBER}</refspec></hudson.plugins.git.UserRemoteConfig></userRemoteConfigs><branches><hudson.plugins.git.BranchSpec><name>\${BANKAI_COMMIT_SHA}</name></hudson.plugins.git.BranchSpec></branches><doGenerateSubmoduleConfigurations>false</doGenerateSubmoduleConfigurations><submoduleCfg class="empty-list"/><extensions><hudson.plugins.git.extensions.impl.CloneOption><shallow>false</shallow><noTags>true</noTags><reference></reference><timeout>10</timeout><honorRefspec>true</honorRefspec></hudson.plugins.git.extensions.impl.CloneOption></extensions></scm><scriptPath>Jenkinsfile</scriptPath><lightweight>false</lightweight></definition><disabled>false</disabled></flow-definition>`;
+<flow-definition plugin="workflow-job"><actions/><description>${description}</description><keepDependencies>false</keepDependencies><properties/><definition class="org.jenkinsci.plugins.workflow.cps.CpsScmFlowDefinition" plugin="workflow-cps"><scm class="hudson.plugins.git.GitSCM" plugin="git"><configVersion>2</configVersion><userRemoteConfigs><hudson.plugins.git.UserRemoteConfig><url>${remote}</url>${privateRepo ? '<credentialsId>bankai-checkout</credentialsId>' : ''}<refspec>+refs/pull/${pr}/head:refs/remotes/origin/bankai/pr/${pr}</refspec></hudson.plugins.git.UserRemoteConfig></userRemoteConfigs><branches><hudson.plugins.git.BranchSpec><name>${sha}</name></hudson.plugins.git.BranchSpec></branches><doGenerateSubmoduleConfigurations>false</doGenerateSubmoduleConfigurations><submoduleCfg class="empty-list"/><extensions><hudson.plugins.git.extensions.impl.CloneOption><shallow>false</shallow><noTags>true</noTags><reference></reference><timeout>10</timeout><honorRefspec>true</honorRefspec></hudson.plugins.git.extensions.impl.CloneOption></extensions></scm><scriptPath>Jenkinsfile</scriptPath><lightweight>false</lightweight></definition><disabled>false</disabled></flow-definition>`;
+}
+
+function directPullRequestDeploymentConfigXml(repo, pr, sha, privateRepo) {
+  const { owner, repository } = repositoryName(repo);
+  if (!Number.isSafeInteger(pr) || pr < 1 || typeof sha !== 'string' || !/^[a-f0-9]{40}$/.test(sha)) throw new Error('Invalid PR revision.');
+  const remote = xmlEscape(`https://github.com/${owner}/${repository}.git`);
+  const description = xmlEscape(`Bankai managed deployment for ${owner}/${repository}, pinned to PR #${pr} commit ${sha}.`);
+  const trustedJenkinsfile = `${remote}/blob/${sha}/Jenkinsfile`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<flow-definition plugin="workflow-job"><actions/><description>${description}</description><keepDependencies>false</keepDependencies><properties/><definition class="org.jenkinsci.plugins.workflow.cps.CpsScmFlowDefinition" plugin="workflow-cps"><scm class="hudson.plugins.git.GitSCM" plugin="git"><configVersion>2</configVersion><userRemoteConfigs><hudson.plugins.git.UserRemoteConfig><url>${remote}</url>${privateRepo ? '<credentialsId>bankai-checkout</credentialsId>' : ''}<refspec>+refs/pull/${pr}/head:refs/remotes/origin/bankai/pr/${pr}</refspec></hudson.plugins.git.UserRemoteConfigs><branches><hudson.plugins.git.BranchSpec><name>${sha}</name></hudson.plugins.git.BranchSpec></branches><doGenerateSubmoduleConfigurations>false</doGenerateSubmoduleConfigurations><submoduleCfg class="empty-list"/><extensions><hudson.plugins.git.extensions.impl.CloneOption><shallow>false</shallow><noTags>true</noTags><reference></reference><timeout>10</timeout><honorRefspec>true</honorRefspec></hudson.plugins.git.extensions.impl.CloneOption></extensions></scm><scriptPath></scriptPath><lightweight>false</lightweight></definition><disabled>false</disabled></flow-definition>`;
 }
 
 function jobsForRepository(jobs, jenkinsUrl, repo) {
@@ -58,4 +69,4 @@ function jobsForRepository(jobs, jenkinsUrl, repo) {
   });
 }
 
-module.exports = { repositoryName, pipelineUrl, pipelineConfigXml, jobsForRepository, directPullRequestJobName, directPullRequestPipelineUrl, directPullRequestPipelineConfigXml };
+module.exports = { repositoryName, pipelineUrl, pipelineConfigXml, jobsForRepository, directPullRequestJobName, directPullRequestPipelineUrl, directPullRequestPipelineConfigXml, directPullRequestDeploymentConfigXml };

@@ -23,8 +23,16 @@ Set `BANKAI_WEB_URL` at launch to select another Bankai frontend origin. Railway
 - The renderer receives only a narrow context-isolated bridge. Jenkins addresses must use HTTPS, except localhost during local Jenkins use. Cross-origin navigation inside the Jenkins window is blocked.
 - Jenkins credentials are entered on the desktop Jenkins page, checked against the Jenkins API, and encrypted with Electron's OS-backed `safeStorage` on this computer. Credentials are not sent to Bankai services.
 - Bankai discovers Jenkins jobs, lets each repository select a build job, starts it with Jenkins' CSRF crumb when required, and reports its queued/running/result state with a link to the build in the Bankai browser.
-- With Jenkins enabled, the desktop claims queued remediation PR checks, matches the PR branch job under the selected multibranch pipeline, reports build progress/results to Bankai, retrieves a bounded and redacted failure log, and can stop an active Jenkins build.
+- With Jenkins enabled, the desktop claims queued remediation PR checks, creates a pinned checkout job in the repository checks folder, reports build progress/results to Bankai, retrieves a bounded and redacted failure log, and can stop an active Jenkins build.
 - Clear build/test failures can trigger at most two targeted AI retry commits on the same PR. The AI never merges; setup failures, ambiguous output, commit mismatches, and exhausted retries return to review.
 - The per-project Jenkins preference is stored in the frontend's local storage. Choosing skip does not alter the existing scan, triage, remediation, or PR routes.
 
 Automated remediation retries are implemented in Phase 5. PR evidence attachment and deployment orchestration remain later phases. The Windows/macOS/Linux package commands above create installers locally; a published desktop release is still required for the web download link to distribute an updated shell.
+
+## Direct PR verification
+
+Roll out the backend, frontend and Desktop together. Existing multibranch jobs are left intact. New Bankai requests create a dedicated folder and a job per PR revision. No GitHub Branch Source scan is needed. Existing webhooks on old jobs may still trigger independent builds.
+
+The Bankai operator configures one installable GitHub App with repository Contents read permission. Put its ID, slug and private key in the backend secret store using the names in `backend/.env.example`. The Bankai project still uses its existing GitHub connection to confirm repository access and PR identity. Public checkouts use anonymous Git. For private repositories the owner selects the repository on the GitHub installation screen linked from Jenkins setup. Desktop refreshes a repository-only, read-only installation token before submitting each build. If Jenkins waits beyond its lifetime, retry from Bankai to obtain a fresh token.
+
+Jenkins needs Folders, Credentials, Git and Pipeline plugins, and the connected Jenkins account needs permission to create/configure jobs and manage credentials in the Bankai folder. Restrict write access to this folder to trusted administrators. Run PR workloads on isolated agents without deployment secrets or controller access. Use the approved Jenkinsfile to select that agent. Fork PRs, stale heads, and PRs changing the root Jenkinsfile are held for review. Review and merge initial Jenkinsfile proposals before enabling checks.

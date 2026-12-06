@@ -20,6 +20,7 @@ frontend/reports/
 /release/
 /tools/local-runner/desktop/release/
 /tools/local-runner/desktop/build-output/
+/tools/local-runner/desktop/release-bankai-icon/
 /tools/local-runner/desktop/electron-startup.log
 /.aws/
 /quincy/

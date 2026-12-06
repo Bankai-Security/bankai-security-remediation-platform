@@ -285,6 +285,7 @@ export function selectJiraOAuthProject(projectId: string, input: { cloudId: stri
 // ---------------------------------------------------------------------
 
 export interface GithubConnection {
+  checkoutAppUrl?: string | null;
   connected: boolean;
   repo: string | null;
   defaultBranch: string | null;
@@ -297,6 +298,15 @@ export interface GithubConnection {
   // the user needs to paste it into GitHub's "Add webhook" form manually.
   webhookSecret?: string;
 }
+
+export async function prepareDirectJob(projectId: string, repo: string, pr: number, sha: string) {
+  if (!window.bankaiDesktop?.prepareDirectJob) throw new Error("Update Bankai Desktop to run direct PR checks.");
+  const checkout = await apiFetch<{repo: string; token: string | null}>(`/projects/${projectId}/github/jenkins-checkout`,
+    { method: "POST", body: JSON.stringify({pr, sha}) });
+  if (checkout.repo !== repo) throw new Error("The connected repository changed. Refresh before starting checks.");
+  return window.bankaiDesktop.prepareDirectJob({...checkout, pr, sha});
+}
+
 
 export function getGithubConnection(projectId: string): Promise<GithubConnection> {
   return apiFetch(`/projects/${projectId}/github`, { method: "GET" });

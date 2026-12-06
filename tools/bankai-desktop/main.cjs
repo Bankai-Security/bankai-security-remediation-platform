@@ -1,7 +1,9 @@
+const { ensureFolder, prepareJob } = require('./jenkins-direct.cjs');
 const { app, BrowserWindow, WebContentsView, Menu, shell, ipcMain, safeStorage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { buildEndpoint, resolveQueueUrl } = require('./jenkins-build-request.cjs');
+const { deploymentReportUrl, parseVerificationReport } = require('./jenkins-verification.cjs');
 const { repositoryName, pipelineUrl, pipelineConfigXml, jobsForRepository } = require('./jenkins-multibranch.cjs');
 const { listJenkinsJobs: collectJenkinsJobs } = require('./jenkins-job-listing.cjs');
 const { isCurrentIndexing, indexingFinished, summarizeIndexingLog, rateLimitDelayMs } = require('./jenkins-indexing.cjs');
@@ -148,6 +150,15 @@ async function getJenkinsArtifact(credentials, buildUrl, artifactPath) {
   if (body.length > 65536) throw new Error('The Jenkins verification report is too large.');
   return body;
 }
+async function getJenkinsDeploymentVerification(credentials, jobUrl, buildUrl, expectedSha, environment) {
+  const url = deploymentReportUrl(jobUrl, buildUrl);
+  const reportResponse = await jenkinsFetch(credentials, url, { headers: { Accept: 'application/json' } });
+  if (reportResponse.status === 404) return { state: 'pending', retryAfterMs: 3000 };
+  if (!reportResponse.ok) throw new Error(`Could not read the Jenkins verification report (HTTP ${reportResponse.status}).`);
+  const body = await reportResponse.text();
+  const report = parseVerificationReport(body, expectedSha, environment);
+  return { state: 'passed', report: { ...report, deploymentCompletedAt: report.deploymentCompletedAt ?? null } };
+}
 async function listJenkinsJobs(credentials, repo = null) {
   const jobs = await collectJenkinsJobs(credentials, async (url) => {
     const response = await jenkinsFetch(credentials, `${url.replace(/\/$/, '')}/api/json?tree=jobs[name,url,color,description,_class,properties[_class,branch[head[_class,name,id,number]]]],views[name,url,_class]`);
@@ -271,10 +282,8 @@ async function getJenkinsMultibranchIndexingStatus(credentials, jobUrl, scan = {
   return status;
 }
 async function setupRepositoryPullRequestPipeline(credentials, repo) {
-  const root = await listJenkinsJobs(credentials);
-  let pipeline = root.find((job) => job.name === repositoryName(repo).name && job.supportsPullRequests);
-  if (!pipeline) pipeline = await createRepositoryMultibranchPipeline(credentials, repo);
-  const jobs = await listJenkinsJobs(credentials, repo);
+  const pipeline = await ensureFolder(credentials, repo, jenkinsFetch);
+  const jobs = [...await listJenkinsJobs(credentials, repo), { ...pipeline, supportsPullRequests: true, directPullRequest: true, color: '' }];
   return { pipeline, jobs };
 }
 async function getJenkinsCheckedOutCommit(credentials, buildUrl) {
@@ -411,7 +420,7 @@ async function runJenkinsJob(event, jobUrl, parameters = {}, correlationId) {
       if (targetParameter) {
         try { const parsedTarget = new URL(targetParameter.value); if (parsedTarget.protocol === 'https:' && !parsedTarget.username && !parsedTarget.password) { parsedTarget.search = ''; parsedTarget.hash = ''; targetUrl = parsedTarget.toString(); } } catch { /* omit Jenkins values that are not safe public URLs */ }
       }
-      const result = { state, buildUrl: current.url || build.url, number: current.number, timestamp: current.timestamp || null, durationMs: current.duration || null, commitSha, targetUrl, jobUrl, correlationId: runCorrelationId };
+      const result = { state, buildUrl: current.url || build.url, number: current.number, timestamp: current.timestamp || null, durationMs: current.duration || null, commitSha, bankaiCommitSha: getJenkinsBuildParameter(current, 'BANKAI_COMMIT_SHA'), targetUrl, jobUrl, correlationId: runCorrelationId };
       progress(event, result);
       return result;
     }
@@ -699,6 +708,12 @@ ipcMain.handle('bankai:jenkins-connect', async (event, input) => {
   await saveJenkinsCredentials(credentials);
   return { connected: true, url: credentials.url, username: credentials.username, jobs, pipeline };
 });
+ipcMain.handle('bankai:jenkins-prepare-direct', async (event, input) => {
+  assertBankaiSender(event);
+  const credentials = await readJenkinsCredentials();
+  if (!credentials) throw new Error('Connect Jenkins before starting checks.');
+  return prepareJob(credentials, input, jenkinsFetch);
+});
 ipcMain.handle('bankai:jenkins-ensure-pipeline', async (event, repo) => {
   assertBankaiSender(event);
   const credentials = await readJenkinsCredentials();
@@ -745,6 +760,13 @@ ipcMain.handle('bankai:jenkins-get-artifact', async (event, buildUrl, artifactPa
   const credentials = await readJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins first.');
   return getJenkinsArtifact(credentials, buildUrl, artifactPath);
+});
+ipcMain.handle('bankai:jenkins-deployment-verification', async (event, jobUrl, buildUrl, sha, environment) => {
+  assertBankaiSender(event);
+  if (typeof sha !== 'string' || !/^[a-f0-9]{40}$/i.test(sha) || typeof environment !== 'string' || !environment.trim() || environment.length > 100) throw new Error('Invalid deployment verification request.');
+  const credentials = await readJenkinsCredentials();
+  if (!credentials) throw new Error('Connect to Jenkins before reading deployment verification.');
+  return getJenkinsDeploymentVerification(credentials, jobUrl, buildUrl, sha, environment);
 });
 app.setAsDefaultProtocolClient('bankai');
 app.on('second-instance', (_event, argv) => {

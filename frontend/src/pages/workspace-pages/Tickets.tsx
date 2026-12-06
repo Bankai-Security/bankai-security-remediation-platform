@@ -200,8 +200,9 @@ function DeploymentStatus({ ticket, projectId, onCancel, onRetry, retrying = fal
     </div>
     {ticket.cdTargetUrl && <a className="tickets-deployment-target" href={ticket.cdTargetUrl} target="_blank" rel="noreferrer">Open target</a>}
     <span className={`tickets-verification-status${verificationClass}`} title={ticket.cdVerificationError ?? undefined}>
-      {verificationIcon}<span>Verification {verificationLabel}</span>
-      {ticket.cdVerificationEnvironment && <span className="tickets-verification-environment">{ticket.cdVerificationEnvironment}</span>}
+      {verificationIcon}<span className="tickets-verification-copy"><span>Verification {verificationLabel}</span>
+        {ticket.cdVerificationEnvironment && <span className="tickets-verification-environment">{ticket.cdVerificationEnvironment}</span>}
+      </span>
     </span>
     <StatusDetails message={ticket.cdVerificationError} compact={compact} />
     {['failed', 'needs_review', 'cancelled'].includes(ticket.cdStatus) && <Link className="tickets-deployment-target" to={`/workspace/${projectId}/jenkins`}>Review Jenkins setup</Link>}
@@ -472,7 +473,7 @@ export default function Tickets() {
       if (result.state === 'success' && (result.bankaiCommitSha?.toLowerCase() !== retryRun.commitSha.toLowerCase()
         || result.commitSha?.toLowerCase() !== retryRun.commitSha.toLowerCase())) {
         await reportJenkinsDeployment(project.id, retryRun.runId, { deviceId, state: 'needs_review', buildUrl: result.buildUrl ?? undefined,
-          buildNumber: result.number, error: `Jenkins deployment job used ${result.commitSha ?? 'an unconfirmed checkout'} (BANKAI_COMMIT_SHA=${result.bankaiCommitSha ?? 'missing'}); expected remediation commit ${retryRun.commitSha}. Configure the job to check out BANKAI_COMMIT_SHA instead of main.` });
+          buildNumber: result.number, error: 'Jenkins deployed a different commit than this remediation PR. Configure the job to check out BANKAI_COMMIT_SHA instead of main.' });
         return;
       }
       const state = result.state === 'success' ? 'passed' : result.state === 'aborted' ? 'cancelled' : 'failed';

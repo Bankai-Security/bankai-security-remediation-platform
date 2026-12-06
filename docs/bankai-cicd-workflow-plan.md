@@ -1,74 +1,138 @@
-# Bankai CI/CD Workflow Plan
+# Bankai Repository Automation Plan
 
 ## Purpose
 
-Define a simple end-to-end workflow for scanning GitHub repositories, remediating assigned security findings, building and checking changes with Jenkins, and deploying successful builds.
+Plan a low-friction workflow for connecting a source repository, scanning and triaging security findings, creating remediation tickets, preparing pull requests, verifying them with CI, and keeping Jira and pull request evidence in sync. This document describes the target workflow; checked-in implementation status is tracked separately in `bankai-cicd-implementation-checklist.md`.
 
-## Product shape
+## Product goals
 
-- The web app remains the main Bankai experience for repository scanning, triage, remediation, and pull request review.
-- When a user wants Jenkins functionality, the web app prompts them to download Bankai Desktop.
-- Bankai Desktop provides the same Bankai experience, with a functional Jenkins page and a built-in browser for viewing Jenkins and deployment activity.
-- Jenkins is optional. In the desktop app, users can opt in to connect Jenkins or opt out and continue using the rest of Bankai.
+- Let a new user get from repository connection to an initial scan without first configuring CI or Jira.
+- Prefer one-click authorization and guided setup over asking users to find and copy URLs, usernames, and API tokens.
+- Support users with existing Jenkins, users with local Jenkins, users without Jenkins, and users who choose hosted CI.
+- Run at most one automatic CI build for each pull request revision and report its result against the exact commit.
+- Keep human review and merge control. Bankai must not merge remediation pull requests automatically.
+- Treat unavailable or unconfigured integrations as skipped or awaiting setup, never as passed.
 
-## End-to-end workflow
+## Target user journey
 
-1. **Scan:** Bankai scans the connected repository.
-2. **Triage:** Bankai groups and explains findings so the user can understand their severity and context.
-3. **Assign:** The user assigns a finding or remediation ticket for work.
-4. **Remediate:** Bankai proposes and implements a fix, then opens or updates a pull request for review.
-5. **Build and check:** If Jenkins is enabled, Jenkins runs the repository pipeline against the proposed change. The build and configured security checks determine whether it passes.
-6. **Deploy:** If CD is enabled and the configured deployment job is available, Bankai runs deployment after the required build and checks pass.
-7. **Retry on failure:** If build, checks, or deployment fail, Bankai can use the failure details to propose a remediation and retry, subject to a retry limit. If it cannot pass, it returns the issue for human review.
-8. **Attach evidence:** Once required stages succeed, Bankai attaches a concise summary and relevant evidence to the pull request.
-9. **Review and merge:** The user reviews the code and evidence, then merges the pull request in GitHub.
-10. **Repeat:** Bankai continues monitoring the repository and processes subsequent changes through the same workflow.
+1. **Add a repository.** The user authorizes GitHub and selects a repository, preferably through a repository picker.
+2. **Scan automatically.** Once the repository is connected, Bankai queues an initial scan and shows progress. Findings appear in AI Triage.
+3. **Triage findings.** Bankai groups, deduplicates, prioritizes, and explains findings with confidence and source context.
+4. **Create or assign tickets.** The user selects findings to create or assign remediation tickets. An optional policy may automatically create tickets for findings that meet configured severity and confidence thresholds; default behavior should avoid creating noisy or duplicate tickets.
+5. **Choose a verification path.** Offer three clear choices: **Use existing Jenkins**, **Set up Jenkins**, or **Use hosted CI**. The user may continue scanning and ticketing without choosing CI.
+6. **Connect Jira if desired.** A one-click authorization discovers the user's Jira sites and projects. The user selects the destination project, then Bankai links tickets and synchronizes agreed status fields.
+7. **Prepare a remediation pull request.** When a ticket is assigned for remediation, Bankai proposes and implements a fix and opens or updates a pull request. A human reviews and merges it.
+8. **Scan and build each pull request revision.** A GitHub pull request open or update event queues a PR-scoped scan for the exact head commit. The selected CI system builds that revision. Bankai reports scan and build results on the ticket and adds concise, secret-free evidence to the pull request.
+9. **Recover safely.** Delays, disconnections, expired authorization, and ambiguous results remain visible as waiting or needs-review states. Bankai reconciles existing work before offering a retry.
 
-If Jenkins or CD is opted out or not configured, Bankai marks that stage as skipped/not configured. It must not present a skipped stage as a successful run.
+For Bankai-generated remediation pull requests, PR scanning verifies the proposed change but must not create duplicate findings or tickets from Bankai's own remediation branch. Repeated webhook deliveries must be idempotent.
 
-## Jenkins setup in Bankai Desktop
+## Repository onboarding and scanning
 
-The setup should be a short guided flow:
+- Connecting GitHub should enqueue one initial scan automatically; users should not need a second manual “Scan repository” action to get started.
+- If automatic webhook registration is unavailable, guide the user through adding the required webhook and clearly show whether ongoing scans are active.
+- Default-branch pushes may queue subsequent full repository scans.
+- Pull request open and synchronize events should queue a scan bound to the PR head SHA and base revision. PR scan results should be distinguishable from baseline scans.
+- Ignore deleted branches, duplicate deliveries, and Bankai's own remediation branches where scanning would cause feedback loops.
+- Present findings in AI Triage with a clear path to select, assign, or create tickets. Auto-ticketing, if enabled, must be configurable and deduplicated by finding fingerprint.
 
-1. Ask the user for their Jenkins connection details and credentials.
-2. Test the connection and report success or a clear fix for the connection problem.
-3. Let the user choose or confirm the Jenkins job/pipeline for the repository.
-4. Show build status, check results, logs, and links from the Jenkins page in Bankai Desktop.
+## Jenkins setup paths
 
-Credentials should be stored securely on the user's device and never written into repository files or pull request evidence. The local app should clearly show when its Jenkins connection is unavailable and how to reconnect.
+At setup, explain the available paths before asking for connection details.
 
-## Jenkinsfile handling
+### Use existing Jenkins
 
-- Bankai checks whether the repository already contains a `Jenkinsfile`.
-- If one exists, Bankai uses it as the pipeline definition and lets the user select the corresponding Jenkins job.
-- If one does not exist, Bankai analyzes the repository's languages, build tools, tests, and existing CI configuration, then drafts a suitable `Jenkinsfile`.
-- Bankai shows the proposed file to the user for review, with a plain-language summary of its stages. The user may approve it for a pull request, edit it, or skip Jenkins setup.
-- The generated file is validated against detected project commands and should not assume deployment details or credentials.
+- Prefer a **Connect Jenkins** authorization or secure pairing flow that avoids manual URL, username, and API-token entry where supported.
+- Discover the Jenkins endpoint, accessible jobs, and a matching multibranch pipeline after authorization.
+- If no matching multibranch pipeline exists, offer guided creation and configuration for the selected repository. Verify that PR branch discovery and GitHub event triggers work before marking setup complete.
+- Keep manual URL and API-token entry as a supported fallback. Store credentials securely and never include them in source files, logs, or PR evidence.
 
-## CD: keep the first version simple
+### Set up Jenkins
 
-For the first version, CD runs through the user's existing Jenkins deployment job. The deployment target is therefore the job that already knows where and how to deploy the project; the user does not need to configure a separate deployment provider in Bankai.
+- If the user has no Jenkins installation, offer setup guidance for a supported Jenkins installation or recommend the hosted CI option for the shortest path.
+- Do not imply Jenkins is included or available until it is reachable and setup has been verified.
+- Do not expose a local Jenkins server publicly just to make it reachable by Bankai.
 
-The user connects Jenkins, then selects or confirms the deployment job. Bankai runs it after the configured build and checks pass, displays whether deployment succeeded, and provides a link to Jenkins or the deployed environment when available. The built-in browser in Bankai Desktop lets the user inspect Jenkins and deployment activity.
+### Local Jenkins
 
-If no deployment job exists, Bankai explains that CD is not configured and offers the user a way to select/configure a job. Bankai should not guess a destination or invent deployment credentials. Keep the initial setup focused on the Jenkins connection and job selection; broader provider integrations can come later.
+- Support Jenkins running on the user's own computer through Bankai Desktop or a secure local companion.
+- Make the runtime dependency explicit: if the local connection or companion is required to observe builds and it is offline, show that reporting is paused and resume reconciliation when it reconnects.
+- Do not send local Jenkins credentials to Bankai's hosted service. Use protected local storage and a scoped pairing protocol.
+- A remote hosted Bankai service must not assume it can access `localhost` or a private-network Jenkins server.
 
-## Evidence and failure behavior
+### Use hosted CI
 
-Evidence attached to the pull request can include the commit/build identifier, pipeline result, configured check results, deployment result, timestamps, and links to relevant logs or deployment views. It must not include secrets.
+- Offer hosted CI, such as a repository-native GitHub Actions workflow, when Jenkins is absent or the user wants to avoid installing and maintaining Jenkins.
+- Show any proposed workflow for review before adding it to the repository. Do not invent deployment destinations or credentials.
+- Keep scan, triage, ticketing, and remediation usable if the user chooses no CI provider.
 
-Retries should be bounded. A failed run should preserve the failure details, show whether a retry is underway, and stop for human review after the retry limit or when the cause cannot be safely addressed by an automated code change.
+## Jenkins multibranch and job behavior
 
-## First-release scope
+- Jenkins multibranch pipelines should discover pull requests and create the PR job automatically. Bankai should guide the user to create and configure the multibranch parent only when no suitable one exists.
+- A Jenkins job is associated with a repository/project, not newly created for each finding or PR.
+- Validate repository identity, PR discovery, and one test PR event as part of connection setup. Explain missing Jenkins permissions, webhook support, or branch-source plugins with an actionable setup step.
+- Keep deployment jobs separate from PR verification jobs. Deployment remains optional, uses an explicitly selected job, and runs only after configured checks pass.
 
-- Web app prompt that routes users to download Bankai Desktop for Jenkins functionality.
-- Desktop opt-in/opt-out for Jenkins.
-- Simple Jenkins credential and connection setup.
-- Repository-aware Jenkinsfile proposal and user review when the file is missing.
-- Build/check status in Bankai Desktop.
-- CD through an existing Jenkins deployment job, with outcome visibility.
-- Bounded remediation retries and pull request evidence.
+## Single-build rule and exact-commit reconciliation
 
-## Later considerations
+Jenkins's native PR trigger is the sole automatic trigger for PR verification. Bankai observes and reports the build; it must not start a second build just because the first build is slow to appear.
 
-Direct deployment-provider integrations, more deployment targets, advanced environment policies, and broader production approval controls can be considered after the basic Jenkins-driven flow is working.
+- Define an automatic run identity using repository, pull request number, full head commit SHA, and verification policy/version.
+- Match a Jenkins build using PR identity and the full checked-out commit SHA, not only the job's latest build timestamp.
+- After a PR event, display **Waiting for Jenkins** while reconciling the matching queue item/build. Continue reconciliation after temporary outages or when Bankai Desktop reconnects.
+- Do not fall back to a Jenkins build-start request when discovery is delayed or the result is ambiguous.
+- Allow another build only for a new PR head SHA or an explicit retry after the previous build is confirmed terminal. A remediation retry that changes code must create a new commit and therefore a new run identity.
+- Before retrying after a timeout, app restart, or lost connection, check Jenkins queue/build state. If identity cannot be proven, stop for review instead of risking duplicate work.
+- Keep build-start POST requests non-retryable unless Jenkins confirms no queue item/build was created.
+- Treat duplicate GitHub webhooks and duplicate terminal Jenkins reports as idempotent updates to the same run.
+
+## Jira connection and issue synchronization
+
+- Prefer a **Connect Jira** one-click Atlassian OAuth flow for Jira Cloud.
+- After authorization, discover accessible Jira sites and projects and ask the user to select the destination project.
+- Keep manual URL/token setup as a fallback. Store credentials securely and limit permissions to the operations Bankai needs.
+- Link Jira issues to Bankai tickets, findings, and remediation pull requests. Synchronize an explicitly defined set of statuses and relevant verification results.
+- Make issue creation and updates idempotent so webhook retries or repeated synchronization do not create duplicate Jira issues.
+- Explain permissions or site-access failures and let the user continue with Bankai tickets without Jira.
+- For Jira Data Center or private deployments, determine whether a local companion or another approved network path is needed; do not assume the hosted service can reach private endpoints.
+
+## Evidence, retries, and human control
+
+- PR evidence may include finding summary, ticket key, exact commit SHA, scan outcome, Jenkins/hosted CI result and build link, timestamps, bounded retry count, and deployment result when configured.
+- Evidence must not include credentials, tokens, raw console logs, or sensitive environment values. Link to CI logs rather than copying them into pull request comments.
+- Update a stable Bankai evidence comment rather than creating a new comment for every retry or status update.
+- Bound automated remediation retries. Retry only actionable code/test/build failures; route setup, permission, infrastructure, identity mismatch, and ambiguous failures to human review.
+- Never present a skipped, not-configured, pending, or locally unverified result as a successful required check.
+- Keep pull request review, merge, and deployment approvals under the user's configured policy; this plan does not authorize automatic merging.
+
+## Delivery phases
+
+1. **Contracts and state model:** Define project integration choices, scan types, ticket-creation policy, PR run identity, CI states, Jira synchronization states, retry rules, and evidence contract.
+2. **Low-friction repository onboarding:** Add GitHub repository selection, automatic initial scan, clear webhook readiness, triage flow, and optional threshold-based ticket creation.
+3. **PR scan lifecycle:** Handle PR open/update events, bind scans to exact SHAs, deduplicate events/results, and prevent remediation feedback loops.
+4. **CI choice and setup:** Add existing Jenkins, guided Jenkins setup, local Jenkins/companion, and hosted CI options. Preserve scan and ticketing when CI is skipped.
+5. **Jenkins job discovery and creation:** Implement authorization/pairing, multibranch discovery, guided creation when missing, PR-discovery validation, and clear recovery instructions.
+6. **Single-build reporting:** Make Jenkins PR builds event-driven and read-only from Bankai's perspective; correlate exact commit results and reconcile without duplicate starts.
+7. **One-click Jira and synchronization:** Add Atlassian OAuth, site/project selection, ticket linking, idempotent issue creation, and defined status synchronization.
+8. **Hardening and rollout:** Verify retries, outages, offline Desktop, webhook duplicates, permissions, local/private networking, evidence redaction, and migration behavior. Roll out behind per-project settings and monitor duplicate-build, scan, and issue-creation rates.
+
+## Acceptance criteria
+
+- Connecting a repository automatically queues exactly one initial scan.
+- Findings are deduplicated and available in triage; ticket creation follows the user's selected or configured policy.
+- Jenkins setup supports an existing installation, a guided setup when absent, and local Jenkins without public exposure.
+- If a multibranch job is missing, Bankai guides the user through creating and validating it.
+- Hosted CI is offered when Jenkins is unavailable, and all non-CI Bankai features remain usable if no CI is configured.
+- Jira Cloud can be connected with one-click authorization and project selection; issue synchronization does not create duplicates.
+- Every PR head revision receives at most one automatic scan and one automatic CI build, and reported results identify the exact full SHA.
+- Delayed results, Desktop restarts, and connectivity failures do not trigger a second build automatically.
+- Tickets and PR evidence show accurate scan, CI, and Jira status, with clear recovery steps and no exposed secrets.
+- Users retain control of PR review and merge.
+
+## Explicitly out of scope for this plan
+
+- Automatically merging pull requests.
+- Automatically inventing deployment destinations or adding deployment credentials to repositories.
+- Requiring users to expose a local Jenkins or private Jira server to the public internet.
+- Treating an unverified local CI result as a trusted passing check.
+- Unbounded retries or automatic ticket creation without user-configured deduplication and thresholds.

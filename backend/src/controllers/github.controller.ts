@@ -1,3 +1,4 @@
+import { prepareCheckout } from "../lib/jenkins-checkout.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Request, Response } from "express";
@@ -210,6 +211,7 @@ function toPublicConnection(row: GithubConnectionRow, projectId: string) {
   return {
     connected: row.github_connected_at !== null,
     repo: row.github_repo,
+    checkoutAppUrl: env.BANKAI_GITHUB_APP_SLUG ? `https://github.com/apps/${encodeURIComponent(env.BANKAI_GITHUB_APP_SLUG)}/installations/new` : null,
     defaultBranch: row.github_default_branch,
     connectedAt: row.github_connected_at,
     webhookRegistered: row.github_webhook_registered_at !== null,
@@ -755,4 +757,12 @@ export async function acceptHostedCiWorkflow(req: Request, res: Response): Promi
     if (error instanceof GithubApiError) throw new HttpError(error.status === 403 ? 403 : 502, error.message);
     throw error;
   }
+}
+export async function prepareJenkinsCheckout(req: Request, res: Response): Promise<void> {
+  requireRole(req.project!.myRole, ["owner", "admin", "editor"]);
+  const github = await loadGithubCreds(userScopedClient(req), req.project!.id);
+  if (!github) throw new HttpError(422, "Connect a GitHub repository before starting checks.");
+  const checkout = await prepareCheckout(github.creds, req.body?.pr, req.body?.sha,
+    { id: env.BANKAI_GITHUB_APP_ID, key: env.BANKAI_GITHUB_APP_PRIVATE_KEY, slug: env.BANKAI_GITHUB_APP_SLUG });
+  res.set("Cache-Control", "no-store").json(checkout);
 }
