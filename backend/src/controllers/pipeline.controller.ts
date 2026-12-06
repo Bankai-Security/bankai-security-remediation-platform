@@ -95,7 +95,7 @@ function jenkinsJobName(jobUrl: string): string | undefined {
   try {
     const pathname = new URL(jobUrl).pathname.replace(/\/+$/, "");
     const match = pathname.match(/\/job\/([^/]+)$/);
-    return match ? decodeURIComponent(match[1]) : undefined;
+    return match?.[1] ? decodeURIComponent(match[1]) : undefined;
   } catch { return undefined; }
 }
 
