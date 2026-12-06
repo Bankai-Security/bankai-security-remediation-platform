@@ -150,8 +150,11 @@ export default function AccountSettings() {
   const [savingPassword, setSavingPassword] = useState(false);
 
   const [githubAccount, setGithubAccount] = useState<GithubAccountStatus | null>(null);
-  const [githubAccountBusy, setGithubAccountBusy] = useState(false);
+  const [githubConnectBusy, setGithubConnectBusy] = useState(false);
+  const [githubDisconnectBusy, setGithubDisconnectBusy] = useState(false);
   const [githubAccountBanner, setGithubAccountBanner] = useState<'connected' | 'error' | null>(null);
+  const [githubAccountError, setGithubAccountError] = useState<string | null>(null);
+  const [githubAccountNotice, setGithubAccountNotice] = useState<string | null>(null);
   const [jiraAccount, setJiraAccount] = useState<JiraAccountOAuthStatus | null>(null);
   const [jiraAccountBusy, setJiraAccountBusy] = useState(false);
   const [jiraAccountBanner, setJiraAccountBanner] = useState<'connected' | 'error' | null>(null);
@@ -185,20 +188,32 @@ export default function AccountSettings() {
   }, []);
 
   const handleConnectGithubAccount = async () => {
-    setGithubAccountBusy(true);
+    setGithubConnectBusy(true);
+    setGithubAccountError(null);
+    setGithubAccountNotice(null);
     try {
       const { authorizationUrl } = await startGithubAccountOAuth();
       await openOAuthUrl(authorizationUrl);
-    } catch { setGithubAccountBanner('error'); setGithubAccountBusy(false); }
+      setGithubAccountNotice('GitHub authorization opened. Finish in your browser, then return to Bankai.');
+    } catch (err) {
+      setGithubAccountBanner('error');
+      setGithubAccountError(err instanceof ApiError ? err.message : 'Could not open GitHub authorization. Please try again.');
+    } finally {
+      setGithubConnectBusy(false);
+    }
   };
 
   const handleDisconnectGithubAccount = async () => {
-    setGithubAccountBusy(true);
+    setGithubDisconnectBusy(true);
+    setGithubAccountError(null);
+    setGithubAccountNotice(null);
     try {
       const status = await disconnectGithubAccount();
       setGithubAccount(status);
+    } catch (err) {
+      setGithubAccountError(err instanceof ApiError ? err.message : 'Could not disconnect your GitHub account. Please try again.');
     } finally {
-      setGithubAccountBusy(false);
+      setGithubDisconnectBusy(false);
     }
   };
 
@@ -432,12 +447,15 @@ export default function AccountSettings() {
           {githubAccountBanner === 'connected' && (
             <div className="account-settings-success" role="status" style={{ marginTop: 12 }}>GitHub account connected.</div>
           )}
-          {githubAccountBanner === 'error' && (
+          {githubAccountBanner === 'error' && !githubAccountError && (
             <div className="new-project-error" role="alert" style={{ marginTop: 12 }}>
               Could not connect your GitHub account. Please try again.
             </div>
           )}
-          {githubAccountBusy && <div className="account-settings-hint" role="status" style={{ marginTop: 12 }}>Opening GitHub authorization…</div>}
+          {githubAccountError && <div className="new-project-error" role="alert" style={{ marginTop: 12 }}>{githubAccountError}</div>}
+          {githubAccountNotice && <div className="account-settings-hint" role="status" style={{ marginTop: 12 }}>{githubAccountNotice}</div>}
+          {githubConnectBusy && <div className="account-settings-hint" role="status" style={{ marginTop: 12 }}>Opening GitHub authorization…</div>}
+          {githubDisconnectBusy && <div className="account-settings-hint" role="status" style={{ marginTop: 12 }}>Disconnecting GitHub account…</div>}
 
           {githubAccount?.connected ? (
             <div className="new-project-actions" style={{ marginTop: 16 }}>
@@ -446,24 +464,24 @@ export default function AccountSettings() {
                 type="button"
                 className="new-project-create-btn"
                 onClick={() => void handleConnectGithubAccount()}
-                disabled={githubAccountBusy}
+                disabled={githubConnectBusy || githubDisconnectBusy}
               >
-                {githubAccountBusy ? 'Opening GitHub…' : 'Reconnect GitHub'}
+                {githubConnectBusy ? 'Opening GitHub…' : 'Reconnect GitHub'}
               </button>
               <button
                 type="button"
                 className="new-project-create-btn"
                 style={{ background: 'var(--color-red)' }}
                 onClick={() => void handleDisconnectGithubAccount()}
-                disabled={githubAccountBusy}
+                disabled={githubConnectBusy || githubDisconnectBusy}
               >
-                {githubAccountBusy ? 'Disconnecting…' : 'Disconnect account'}
+                {githubDisconnectBusy ? 'Disconnecting…' : 'Disconnect account'}
               </button>
             </div>
           ) : (
             <div className="new-project-actions" style={{ marginTop: 16 }}>
-              <button type="button" className="new-project-create-btn" onClick={() => void handleConnectGithubAccount()} disabled={githubAccountBusy}>
-                {githubAccountBusy ? 'Opening GitHub…' : 'Connect GitHub account'}
+              <button type="button" className="new-project-create-btn" onClick={() => void handleConnectGithubAccount()} disabled={githubConnectBusy || githubDisconnectBusy}>
+                {githubConnectBusy ? 'Opening GitHub…' : 'Connect GitHub account'}
               </button>
             </div>
           )}
