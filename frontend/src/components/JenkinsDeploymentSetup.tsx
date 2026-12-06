@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { recordJenkinsAuditAction } from "../lib/api";
 
 type JenkinsJob = { name: string; url: string; color: string; supportsPullRequests?: boolean };
@@ -14,14 +14,17 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const inspectionId = useRef(0);
   const deployableJobs = jobs.filter((job) => !job.supportsPullRequests);
 
   const inspectJob = async (url: string) => {
+    const requestId = ++inspectionId.current;
     const api = window.bankaiDesktop;
-    if (!api || !url) { setDefinitions(null); setValues({}); return; }
+    if (!api || !url) { setDefinitions(null); setValues({}); setBusy(false); setError(null); return; }
     setBusy(true); setError(null);
     try {
       const result = await api.getJenkinsJobParameters(url);
+      if (requestId !== inspectionId.current) return;
       setDefinitions(result);
       const key = `bankai-cd-parameters:${projectId}:${url}`;
       let saved: Record<string, string> = {};
@@ -29,8 +32,10 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
       const defaults = Object.fromEntries(result.parameters.map((item) => [item.name, item.defaultValue]));
       setValues({ ...defaults, ...Object.fromEntries(Object.entries(saved).filter(([name, value]) => result.parameters.some((p) => p.name === name) && typeof value === "string")) });
     } catch (reason) {
-      setDefinitions(null); setError(reason instanceof Error ? reason.message : "Could not inspect the deployment job.");
-    } finally { setBusy(false); }
+      if (requestId === inspectionId.current) {
+        setDefinitions(null); setError(reason instanceof Error ? reason.message : "Could not inspect the deployment job.");
+      }
+    } finally { if (requestId === inspectionId.current) setBusy(false); }
   };
 
   useEffect(() => {

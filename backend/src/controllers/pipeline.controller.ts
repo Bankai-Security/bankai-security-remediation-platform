@@ -114,7 +114,8 @@ async function markJenkinsNeedsReview(projectId: string, run: { id: string; tick
   let ticketUpdate = supabaseAdmin.from("tickets").update({ ci_status: "needs_review", ci_run_url: buildUrl ?? undefined, ci_error: safeMessage })
     .eq("id", run.ticket_id).eq("project_id", projectId);
   if (run.commit_sha) ticketUpdate = ticketUpdate.eq("github_fix_commit_sha", run.commit_sha);
-  await ticketUpdate;
+  const { error: ticketError } = await ticketUpdate;
+  if (ticketError) throw new HttpError(500, "Could not update the ticket's Jenkins recovery state.");
   await recordActivity(supabaseAdmin, { projectId, actorId: null, actorLabel: "Bankai Desktop", eventType: "pipeline",
     summary: "marked Jenkins verification for as needing review", linkLabel: `PR #${run.pull_request_number}`, linkTo: "tickets", meta: safeMessage });
   await publishJenkinsEvidence(projectId, run.ticket_id);
@@ -133,23 +134,31 @@ export async function claimJenkinsRun(req: Request, res: Response): Promise<void
   if (settingsError) throw new HttpError(500, "Could not load the selected CI provider.");
   if (verificationSettings?.verification_provider !== "jenkins") { res.status(204).end(); return; }
   const staleBefore = new Date(Date.now() - JENKINS_RUN_STALE_MS).toISOString();
-  const { data: staleRuns } = await supabaseAdmin.from("pipeline_runs").update({ status: "needs_review", conclusion: "desktop_disconnected",
+  const { data: staleRuns, error: staleRunsError } = await supabaseAdmin.from("pipeline_runs").update({ status: "needs_review", conclusion: "desktop_disconnected",
     failure_summary: "Bankai Desktop stopped reporting before this build finished. Check Jenkins before retrying.", completed_at: new Date().toISOString() })
-    .eq("project_id", req.project!.id).eq("status", "in_progress").lt("claimed_at", staleBefore).select("ticket_id");
+    .eq("project_id", req.project!.id).eq("status", "in_progress").lt("claimed_at", staleBefore).select("ticket_id,commit_sha");
+  if (staleRunsError) throw new HttpError(500, "Could not recover stale Jenkins runs.");
   for (const stale of staleRuns ?? []) {
-    await supabaseAdmin.from("tickets").update({ ci_status: "needs_review", ci_error: "Bankai Desktop stopped reporting before this build finished. Check Jenkins before retrying." })
-      .eq("id", stale.ticket_id).eq("project_id", req.project!.id);
+    let ticketUpdate = supabaseAdmin.from("tickets").update({ ci_status: "needs_review", ci_error: "Bankai Desktop stopped reporting before this build finished. Check Jenkins before retrying." })
+      .eq("id", stale.ticket_id).eq("project_id", req.project!.id).eq("ci_status", "running");
+    if (stale.commit_sha) ticketUpdate = ticketUpdate.eq("github_fix_commit_sha", stale.commit_sha);
+    const { error: ticketError } = await ticketUpdate;
+    if (ticketError) throw new HttpError(500, "Could not update a stale Jenkins ticket.");
     await recordActivity(supabaseAdmin, { projectId: req.project!.id, actorId: null, actorLabel: "Bankai Desktop recovery", eventType: "pipeline",
       summary: "marked a stale Jenkins build for review on", linkTo: "tickets" });
   }
   for (const ticketId of new Set((staleRuns ?? []).map((run) => run.ticket_id))) await publishJenkinsEvidence(req.project!.id, ticketId);
   const deploymentStaleBefore = new Date(Date.now() - 30 * 60_000).toISOString();
-  const { data: staleDeployments } = await supabaseAdmin.from("pipeline_runs").update({ deployment_status: "needs_review",
+  const { data: staleDeployments, error: staleDeploymentsError } = await supabaseAdmin.from("pipeline_runs").update({ deployment_status: "needs_review",
     deployment_error: "Bankai Desktop stopped reporting before the deployment finished. Check Jenkins before retrying.", deployment_completed_at: new Date().toISOString() })
-    .eq("project_id", req.project!.id).eq("deployment_status", "running").lt("deployment_started_at", deploymentStaleBefore).select("ticket_id");
+    .eq("project_id", req.project!.id).eq("deployment_status", "running").lt("deployment_started_at", deploymentStaleBefore).select("ticket_id,commit_sha");
+  if (staleDeploymentsError) throw new HttpError(500, "Could not recover stale Jenkins deployments.");
   for (const stale of staleDeployments ?? []) {
-    await supabaseAdmin.from("tickets").update({ cd_status: "needs_review", cd_error: "Bankai Desktop stopped reporting before the deployment finished. Check Jenkins before retrying." })
-      .eq("id", stale.ticket_id).eq("project_id", req.project!.id);
+    let ticketUpdate = supabaseAdmin.from("tickets").update({ cd_status: "needs_review", cd_error: "Bankai Desktop stopped reporting before the deployment finished. Check Jenkins before retrying." })
+      .eq("id", stale.ticket_id).eq("project_id", req.project!.id).eq("ci_status", "passed").eq("cd_status", "running");
+    if (stale.commit_sha) ticketUpdate = ticketUpdate.eq("github_fix_commit_sha", stale.commit_sha);
+    const { error: ticketError } = await ticketUpdate;
+    if (ticketError) throw new HttpError(500, "Could not update a stale Jenkins deployment ticket.");
     await recordActivity(supabaseAdmin, { projectId: req.project!.id, actorId: null, actorLabel: "Bankai Desktop recovery", eventType: "pipeline",
       summary: "marked a stale Jenkins deployment for review on", linkTo: "tickets" });
   }
@@ -299,8 +308,11 @@ export async function finishJenkinsRun(req: Request, res: Response): Promise<voi
     }
   } else if (state === "failed" && (run.retry_count >= MAX_RETRIES || !eligible)) ciStatus = "needs_review";
   const ciError = ciStatus === "needs_review" ? (eligible ? "The automatic retry limit was reached. Review the Jenkins build and update the pull request." : "Jenkins failed for a setup or environment reason. Fix the Jenkins configuration, then review the pull request.") : summary;
-  if (ciStatus !== "retrying") await supabaseAdmin.from("tickets").update({ ci_status: ciStatus, ci_run_url: validBuildUrl, ci_error: ciError })
-    .eq("id", run.ticket_id).eq("project_id", req.project!.id).eq("github_fix_commit_sha", run.commit_sha);
+  if (ciStatus !== "retrying") {
+    const { error: ticketUpdateError } = await supabaseAdmin.from("tickets").update({ ci_status: ciStatus, ci_run_url: validBuildUrl, ci_error: ciError })
+      .eq("id", run.ticket_id).eq("project_id", req.project!.id).eq("github_fix_commit_sha", run.commit_sha);
+    if (ticketUpdateError) throw new HttpError(500, "The Jenkins result was saved, but the ticket status could not be updated.");
+  }
   if (ciStatus !== "retrying") await publishJenkinsEvidence(req.project!.id, run.ticket_id);
   await recordActivity(supabaseAdmin, { projectId: req.project!.id, actorId: req.user!.id, actorLabel: "Bankai Desktop", eventType: "pipeline",
     summary: state === "passed" ? "passed Jenkins verification for" : state === "failed" ? `reported Jenkins ${ciStatus} for` : "cancelled Jenkins verification for",
@@ -658,23 +670,38 @@ export async function reportJenkinsDeploymentVerification(req: Request, res: Res
   const ticketResult = result;
   if (run.verification_status && run.verification_status !== "running") {
     if (run.verification_status === result && JSON.stringify(run.verification_report) === JSON.stringify(report)) {
-      res.status(200).json({ verificationStatus: result, duplicate: true }); return;
+      const { data: repaired, error: repairError } = await supabaseAdmin.from("tickets").update({
+        cd_verification_status: result, cd_verification_environment: report.environment,
+        cd_verification_error: result === "passed" ? null : result === "failed" ? report.deploymentOutcome === "failed" ? "Deployment did not complete successfully." : "Deployment completed, but one or more health checks failed."
+          : "The deployed commit or verification report could not be confirmed.",
+      }).eq("id", run.ticket_id).eq("project_id", req.project!.id).eq("github_fix_commit_sha", run.commit_sha)
+        .eq("cd_run_url", run.deployment_build_url).select("id").maybeSingle();
+      if (repairError) throw new HttpError(500, "The verification result was saved, but the ticket status could not be updated.");
+      if (repaired) await publishJenkinsEvidence(req.project!.id, run.ticket_id);
+      res.status(200).json({ verificationStatus: result, duplicate: true, superseded: !repaired }); return;
     }
     throw new HttpError(409, "A different verification result is already recorded for this deployment.");
   }
   const now = new Date().toISOString();
-  const { error: saveError } = await supabaseAdmin.from("pipeline_runs").update({
+  let saveQuery = supabaseAdmin.from("pipeline_runs").update({
     verification_status: result, verification_environment: report.environment, verification_commit_sha: report.observedCommitSha,
     verification_report: report, verification_build_url: requestedBuildUrl, verification_started_at: run.verification_status ? undefined : now,
     verification_completed_at: result === "running" ? null : now,
   }).eq("id", run.id).eq("claimed_by", deviceId);
+  saveQuery = run.verification_status == null ? saveQuery.is("verification_status", null) : saveQuery.eq("verification_status", run.verification_status);
+  const { data: saved, error: saveError } = await saveQuery.select("id").maybeSingle();
   if (saveError) throw new HttpError(500, "Could not save the deployment verification report.");
-  const { error: ticketError } = await supabaseAdmin.from("tickets").update({
+  if (!saved) throw new HttpError(409, "The deployment verification changed while Bankai was saving the report. Refresh the ticket and retry.");
+  const { data: updatedTicket, error: ticketError } = await supabaseAdmin.from("tickets").update({
     cd_verification_status: ticketResult, cd_verification_environment: report.environment,
     cd_verification_error: result === "passed" ? null : result === "failed" ? report.deploymentOutcome === "failed" ? "Deployment did not complete successfully." : "Deployment completed, but one or more health checks failed."
       : result === "needs_review" ? "The deployed commit or verification report could not be confirmed." : null,
-  }).eq("id", run.ticket_id).eq("project_id", req.project!.id);
+  }).eq("id", run.ticket_id).eq("project_id", req.project!.id).eq("github_fix_commit_sha", run.commit_sha)
+    .eq("cd_run_url", run.deployment_build_url).select("id").maybeSingle();
   if (ticketError) throw new HttpError(500, "Could not update the ticket verification status.");
+  if (!updatedTicket) {
+    res.status(200).json({ verificationStatus: result, superseded: true }); return;
+  }
   await publishJenkinsEvidence(req.project!.id, run.ticket_id);
   res.status(200).json({ verificationStatus: result });
 }
@@ -699,15 +726,18 @@ export async function cancelQueuedJenkinsRun(req: Request, res: Response): Promi
     .eq("id", queued.id).eq("status", "queued").select("id").maybeSingle();
   if (cancelError) throw new HttpError(500, "Could not cancel the queued Jenkins run.");
   if (!cancelled) throw new HttpError(409, "This Jenkins run has already started.");
-  await supabaseAdmin.from("tickets").update({ ci_status: "cancelled", ci_error: null }).eq("id", ticketId).eq("project_id", req.project!.id);
+  const { error: ticketError } = await supabaseAdmin.from("tickets").update({ ci_status: "cancelled", ci_error: null })
+    .eq("id", ticketId).eq("project_id", req.project!.id).eq("ci_status", "queued");
+  if (ticketError) throw new HttpError(500, "The Jenkins run was cancelled, but the ticket status could not be updated.");
   await publishJenkinsEvidence(req.project!.id, ticketId);
   res.status(200).json({ cancelled: true });
 }
 
 export async function retryJenkinsVerification(req: Request, res: Response): Promise<void> {
   requireRole(req.project!.myRole, ["owner", "admin", "editor"]);
-  const { data: verification } = await supabaseAdmin.from("projects").select("verification_provider")
+  const { data: verification, error: verificationError } = await supabaseAdmin.from("projects").select("verification_provider")
     .eq("id", req.project!.id).maybeSingle();
+  if (verificationError) throw new HttpError(500, "Could not load the selected CI provider.");
   if (verification?.verification_provider !== "jenkins") {
     throw new HttpError(409, "Manual verification retries are available only when Jenkins is the selected provider.");
   }
