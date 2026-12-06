@@ -308,6 +308,101 @@ export async function finishJenkinsRun(req: Request, res: Response): Promise<voi
   res.status(200).json({ ciStatus, retrying: ciStatus === "retrying" });
 }
 
+export async function retryJenkinsDeployment(req: Request, res: Response): Promise<void> {
+  requireRole(req.project!.myRole, ["owner", "admin", "editor"]);
+  const ticketId = Array.isArray(req.params.ticketId) ? req.params.ticketId[0] : req.params.ticketId;
+  const { deviceId, jobUrl: requestedJobUrl, verificationEnvironment } = req.body ?? {};
+  if (!ticketId || typeof deviceId !== "string" || !/^[\w.-]{8,100}$/.test(deviceId)
+    || typeof requestedJobUrl !== "string"
+    || (verificationEnvironment != null && (typeof verificationEnvironment !== "string" || !verificationEnvironment.trim() || verificationEnvironment.length > 100))) {
+    throw new HttpError(400, "The Jenkins deployment retry request is invalid.");
+  }
+  const requestedJob = validateJenkinsJobUrl(requestedJobUrl);
+  const { data: verificationSettings, error: settingsError } = await supabaseAdmin.from("projects")
+    .select("verification_provider").eq("id", req.project!.id).maybeSingle();
+  if (settingsError) throw new HttpError(500, "Could not load the selected CI provider.");
+  if (verificationSettings?.verification_provider !== "jenkins") throw new HttpError(409, "CD retries require Jenkins to be the selected verification provider.");
+
+  const { data: ticket, error: ticketError } = await supabaseAdmin.from("tickets")
+    .select("id,ci_status,cd_status,github_pr_number,github_pr_state,github_branch_name,github_fix_commit_sha")
+    .eq("id", ticketId).eq("project_id", req.project!.id).maybeSingle();
+  if (ticketError) throw new HttpError(500, "Could not load the remediation pull request for deployment retry.");
+  if (!ticket) throw new HttpError(404, "Ticket not found.");
+  if (ticket.ci_status !== "passed" || !ticket.github_fix_commit_sha) throw new HttpError(409, "A passing Jenkins verification for the current pull request commit is required before retrying deployment.");
+  if (!ticket.github_pr_number || ticket.github_pr_state !== "open" || !ticket.github_branch_name) throw new HttpError(409, "The remediation pull request must still be open to retry deployment.");
+  if (!["failed", "cancelled"].includes(ticket.cd_status ?? "")) throw new HttpError(409, "Only a failed or cancelled deployment can be retried. Check Jenkins before retrying a deployment that needs review.");
+
+  const github = await loadGithubCreds(supabaseAdmin, req.project!.id);
+  if (!github) throw new HttpError(409, "Reconnect GitHub before retrying deployment for this pull request.");
+  let pr: Awaited<ReturnType<typeof getPullRequest>>;
+  let headSha: string;
+  try {
+    [pr, headSha] = await Promise.all([
+      getPullRequest(github.creds, ticket.github_pr_number),
+      getBranchHeadSha(github.creds, ticket.github_branch_name),
+    ]);
+  } catch (error) {
+    if (error instanceof GithubApiError) {
+      if (error.status === 401) throw new HttpError(409, "GitHub rejected the saved connection. Reconnect GitHub, then retry deployment.");
+      if (error.status === 403 || error.status === 429) throw new HttpError(503, "GitHub is temporarily blocking API requests. Wait for its rate limit to reset, then retry deployment.");
+      throw new HttpError(502, `Could not verify the pull request with GitHub. ${error.message}`);
+    }
+    throw new HttpError(503, "Could not reach GitHub to verify the pull request. Check the connection and retry deployment.");
+  }
+  const expectedSha = ticket.github_fix_commit_sha.toLowerCase();
+  if (!pr || pr.state !== "open" || pr.headRef !== ticket.github_branch_name || !pr.headSha
+    || pr.headSha.toLowerCase() !== headSha.toLowerCase() || headSha.toLowerCase() !== expectedSha) {
+    throw new HttpError(409, "The pull request changed after CI passed. Run CI for its latest commit before retrying deployment.");
+  }
+
+  const { data: run, error: runError } = await supabaseAdmin.from("pipeline_runs")
+    .select("id,commit_sha,conclusion,jenkins_job_url,deployment_job_url,deployment_status,pull_request_number,verification_expected_environment")
+    .eq("ticket_id", ticketId).eq("project_id", req.project!.id).eq("commit_sha", expectedSha)
+    .eq("conclusion", "passed").eq("pull_request_number", ticket.github_pr_number)
+    .in("deployment_status", ["failed", "cancelled"]).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (runError) throw new HttpError(500, "Could not load the failed Jenkins deployment.");
+  if (!run || !run.deployment_job_url) throw new HttpError(409, "The previous Jenkins deployment job is unavailable. Reconfigure CD before retrying.");
+  const jobUrl = validateJenkinsJobUrl(run.deployment_job_url);
+  if (requestedJob !== jobUrl) throw new HttpError(409, "The configured deployment job changed. Review CD settings and retry again.");
+  try {
+    const ciJob = new URL(validateJenkinsJobUrl(run.jenkins_job_url));
+    const deployJob = new URL(jobUrl);
+    if (ciJob.origin !== deployJob.origin || ciJob.protocol !== deployJob.protocol
+      || ciJob.pathname.replace(/\/+$/, "") === deployJob.pathname.replace(/\/+$/, "")) throw new Error("deployment job must be separate from PR verification");
+  } catch { throw new HttpError(409, "The configured Jenkins deployment job is invalid or matches the PR verification job."); }
+
+  const expectedEnvironment = typeof verificationEnvironment === "string" ? verificationEnvironment.trim().slice(0, 100) : null;
+  const now = new Date().toISOString();
+  const { data: claimed, error: claimError } = await supabaseAdmin.from("pipeline_runs").update({
+    deployment_status: "running", claimed_by: deviceId, deployment_started_at: now, deployment_completed_at: null,
+    deployment_build_url: null, deployment_build_number: null, deployment_target_url: null, deployment_error: null,
+    verification_expected_environment: expectedEnvironment, verification_device_id: expectedEnvironment ? deviceId : null,
+    verification_status: null, verification_environment: null,
+    verification_build_url: null, verification_commit_sha: null, verification_report: null,
+    verification_started_at: null, verification_completed_at: null,
+  }).eq("id", run.id).eq("commit_sha", expectedSha).eq("conclusion", "passed")
+    .in("deployment_status", ["failed", "cancelled"]).select("id").maybeSingle();
+  if (claimError) throw new HttpError(500, "Could not claim the Jenkins deployment retry.");
+  if (!claimed) throw new HttpError(409, "Another deployment retry already started. Refresh the ticket before trying again.");
+
+  const verificationStatus = expectedEnvironment ? "queued" : "not_configured";
+  const { data: updatedTicket, error: updateError } = await supabaseAdmin.from("tickets").update({
+    cd_status: "running", cd_run_url: jobUrl, cd_error: null, cd_target_url: null,
+    cd_verification_status: verificationStatus, cd_verification_environment: expectedEnvironment, cd_verification_error: null,
+  }).eq("id", ticketId).eq("project_id", req.project!.id).eq("ci_status", "passed")
+    .eq("github_pr_state", "open").eq("github_fix_commit_sha", expectedSha).in("cd_status", ["failed", "cancelled"])
+    .select("id").maybeSingle();
+  if (updateError || !updatedTicket) {
+    await supabaseAdmin.from("pipeline_runs").update({ deployment_status: "needs_review", deployment_error: "The ticket changed while Bankai was starting the deployment retry.", deployment_completed_at: new Date().toISOString() }).eq("id", run.id).eq("claimed_by", deviceId);
+    throw new HttpError(updateError ? 500 : 409, "The ticket changed while Bankai was starting the deployment retry. Refresh before retrying.");
+  }
+
+  await recordActivity(supabaseAdmin, { projectId: req.project!.id, actorId: req.user!.id, actorLabel: req.user!.email ?? "Bankai user",
+    eventType: "pipeline", summary: "started a Jenkins deployment retry for", linkLabel: `PR #${ticket.github_pr_number}`, linkTo: "tickets" });
+  await publishJenkinsEvidence(req.project!.id, ticketId);
+  res.status(202).json({ runId: run.id, commitSha: expectedSha, jobUrl, verificationEnvironment: expectedEnvironment });
+}
+
 export async function reportJenkinsProgress(req: Request, res: Response): Promise<void> {
   requireRole(req.project!.myRole, ["owner", "admin", "editor"]);
   const { deviceId, buildUrl, buildNumber, jobUrl } = req.body ?? {};

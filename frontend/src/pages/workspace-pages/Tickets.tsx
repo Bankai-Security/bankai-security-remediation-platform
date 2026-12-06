@@ -5,7 +5,7 @@ import GithubIcon from '../../components/GithubIcon';
 import JiraIcon from '../../components/JiraIcon';
 import RetryFixButton from '../../components/RetryFixButton';
 import MarkdownText from '../../components/MarkdownText';
-import { ApiError, cancelQueuedJenkinsPipeline, getVerificationSettings, listTickets, retryJenkinsVerification, retryTicketFix, syncTicketsToJira, updateTicketStatus, type Severity, type Ticket, type TicketStatus } from '../../lib/api';
+import { ApiError, cancelQueuedJenkinsPipeline, getVerificationSettings, listTickets, reportJenkinsDeployment, reportJenkinsDeploymentVerification, retryJenkinsDeployment, retryJenkinsVerification, retryTicketFix, syncTicketsToJira, updateTicketStatus, type Severity, type Ticket, type TicketStatus } from '../../lib/api';
 import { canEdit } from '../../lib/roles';
 import { useProject } from '../../lib/project-context';
 import './Tickets.css';
@@ -26,6 +26,13 @@ function statusColor(status: TicketStatus) {
   if (status === 'In Progress') return { dot: 'var(--color-blue)', color: 'var(--color-blue-text)' };
   if (status === 'In Review') return { dot: 'var(--color-warning-dot)', color: 'var(--color-yellow-text)' };
   return { dot: 'var(--color-green)', color: 'var(--color-green-text)' };
+}
+
+function desktopPipelineId(): string {
+  const key = 'bankai-pipeline-device-id';
+  let id = localStorage.getItem(key);
+  if (!id) { id = crypto.randomUUID(); localStorage.setItem(key, id); }
+  return id;
 }
 
 function formatDue(dueDate: string | null): string {
@@ -130,7 +137,9 @@ function isJenkinsBuildUrl(value: string | null): boolean {
   try { return /\/job\/[^/]+\/\d+\/?$/.test(new URL(value).pathname); } catch { return false; }
 }
 
-function DeploymentStatus({ ticket, projectId, onCancel, compact = false }: { ticket: Ticket; projectId: string; onCancel?: () => void; compact?: boolean }) {
+function DeploymentStatus({ ticket, projectId, onCancel, onRetry, retrying = false, compact = false }: {
+  ticket: Ticket; projectId: string; onCancel?: () => void; onRetry?: () => void; retrying?: boolean; compact?: boolean;
+}) {
   if (ticket.cdStatus === 'not_configured') {
     let cdEnabled = false;
     let deploymentJob = '';
@@ -150,17 +159,23 @@ function DeploymentStatus({ ticket, projectId, onCancel, compact = false }: { ti
     return <span className="tickets-pipeline-status"><Link to={`/workspace/${projectId}/jenkins`}>CD not configured · Set up</Link></span>;
   }
   const verificationFailureAfterDeploy = ticket.cdStatus === 'passed' && ticket.cdVerificationStatus === 'failed';
+  const canRetryDeployment = ['failed', 'cancelled'].includes(ticket.cdStatus) && ticket.ciStatus === 'passed' && ticket.githubPrState === 'open';
   const label = verificationFailureAfterDeploy ? 'Deployed · Health check failed' : ticket.cdStatus === 'passed' ? 'Deployment passed' : ticket.cdStatus === 'failed' ? 'Deployment failed'
     : ticket.cdStatus === 'needs_review' ? 'Deployment needs review' : ticket.cdStatus === 'running' ? isJenkinsBuildUrl(ticket.cdRunUrl) ? 'Deploying' : 'Starting deployment in Jenkins'
       : ticket.cdStatus === 'queued' ? 'Deployment queued' : 'Deployment cancelled';
   return <span className="tickets-pipeline-status" title={ticket.cdError ?? label}>
-    {ticket.cdRunUrl ? <a href={ticket.cdRunUrl} target="_blank" rel="noreferrer">{label}</a> : label}
+    <span className="tickets-pipeline-status-heading">
+      {ticket.cdRunUrl ? <a className="tickets-pipeline-status-label" href={ticket.cdRunUrl} target="_blank" rel="noreferrer">{label}</a> : <span className="tickets-pipeline-status-label">{label}</span>}
+      <span className="tickets-pipeline-status-actions">
+        {canRetryDeployment && onRetry && <RetryFixButton className="tickets-ci-retry" onClick={onRetry} retrying={retrying} title="Retry Jenkins deployment" size={19} />}
+        {ticket.cdStatus === 'running' && onCancel && isJenkinsBuildUrl(ticket.cdRunUrl) && <button className="tickets-pipeline-cancel" type="button" onClick={onCancel}>Stop deployment</button>}
+      </span>
+    </span>
     {ticket.cdTargetUrl && <a className="tickets-deployment-target" href={ticket.cdTargetUrl} target="_blank" rel="noreferrer">Open target</a>}
     <span title={ticket.cdVerificationError ?? undefined}> · Verification {ticket.cdVerificationStatus === 'passed' ? 'passed' : ticket.cdVerificationStatus === 'failed' ? 'failed' : ticket.cdVerificationStatus === 'needs_review' ? 'needs review' : ticket.cdVerificationStatus === 'running' ? 'running' : 'not configured'}{ticket.cdVerificationEnvironment ? ` · ${ticket.cdVerificationEnvironment}` : ''}</span>
     <StatusDetails message={ticket.cdVerificationError} compact={compact} />
     {['failed', 'needs_review', 'cancelled'].includes(ticket.cdStatus) && <Link className="tickets-deployment-target" to={`/workspace/${projectId}/jenkins`}>Review Jenkins setup</Link>}
     <StatusDetails message={ticket.cdError} compact={compact} />
-    {ticket.cdStatus === 'running' && onCancel && isJenkinsBuildUrl(ticket.cdRunUrl) && <button className="tickets-pipeline-cancel" type="button" onClick={onCancel}>Stop deployment</button>}
   </span>;
 }
 
@@ -175,6 +190,7 @@ export default function Tickets() {
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [retryingFixId, setRetryingFixId] = useState<string | null>(null);
   const [retryingPipelineId, setRetryingPipelineId] = useState<string | null>(null);
+  const [retryingDeploymentId, setRetryingDeploymentId] = useState<string | null>(null);
   const [verificationProvider, setVerificationProvider] = useState<'none' | 'jenkins' | 'hosted_ci'>('none');
 
   useEffect(() => {
@@ -306,6 +322,102 @@ export default function Tickets() {
       setStatusError('Jenkins stop requested. Bankai will update deployment status when Jenkins confirms it stopped.');
     } catch (reason) {
       setStatusError(reason instanceof Error ? reason.message : 'Could not stop the Jenkins deployment.');
+    }
+  };
+
+  const handleRetryJenkinsDeployment = async (ticketId: string) => {
+    if (!project) return;
+    const desktop = window.bankaiDesktop;
+    const ticket = tickets?.find((item) => item.id === ticketId);
+    if (!desktop || !ticket) return;
+    setRetryingDeploymentId(ticketId);
+    setStatusError(null);
+    let deploymentRetry: Awaited<ReturnType<typeof retryJenkinsDeployment>> | null = null;
+    let unsubscribe: (() => void) | null = null;
+    try {
+      const deviceId = desktopPipelineId();
+      if (ticket.ciStatus !== 'passed' || ticket.githubPrState !== 'open' || !['failed', 'cancelled'].includes(ticket.cdStatus)) {
+        throw new Error('Retry requires a failed or cancelled deployment and a passing CI result for an open PR.');
+      }
+      const enabled = localStorage.getItem(`bankai-cd-enabled:${project.id}`) === 'true';
+      const jobUrl = localStorage.getItem(`bankai-cd-job:${project.id}`) || '';
+      if (!enabled || !jobUrl) throw new Error('Enable CD and select a Jenkins deployment job in CD settings before retrying.');
+      const jobs = await desktop.listJenkinsJobs();
+      if (!jobs.some((job) => job.url === jobUrl && !job.supportsPullRequests)) {
+        throw new Error('The selected deployment job is unavailable or is a PR job. Refresh Jenkins settings and choose a deployment job.');
+      }
+      const parameterInfo = await desktop.getJenkinsJobParameters(jobUrl);
+      if (!parameterInfo.supported) throw new Error(parameterInfo.reason ?? 'This Jenkins deployment job cannot be started safely.');
+      const parameterNames = new Set(parameterInfo.parameters.map((parameter) => parameter.name));
+      if (!parameterNames.has('BANKAI_COMMIT_SHA')) throw new Error('The selected Jenkins job must accept BANKAI_COMMIT_SHA to deploy the verified PR commit.');
+
+      let savedValues: Record<string, unknown> = {};
+      try {
+        const parsed: unknown = JSON.parse(localStorage.getItem(`bankai-cd-parameters:${project.id}:${jobUrl}`) || '{}');
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) savedValues = parsed as Record<string, unknown>;
+      } catch { /* Ignore malformed local settings and use Jenkins defaults. */ }
+      const values = Object.fromEntries(Object.entries(savedValues)
+        .filter(([name, value]) => parameterNames.has(name) && typeof value === 'string')) as Record<string, string>;
+      const verifyDeployment = localStorage.getItem(`bankai-cd-verify:${project.id}`) === 'true';
+      const environment = verifyDeployment ? (localStorage.getItem(`bankai-cd-environment:${project.id}`) || 'staging').trim() : null;
+      if (verifyDeployment && !environment) throw new Error('Enter a deployment environment in CD settings before retrying.');
+
+      const retryRun = await retryJenkinsDeployment(project.id, ticketId, { deviceId, jobUrl, verificationEnvironment: environment });
+      deploymentRetry = retryRun;
+      values.BANKAI_COMMIT_SHA = retryRun.commitSha;
+      const correlationId = crypto.randomUUID();
+      unsubscribe = desktop.onJenkinsJobProgress((progress) => {
+        if (progress.correlationId !== correlationId || progress.jobUrl !== retryRun.jobUrl || progress.state !== 'running' || !progress.buildUrl) return;
+        void reportJenkinsDeployment(project.id, retryRun.runId, { deviceId, state: 'running', buildUrl: progress.buildUrl, buildNumber: progress.number })
+          .catch(() => undefined);
+      });
+
+      const result = await desktop.runJenkinsJob(retryRun.jobUrl, values, correlationId);
+      const state = result.state === 'success' ? 'passed' : result.state === 'aborted' ? 'cancelled' : 'failed';
+      await reportJenkinsDeployment(project.id, retryRun.runId, { deviceId, state, buildUrl: result.buildUrl,
+        buildNumber: result.number, targetUrl: result.targetUrl, verificationEnvironment: retryRun.verificationEnvironment ?? undefined,
+        error: state === 'failed' ? 'Jenkins deployment failed. Review its build output.' : undefined });
+
+      if (retryRun.verificationEnvironment && (state === 'passed' || state === 'failed') && result.buildUrl) {
+        const completedAt = new Date().toISOString();
+        let verificationReport: { environment?: string; observedCommitSha?: string; deploymentOutcome?: 'passed' | 'failed'; deploymentCompletedAt?: string; checks?: Array<{ name: string; passed: boolean; detail?: string }> } | null = null;
+        try {
+          const artifact = await desktop.getJenkinsArtifact(result.buildUrl, 'bankai-verification.json');
+          if (artifact) verificationReport = JSON.parse(artifact);
+        } catch { /* A missing or malformed archive is reported as needs review below. */ }
+        try {
+          if (!verificationReport) {
+            await reportJenkinsDeploymentVerification(project.id, retryRun.runId, { deviceId, state: 'needs_review', environment: retryRun.verificationEnvironment,
+              buildUrl: result.buildUrl, deploymentOutcome: state === 'passed' ? 'passed' : 'failed', deploymentCompletedAt: completedAt, checks: [] });
+          } else {
+            const checks = verificationReport.checks ?? [];
+            const outcome = verificationReport.deploymentOutcome ?? (state === 'passed' ? 'passed' : 'failed');
+            const verificationState = outcome === 'failed' || checks.some((check) => !check.passed) ? 'failed' : 'passed';
+            await reportJenkinsDeploymentVerification(project.id, retryRun.runId, { deviceId, state: verificationState,
+              environment: verificationReport.environment ?? retryRun.verificationEnvironment, buildUrl: result.buildUrl,
+              observedCommitSha: verificationReport.observedCommitSha, deploymentOutcome: outcome,
+              deploymentCompletedAt: verificationReport.deploymentCompletedAt ?? completedAt, checks });
+          }
+        } catch (verificationError) {
+          await reportJenkinsDeploymentVerification(project.id, retryRun.runId, { deviceId, state: 'needs_review',
+            environment: retryRun.verificationEnvironment, buildUrl: result.buildUrl,
+            deploymentOutcome: state === 'passed' ? 'passed' : 'failed', deploymentCompletedAt: completedAt, checks: [] }).catch(() => undefined);
+          setStatusError(verificationError instanceof ApiError ? verificationError.message : 'Deployment finished, but Bankai could not confirm the post-deployment health report.');
+        }
+      }
+    } catch (reason) {
+      if (deploymentRetry) {
+        const message = reason instanceof Error ? reason.message : 'Bankai could not confirm the Jenkins deployment result.';
+        await reportJenkinsDeployment(project.id, deploymentRetry.runId, { deviceId, state: 'needs_review', error: message }).catch(() => undefined);
+      }
+      setStatusError(reason instanceof ApiError ? reason.message : reason instanceof Error ? reason.message : 'Could not retry the Jenkins deployment. Review Jenkins before trying again.');
+    } finally {
+      unsubscribe?.();
+      setRetryingDeploymentId(null);
+      try {
+        const { tickets: refreshed } = await listTickets(project.id);
+        setTickets(refreshed);
+      } catch { /* The normal ticket refresh will reconcile after a temporary API outage. */ }
     }
   };
 
@@ -462,7 +574,8 @@ export default function Tickets() {
                         <RemediationProgress ticket={t} />
                         <PipelineStatus ticket={t} onCancel={editable && (t.ciStatus === 'queued' || t.ciStatus === 'retrying' || (t.ciStatus === 'running' && Boolean(t.ciRunUrl && window.bankaiDesktop))) ? () => void handleCancelPipeline(t.id) : undefined}
                           onRetry={editable && verificationProvider === 'jenkins' && canRetryJenkinsVerification(t) ? () => void handleRetryJenkins(t.id) : undefined} retrying={retryingPipelineId === t.id} />
-                        <DeploymentStatus ticket={t} projectId={project?.id ?? ''} onCancel={editable && Boolean(window.bankaiDesktop) ? () => void handleStopDeployment(t.id) : undefined} />
+                        <DeploymentStatus ticket={t} projectId={project?.id ?? ''} onCancel={editable && Boolean(window.bankaiDesktop) ? () => void handleStopDeployment(t.id) : undefined}
+                          onRetry={editable && verificationProvider === 'jenkins' && Boolean(window.bankaiDesktop) ? () => void handleRetryJenkinsDeployment(t.id) : undefined} retrying={retryingDeploymentId === t.id} />
                         <div className="tickets-kanban-card-meta">
                           {t.service}
                           {t.findingExternalId && (
@@ -552,7 +665,8 @@ export default function Tickets() {
                     <span className="tickets-table-ci">
                       <PipelineStatus ticket={t} onCancel={editable && (t.ciStatus === 'queued' || t.ciStatus === 'retrying' || (t.ciStatus === 'running' && Boolean(t.ciRunUrl && window.bankaiDesktop))) ? () => void handleCancelPipeline(t.id) : undefined}
                         onRetry={editable && verificationProvider === 'jenkins' && canRetryJenkinsVerification(t) ? () => void handleRetryJenkins(t.id) : undefined} retrying={retryingPipelineId === t.id} compact />
-                      <DeploymentStatus ticket={t} projectId={project?.id ?? ''} onCancel={editable && Boolean(window.bankaiDesktop) ? () => void handleStopDeployment(t.id) : undefined} compact />
+                      <DeploymentStatus ticket={t} projectId={project?.id ?? ''} onCancel={editable && Boolean(window.bankaiDesktop) ? () => void handleStopDeployment(t.id) : undefined}
+                        onRetry={editable && verificationProvider === 'jenkins' && Boolean(window.bankaiDesktop) ? () => void handleRetryJenkinsDeployment(t.id) : undefined} retrying={retryingDeploymentId === t.id} compact />
                     </span>
                     <span className="tickets-table-status"><span className="ws-dot-status" style={{ color: sc.color }}><span className="ws-dot" style={{ background: sc.dot }} />{t.status}</span></span>
                     <span className="ws-col-right tickets-table-due" style={{ color: t.overdue ? 'var(--color-error)' : 'var(--color-text-muted)' }}>

@@ -322,7 +322,8 @@ function getJenkinsBuildCommit(build) {
 function progress(event, update) {
   if (!event.sender.isDestroyed()) event.sender.send('bankai:jenkins-job-progress', update);
 }
-async function runJenkinsJob(event, jobUrl, parameters = {}) {
+async function runJenkinsJob(event, jobUrl, parameters = {}, correlationId) {
+  const runCorrelationId = typeof correlationId === 'string' && /^[\w.-]{1,100}$/.test(correlationId) ? correlationId : undefined;
   const credentials = await readJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins before starting a build.');
   const target = validateJenkinsResourceUrl(credentials, jobUrl);
@@ -366,18 +367,21 @@ async function runJenkinsJob(event, jobUrl, parameters = {}) {
   const location = queued.headers.get('location');
   if (!location) throw new Error('Jenkins accepted the build but did not return a queue link. Check the Jenkins job page.');
   const queueUrl = resolveQueueUrl(location, buildUrl);
-  progress(event, { state: 'queued', jobUrl });
+  progress(event, { state: 'queued', jobUrl, correlationId: runCorrelationId });
   let build;
   for (let i = 0; i < 90; i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 2000));
     const response = await jenkinsFetch(credentials, `${queueUrl.replace(/\/$/, '')}/api/json`);
     if (!response.ok) throw new Error(`Could not read Jenkins queue status (HTTP ${response.status}).`);
     const queue = await response.json();
-    if (queue.cancelled) return { state: 'aborted', buildUrl: null, number: null };
+    if (queue.cancelled) {
+      progress(event, { state: 'aborted', jobUrl, correlationId: runCorrelationId });
+      return { state: 'aborted', buildUrl: null, number: null };
+    }
     if (queue.executable) { build = queue.executable; break; }
   }
   if (!build?.url) throw new Error('The build is still queued. Open Jenkins to check its status.');
-  progress(event, { state: 'running', buildUrl: build.url, number: build.number, jobUrl });
+  progress(event, { state: 'running', buildUrl: build.url, number: build.number, jobUrl, correlationId: runCorrelationId });
   const buildDeadline = Date.now() + JENKINS_BUILD_TIMEOUT_MS;
   while (Date.now() < buildDeadline) {
     await new Promise((resolve) => setTimeout(resolve, 3000));
@@ -399,7 +403,7 @@ async function runJenkinsJob(event, jobUrl, parameters = {}) {
       if (targetParameter) {
         try { const parsedTarget = new URL(targetParameter.value); if (parsedTarget.protocol === 'https:' && !parsedTarget.username && !parsedTarget.password) { parsedTarget.search = ''; parsedTarget.hash = ''; targetUrl = parsedTarget.toString(); } } catch { /* omit Jenkins values that are not safe public URLs */ }
       }
-      const result = { state, buildUrl: current.url || build.url, number: current.number, timestamp: current.timestamp || null, durationMs: current.duration || null, commitSha, targetUrl, jobUrl };
+      const result = { state, buildUrl: current.url || build.url, number: current.number, timestamp: current.timestamp || null, durationMs: current.duration || null, commitSha, targetUrl, jobUrl, correlationId: runCorrelationId };
       progress(event, result);
       return result;
     }
@@ -717,7 +721,7 @@ ipcMain.handle('bankai:jenkins-disconnect', async (event) => {
   await fs.rm(JENKINS_STORE(), { force: true });
   return { connected: false };
 });
-ipcMain.handle('bankai:jenkins-run-job', (event, url, parameters) => { assertBankaiSender(event); return runJenkinsJob(event, url, parameters); });
+ipcMain.handle('bankai:jenkins-run-job', (event, url, parameters, correlationId) => { assertBankaiSender(event); return runJenkinsJob(event, url, parameters, correlationId); });
 ipcMain.handle('bankai:jenkins-resume-job', (event, jobUrl, buildUrl) => { assertBankaiSender(event); return resumeJenkinsJob(event, jobUrl, buildUrl); });
 ipcMain.handle('bankai:jenkins-find-recent-build', (event, jobUrl, since, expectedCommitSha) => { assertBankaiSender(event); return findRecentJenkinsBuild(jobUrl, since, expectedCommitSha); });
 ipcMain.handle('bankai:jenkins-build-log', (event, url) => { assertBankaiSender(event); return getJenkinsBuildLog(url); });

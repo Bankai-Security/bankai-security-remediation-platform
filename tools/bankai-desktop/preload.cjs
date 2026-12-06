@@ -17,7 +17,7 @@ contextBridge.exposeInMainWorld('bankaiDesktop', Object.freeze({
   getJenkinsMultibranchIndexingStatus: (jobUrl, scan, includeLog) => ipcRenderer.invoke('bankai:jenkins-indexing-status', jobUrl, scan, includeLog),
   listJenkinsJobs: (repo) => ipcRenderer.invoke('bankai:jenkins-list-jobs', repo),
   disconnectJenkins: () => ipcRenderer.invoke('bankai:jenkins-disconnect'),
-  runJenkinsJob: (url, parameters) => ipcRenderer.invoke('bankai:jenkins-run-job', url, parameters),
+  runJenkinsJob: (url, parameters, correlationId) => ipcRenderer.invoke('bankai:jenkins-run-job', url, parameters, correlationId),
   resumeJenkinsJob: (jobUrl, buildUrl) => ipcRenderer.invoke('bankai:jenkins-resume-job', jobUrl, buildUrl),
   findRecentJenkinsBuild: (jobUrl, since, expectedCommitSha) => ipcRenderer.invoke('bankai:jenkins-find-recent-build', jobUrl, since, expectedCommitSha),
   getJenkinsJobParameters: (url) => ipcRenderer.invoke('bankai:jenkins-get-job-parameters', url),

@@ -619,6 +619,11 @@ export function cancelQueuedJenkinsPipeline(projectId: string, ticketId: string)
 export function retryJenkinsVerification(projectId: string, ticketId: string): Promise<{ queued: boolean }> {
   return apiFetch(`/projects/${projectId}/pipeline/tickets/${ticketId}/retry`, { method: "POST" });
 }
+export function retryJenkinsDeployment(projectId: string, ticketId: string, input: { deviceId: string; jobUrl: string; verificationEnvironment?: string | null }): Promise<{
+  runId: string; commitSha: string; jobUrl: string; verificationEnvironment: string | null;
+}> {
+  return apiFetch(`/projects/${projectId}/pipeline/tickets/${ticketId}/deployment-retry`, { method: "POST", body: JSON.stringify(input) });
+}
 export type JenkinsAuditAction = "connected" | "disconnected" | "ci_job_selected" | "cd_enabled" | "cd_disabled" | "cd_job_selected" | "manual_build_started";
 export function recordJenkinsAuditAction(projectId: string, action: JenkinsAuditAction): Promise<{ recorded: boolean }> {
   return apiFetch(`/projects/${projectId}/pipeline/audit`, { method: "POST", body: JSON.stringify({ action }) });
