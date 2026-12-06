@@ -117,7 +117,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
         // A retry with a persisted build should reconcile that build directly.
         // Other retries need fresh indexing so Jenkins can rediscover a missing
         // PR branch before Bankai looks for its job.
-        if (!selectedDirectJob && !job && !run.buildUrl && desktop.scanJenkinsMultibranch) {
+        if (!selectedDirectJob && !run.buildUrl && desktop.scanJenkinsMultibranch) {
           const scan = await desktop.scanJenkinsMultibranch(scope);
           if (desktop.getJenkinsMultibranchIndexingStatus) {
             // Jenkins may be sleeping for a long GitHub API quota window. Extend
@@ -162,7 +162,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
             }
           }
         }
-        for (let attempt = 0; !selectedDirectJob && attempt < 18 && !job; attempt += 1) {
+        for (let attempt = 0; !selectedDirectJob && attempt < 18 && !run.buildUrl && !job; attempt += 1) {
           if (stopped || localStorage.getItem(`bankai-jenkins-choice:${projectId}`) !== "enabled") break;
           const refreshedJobs = await desktop.listJenkinsJobs();
           job = findPullRequestJob(refreshedJobs, scope, expectedNames, run.pullRequestNumber);
@@ -180,15 +180,15 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
           return;
         }
         activeRunJobUrl = job.url;
-        let existingBuild = run.buildUrl ? { url: run.buildUrl } : null;
-        if (!run.manualRetry && !existingBuild && run.buildSearchSince && desktop.findRecentJenkinsBuild) {
+        let existingBuild: { url: string; timestamp?: number; building?: boolean } | null = run.buildUrl ? { url: run.buildUrl } : null;
+        if (!existingBuild && run.buildSearchSince && desktop.findRecentJenkinsBuild) {
           // Jenkins may build a newly discovered PR branch automatically. Give
           // that build a short window to appear before requesting another one.
           // A desktop app can have a newer preload than main process during an
           // in-place rollout; fall back when that process lacks this IPC route.
           for (let attempt = 0; attempt < 18 && !existingBuild; attempt += 1) {
             try {
-              existingBuild = await desktop.findRecentJenkinsBuild(job.url, run.buildSearchSince);
+              existingBuild = await desktop.findRecentJenkinsBuild(job.url, run.buildSearchSince, run.commitSha ?? undefined);
             } catch (reason) {
               const message = reason instanceof Error ? reason.message : String(reason ?? "");
               if (/No handler registered for ['"]?bankai:jenkins-find-recent-build['"]?/i.test(message)) break;
@@ -197,13 +197,20 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
             if (!existingBuild && attempt < 17) await new Promise((resolve) => window.setTimeout(resolve, 5_000));
           }
         }
+        if (!selectedDirectJob && !run.buildUrl && !existingBuild) {
+          await finishJenkinsPipeline(projectId, run.runId, { deviceId: desktopId(), state: "needs_review", jobUrl: job.url,
+            failureLog: `No Jenkins build matching PR #${run.pullRequestNumber} at commit ${run.commitSha} was found. Bankai did not start a duplicate build. Update Bankai Desktop, check that GitHub's Jenkins webhook is configured, and retry after confirming no build was queued.` });
+          return;
+        }
         const result = selectedDirectJob
           ? run.resume && run.buildUrl
             ? await desktop.resumeJenkinsJob(job.url, run.buildUrl)
             : await desktop.runJenkinsJob(job.url, { BANKAI_PR_NUMBER: String(run.pullRequestNumber), BANKAI_COMMIT_SHA: String(run.commitSha) })
-          : run.manualRetry
-            ? await desktop.runJenkinsJob(job.url)
-            : await desktop.resumeJenkinsJob(job.url, existingBuild?.url ?? run.buildUrl);
+          : existingBuild?.building
+            ? await desktop.resumeJenkinsJob(job.url, existingBuild.url)
+            : run.manualRetry && !existingBuild
+              ? await desktop.runJenkinsJob(job.url)
+              : await desktop.resumeJenkinsJob(job.url, existingBuild?.url ?? run.buildUrl);
         const state = result.state === "success" ? "passed" : result.state === "aborted" ? "cancelled" : "failed";
         const failureLog = state === "failed" && result.buildUrl ? await desktop.getJenkinsBuildLog(result.buildUrl).catch(() => "Jenkins build failed; console output could not be retrieved.") : undefined;
         terminalReports.add(run.runId);

@@ -6,6 +6,7 @@ import WorkspaceBreadcrumb from '../../components/WorkspaceBreadcrumb';
 import './JenkinsDownload.css';
 import JenkinsDeploymentSetup from '../../components/JenkinsDeploymentSetup';
 import { canEdit } from '../../lib/roles';
+import { findPullRequestJob } from '../../lib/jenkins-job-matching';
 
 const downloadUrl = import.meta.env.VITE_BANKAI_DESKTOP_DOWNLOAD_URL;
 type JenkinsJob = { name: string; url: string; color: string; supportsPullRequests?: boolean; directPullRequest?: boolean };
@@ -90,7 +91,7 @@ declare global {
       disconnectJenkins: () => Promise<void>;
       runJenkinsJob: (url: string, parameters?: Record<string, string>) => Promise<JenkinsJobProgress>;
       resumeJenkinsJob: (jobUrl: string, buildUrl?: string | null) => Promise<JenkinsJobProgress>;
-      findRecentJenkinsBuild: (jobUrl: string, since?: string | null) => Promise<{ url: string; timestamp: number } | null>;
+      findRecentJenkinsBuild: (jobUrl: string, since?: string | null, expectedCommitSha?: string) => Promise<{ url: string; timestamp: number; building?: boolean } | null>;
       getJenkinsJobParameters: (url: string) => Promise<{ supported: boolean; reason: string | null; parameters: JenkinsParameterDefinition[] }>;
       getJenkinsArtifact: (buildUrl: string, artifactPath: string) => Promise<string | null>;
       getJenkinsBuildLog: (url: string) => Promise<string>;
@@ -676,17 +677,33 @@ function JenkinsfileSetup({ projectId, onOpenJenkins }: { projectId: string; onO
     try {
       const connection = await desktop.getJenkinsConnection();
       if (!connection.connected) {
-        setPrBuildMessage('Connect Jenkins to let Bankai run this PR directly without a webhook or multibranch scan.');
+        setPrBuildMessage('Connect Jenkins to let Bankai monitor this PR through the repository multibranch pipeline.');
         return;
       }
       const github = await getGithubConnection(projectId);
       if (!github.connected || !github.repo) throw new Error('Connect a GitHub repository before starting the PR build.');
       const setup = await desktop.ensureJenkinsPipeline(github.repo);
       const headSha = result.pullRequest.headSha || result.commitSha;
-      setPrBuildMessage(`Starting direct Jenkins build for PR #${result.pullRequest.number}…`);
-      const resultBuild = await desktop.runJenkinsJob(setup.pipeline.url, {
-        BANKAI_PR_NUMBER: String(result.pullRequest.number), BANKAI_COMMIT_SHA: headSha,
-      });
+      if (!/^[a-f0-9]{40}$/i.test(headSha)) throw new Error('Bankai could not confirm the PR head commit. Refresh the pull request before retrying.');
+      setPrBuildMessage(`Waiting for the repository multibranch job to discover PR #${result.pullRequest.number}…`);
+      let prJob: JenkinsJob | undefined;
+      let matchedBuild: { url: string; timestamp: number; building?: boolean } | null = null;
+      const expectedNames = new Set([`pr-${result.pullRequest.number}`.toLowerCase(), `pr_${result.pullRequest.number}`.toLowerCase(), `pr/${result.pullRequest.number}`.toLowerCase(), result.branchName.toLowerCase()]);
+      for (let attempt = 0; attempt < 36 && !prJob; attempt += 1) {
+        const jobs = await desktop.listJenkinsJobs(github.repo);
+        prJob = findPullRequestJob(jobs, setup.pipeline.url, expectedNames, result.pullRequest.number);
+        if (!prJob && attempt < 35) await new Promise((resolve) => window.setTimeout(resolve, 5000));
+      }
+      if (!prJob) throw new Error(`Jenkins did not discover PR #${result.pullRequest.number}. Check pull request discovery on the repository multibranch job.`);
+      const expectedHead = headSha.toLowerCase();
+      const buildSearchSince = new Date(Date.now() - 5 * 60_000).toISOString();
+      for (let attempt = 0; attempt < 36 && !matchedBuild; attempt += 1) {
+        matchedBuild = await desktop.findRecentJenkinsBuild(prJob.url, buildSearchSince, expectedHead);
+        if (!matchedBuild && attempt < 35) await new Promise((resolve) => window.setTimeout(resolve, 5000));
+      }
+      if (!matchedBuild) throw new Error(`Jenkins did not expose a build for PR #${result.pullRequest.number} at commit ${expectedHead}.`);
+      if (matchedBuild.building) setPrBuildMessage(`Jenkins is building PR #${result.pullRequest.number} at the expected commit…`);
+      const resultBuild = await desktop.resumeJenkinsJob(prJob.url, matchedBuild.url);
       setPrBuild(resultBuild);
       setPrBuildMessage(resultBuild.state === 'success' ? 'The pull request build passed.' : resultBuild.state === 'failure' ? 'The pull request build failed. Review its Jenkins output and update the draft before merging.' : `The pull request build finished: ${resultBuild.state}.`);
     } catch (reason) {
@@ -719,7 +736,7 @@ function JenkinsfileSetup({ projectId, onOpenJenkins }: { projectId: string; onO
         <p className="jenkins-download-note">The draft uses commands found in repository manifests. It includes no deployment steps or credentials. Accepting creates a PR that adds only <code>Jenkinsfile</code>; Bankai will not merge it.</p>
         <div className="jenkins-job-actions"><button className="jenkins-download-cta" type="button" onClick={() => void accept()} disabled={busy}>{busy ? (createdPr ? 'Updating PR…' : 'Creating PR…') : (createdPr ? 'Update PR and rerun Jenkins' : 'Accept and create pull request')}</button>{!createdPr && <button className="jenkins-text-button" type="button" onClick={() => setProposal(null)} disabled={busy}>Discard draft</button>}</div>
       </div>}
-      {createdPr && <div className="jenkinsfile-created-pr"><strong>Jenkinsfile pull request created</strong><span>Review the generated pipeline before merging.</span><a href={createdPr.pullRequest.url} target="_blank" rel="noreferrer">Open PR #{createdPr.pullRequest.number} on GitHub</a>{prBuildMessage && <span role="status">{prBuildMessage}</span>}{prBuildChecking && <span className="jenkins-pr-progress">Running direct Jenkins PR build…</span>}{prBuild?.buildUrl && <button className="jenkins-text-button" type="button" onClick={() => void onOpenJenkins(prBuild.buildUrl!)}>Open PR build in Bankai browser</button>}{!prBuildChecking && <button className="jenkins-text-button" type="button" onClick={() => void runPullRequestBuild(createdPr)}>Run Jenkins PR build again</button>}</div>}
+      {createdPr && <div className="jenkinsfile-created-pr"><strong>Jenkinsfile pull request created</strong><span>Review the generated pipeline before merging.</span><a href={createdPr.pullRequest.url} target="_blank" rel="noreferrer">Open PR #{createdPr.pullRequest.number} on GitHub</a>{prBuildMessage && <span role="status">{prBuildMessage}</span>}{prBuildChecking && <span className="jenkins-pr-progress">Waiting for the multibranch PR build…</span>}{prBuild?.buildUrl && <button className="jenkins-text-button" type="button" onClick={() => void onOpenJenkins(prBuild.buildUrl!)}>Open PR build in Bankai browser</button>}{!prBuildChecking && <button className="jenkins-text-button" type="button" onClick={() => void runPullRequestBuild(createdPr)}>Check Jenkins PR build again</button>}</div>}
       {error && <p className="jenkins-browser-error" role="alert">{error}</p>}
       {!busy && githubConnected && !inspection && error && <button className="jenkins-text-button" type="button" onClick={() => void refresh()}>Try again</button>}
     </section>

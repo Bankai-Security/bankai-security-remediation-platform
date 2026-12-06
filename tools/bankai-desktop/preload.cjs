@@ -19,7 +19,7 @@ contextBridge.exposeInMainWorld('bankaiDesktop', Object.freeze({
   disconnectJenkins: () => ipcRenderer.invoke('bankai:jenkins-disconnect'),
   runJenkinsJob: (url, parameters) => ipcRenderer.invoke('bankai:jenkins-run-job', url, parameters),
   resumeJenkinsJob: (jobUrl, buildUrl) => ipcRenderer.invoke('bankai:jenkins-resume-job', jobUrl, buildUrl),
-  findRecentJenkinsBuild: (jobUrl, since) => ipcRenderer.invoke('bankai:jenkins-find-recent-build', jobUrl, since),
+  findRecentJenkinsBuild: (jobUrl, since, expectedCommitSha) => ipcRenderer.invoke('bankai:jenkins-find-recent-build', jobUrl, since, expectedCommitSha),
   getJenkinsJobParameters: (url) => ipcRenderer.invoke('bankai:jenkins-get-job-parameters', url),
   getJenkinsArtifact: (buildUrl, artifactPath) => ipcRenderer.invoke('bankai:jenkins-get-artifact', buildUrl, artifactPath),
   getJenkinsBuildLog: (url) => ipcRenderer.invoke('bankai:jenkins-build-log', url),
