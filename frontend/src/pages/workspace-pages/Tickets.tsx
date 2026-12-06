@@ -127,7 +127,7 @@ function PipelineStatus({ ticket, onCancel, onRetry, retrying = false, compact =
 
 function isJenkinsBuildUrl(value: string | null): boolean {
   if (!value) return false;
-  try { return /\/\d+\/?$/.test(new URL(value).pathname); } catch { return false; }
+  try { return /\/job\/[^/]+\/\d+\/?$/.test(new URL(value).pathname); } catch { return false; }
 }
 
 function DeploymentStatus({ ticket, projectId, onCancel, compact = false }: { ticket: Ticket; projectId: string; onCancel?: () => void; compact?: boolean }) {
