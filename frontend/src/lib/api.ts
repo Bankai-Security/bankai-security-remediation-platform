@@ -624,6 +624,11 @@ export function retryJenkinsDeployment(projectId: string, ticketId: string, inpu
 }> {
   return apiFetch(`/projects/${projectId}/pipeline/tickets/${ticketId}/deployment-retry`, { method: "POST", body: JSON.stringify(input) });
 }
+export function reconcileJenkinsDeployment(projectId: string, ticketId: string, input: {
+  deviceId: string; buildUrl: string; commitSha: string; state: "passed" | "failed" | "cancelled"; buildNumber?: number | null;
+}): Promise<{ cdStatus: "passed" | "failed" | "cancelled"; retryable: boolean }> {
+  return apiFetch(`/projects/${projectId}/pipeline/tickets/${ticketId}/deployment-reconcile`, { method: "POST", body: JSON.stringify(input) });
+}
 export type JenkinsAuditAction = "connected" | "disconnected" | "ci_job_selected" | "cd_enabled" | "cd_disabled" | "cd_job_selected" | "manual_build_started";
 export function recordJenkinsAuditAction(projectId: string, action: JenkinsAuditAction): Promise<{ recorded: boolean }> {
   return apiFetch(`/projects/${projectId}/pipeline/audit`, { method: "POST", body: JSON.stringify({ action }) });

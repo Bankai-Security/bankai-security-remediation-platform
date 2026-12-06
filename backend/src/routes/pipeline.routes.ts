@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { cancelQueuedJenkinsRun, claimJenkinsRun, finishJenkinsRun, recordJenkinsAuditAction, reportJenkinsDeployment, reportJenkinsDeploymentVerification, reportJenkinsProgress, reportJenkinsSetupFailure, retryJenkinsDeployment, retryJenkinsVerification } from "../controllers/pipeline.controller.js";
+import { cancelQueuedJenkinsRun, claimJenkinsRun, finishJenkinsRun, recordJenkinsAuditAction, reconcileJenkinsDeployment, reportJenkinsDeployment, reportJenkinsDeploymentVerification, reportJenkinsProgress, reportJenkinsSetupFailure, retryJenkinsDeployment, retryJenkinsVerification } from "../controllers/pipeline.controller.js";
 
 export const pipelineRouter = Router({ mergeParams: true });
 pipelineRouter.post("/claim", claimJenkinsRun);
@@ -12,3 +12,4 @@ pipelineRouter.post("/runs/:runId/verification", reportJenkinsDeploymentVerifica
 pipelineRouter.post("/tickets/:ticketId/cancel", cancelQueuedJenkinsRun);
 pipelineRouter.post("/tickets/:ticketId/retry", retryJenkinsVerification);
 pipelineRouter.post("/tickets/:ticketId/deployment-retry", retryJenkinsDeployment);
+pipelineRouter.post("/tickets/:ticketId/deployment-reconcile", reconcileJenkinsDeployment);

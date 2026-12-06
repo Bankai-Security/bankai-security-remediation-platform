@@ -11,7 +11,7 @@ import { findPullRequestJob } from '../../lib/jenkins-job-matching';
 const downloadUrl = import.meta.env.VITE_BANKAI_DESKTOP_DOWNLOAD_URL;
 type JenkinsJob = { name: string; url: string; color: string; supportsPullRequests?: boolean; directPullRequest?: boolean };
 type JenkinsConnection = { connected: boolean; url?: string; username?: string };
-type JenkinsJobProgress = { state: 'queued' | 'running' | 'success' | 'failure' | 'aborted'; buildUrl?: string; number?: number; timestamp?: number | null; durationMs?: number | null; commitSha?: string | null; targetUrl?: string | null; jobUrl?: string; correlationId?: string };
+type JenkinsJobProgress = { state: 'queued' | 'running' | 'success' | 'failure' | 'aborted'; buildUrl?: string; number?: number; timestamp?: number | null; durationMs?: number | null; commitSha?: string | null; bankaiCommitSha?: string | null; targetUrl?: string | null; jobUrl?: string; correlationId?: string };
 type JenkinsParameterDefinition = { name: string; type: string; description: string; defaultValue: string; choices: string[] };
 type JenkinsBrowserBounds = { x: number; y: number; width: number; height: number };
 type JenkinsBrowserBoundsResult = { open: boolean; bounds?: JenkinsBrowserBounds };

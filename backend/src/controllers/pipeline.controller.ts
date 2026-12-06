@@ -403,6 +403,87 @@ export async function retryJenkinsDeployment(req: Request, res: Response): Promi
   res.status(202).json({ runId: run.id, commitSha: expectedSha, jobUrl, verificationEnvironment: expectedEnvironment });
 }
 
+export async function reconcileJenkinsDeployment(req: Request, res: Response): Promise<void> {
+  requireRole(req.project!.myRole, ["owner", "admin", "editor"]);
+  const ticketId = Array.isArray(req.params.ticketId) ? req.params.ticketId[0] : req.params.ticketId;
+  const { deviceId, buildUrl, commitSha, state, buildNumber } = req.body ?? {};
+  if (!ticketId || typeof deviceId !== "string" || !/^[\w.-]{8,100}$/.test(deviceId)
+    || typeof buildUrl !== "string" || typeof commitSha !== "string" || !/^[a-f0-9]{40}$/i.test(commitSha)
+    || !["passed", "failed", "cancelled"].includes(state)
+    || (buildNumber != null && (!Number.isInteger(buildNumber) || buildNumber < 1))) {
+    throw new HttpError(400, "The Jenkins deployment recovery report is invalid.");
+  }
+  const requestedBuildUrl = validateJenkinsJobUrl(buildUrl);
+  const expectedSha = commitSha.toLowerCase();
+  const { data: ticket, error: ticketError } = await supabaseAdmin.from("tickets")
+    .select("id,ci_status,cd_status,cd_run_url,github_pr_number,github_pr_state,github_branch_name,github_fix_commit_sha")
+    .eq("id", ticketId).eq("project_id", req.project!.id).maybeSingle();
+  if (ticketError) throw new HttpError(500, "Could not load the ticket for Jenkins recovery.");
+  if (!ticket) throw new HttpError(404, "Ticket not found.");
+  if (ticket.ci_status !== "passed" || ticket.cd_status !== "needs_review" || ticket.github_pr_state !== "open"
+    || !ticket.github_pr_number || !ticket.github_branch_name || ticket.github_fix_commit_sha?.toLowerCase() !== expectedSha) {
+    throw new HttpError(409, "Only the current CI-passed pull request deployment can be reconciled from Jenkins.");
+  }
+  if (validateJenkinsJobUrl(ticket.cd_run_url ?? "") !== requestedBuildUrl) {
+    throw new HttpError(409, "The Jenkins build does not match the build recorded on this ticket.");
+  }
+  const github = await loadGithubCreds(supabaseAdmin, req.project!.id);
+  if (!github) throw new HttpError(409, "Reconnect GitHub before reconciling this pull request deployment.");
+  try {
+    const [pr, headSha] = await Promise.all([
+      getPullRequest(github.creds, ticket.github_pr_number),
+      getBranchHeadSha(github.creds, ticket.github_branch_name),
+    ]);
+    if (!pr || pr.state !== "open" || pr.headRef !== ticket.github_branch_name || pr.headSha?.toLowerCase() !== expectedSha
+      || headSha.toLowerCase() !== expectedSha) throw new HttpError(409, "The pull request changed after CI passed. Run CI for its latest commit before reconciling deployment.");
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    if (error instanceof GithubApiError && (error.status === 401 || error.status === 403 || error.status === 429)) {
+      throw new HttpError(error.status === 401 ? 409 : 503, "GitHub could not verify the current pull request. Reconnect or wait for its API limit to reset.");
+    }
+    throw new HttpError(503, "Could not verify the current pull request with GitHub.");
+  }
+  const { data: run, error: runError } = await supabaseAdmin.from("pipeline_runs")
+    .select("id,commit_sha,conclusion,deployment_status,deployment_job_url,deployment_build_url,deployment_build_number,pull_request_number")
+    .eq("ticket_id", ticketId).eq("project_id", req.project!.id).eq("commit_sha", expectedSha).eq("conclusion", "passed")
+    .eq("pull_request_number", ticket.github_pr_number).eq("deployment_status", "needs_review")
+    .order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (runError) throw new HttpError(500, "Could not load the Jenkins deployment record.");
+  if (!run || !run.deployment_job_url || !run.deployment_build_url
+    || validateJenkinsJobUrl(run.deployment_build_url) !== requestedBuildUrl) {
+    throw new HttpError(409, "The recorded Jenkins build is unavailable or does not match this deployment.");
+  }
+  const deployJobUrl = validateJenkinsJobUrl(run.deployment_job_url);
+  try {
+    const job = new URL(deployJobUrl);
+    const build = new URL(requestedBuildUrl);
+    if (job.origin !== build.origin || !build.pathname.startsWith(`${job.pathname.replace(/\/$/, "")}/`)) throw new Error("build outside deployment job");
+  } catch { throw new HttpError(409, "The Jenkins build is outside the recorded deployment job."); }
+
+  const now = new Date().toISOString();
+  const errorMessage = state === "failed" ? "Jenkins confirmed this deployment build failed before completion. Retry the deployment after reviewing the build log." : null;
+  const { data: reconciled, error: reconcileError } = await supabaseAdmin.from("pipeline_runs").update({
+    deployment_status: state, claimed_by: deviceId, deployment_build_url: requestedBuildUrl,
+    deployment_build_number: Number.isInteger(buildNumber) ? buildNumber : run.deployment_build_number,
+    deployment_error: errorMessage, deployment_completed_at: now,
+  }).eq("id", run.id).eq("deployment_status", "needs_review").eq("commit_sha", expectedSha).select("id").maybeSingle();
+  if (reconcileError) throw new HttpError(500, "Could not save the Jenkins deployment result.");
+  if (!reconciled) throw new HttpError(409, "The deployment changed while Bankai was reconciling Jenkins.");
+  const { data: updatedTicket, error: updateError } = await supabaseAdmin.from("tickets").update({
+    cd_status: state, cd_run_url: requestedBuildUrl, cd_error: errorMessage,
+  }).eq("id", ticketId).eq("project_id", req.project!.id).eq("ci_status", "passed").eq("cd_status", "needs_review")
+    .eq("github_pr_state", "open").eq("github_fix_commit_sha", expectedSha).select("id").maybeSingle();
+  if (updateError || !updatedTicket) {
+    await supabaseAdmin.from("pipeline_runs").update({ deployment_status: "needs_review", deployment_error: "The ticket changed while Bankai was reconciling Jenkins.", deployment_completed_at: null })
+      .eq("id", run.id).eq("deployment_status", state).eq("claimed_by", deviceId);
+    throw new HttpError(updateError ? 500 : 409, "The ticket changed while Bankai was reconciling Jenkins.");
+  }
+  await recordActivity(supabaseAdmin, { projectId: req.project!.id, actorId: req.user!.id, actorLabel: req.user!.email ?? "Bankai user",
+    eventType: "pipeline", summary: `reconciled Jenkins deployment as ${state} for`, linkLabel: `PR #${ticket.github_pr_number}`, linkTo: "tickets" });
+  await publishJenkinsEvidence(req.project!.id, ticketId);
+  res.status(200).json({ cdStatus: state, retryable: state === "failed" || state === "cancelled" });
+}
+
 export async function reportJenkinsProgress(req: Request, res: Response): Promise<void> {
   requireRole(req.project!.myRole, ["owner", "admin", "editor"]);
   const { deviceId, buildUrl, buildNumber, jobUrl } = req.body ?? {};

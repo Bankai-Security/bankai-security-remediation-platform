@@ -5,7 +5,7 @@ import GithubIcon from '../../components/GithubIcon';
 import JiraIcon from '../../components/JiraIcon';
 import RetryFixButton from '../../components/RetryFixButton';
 import MarkdownText from '../../components/MarkdownText';
-import { ApiError, cancelQueuedJenkinsPipeline, getVerificationSettings, listTickets, reportJenkinsDeployment, reportJenkinsDeploymentVerification, retryJenkinsDeployment, retryJenkinsVerification, retryTicketFix, syncTicketsToJira, updateTicketStatus, type Severity, type Ticket, type TicketStatus } from '../../lib/api';
+import { ApiError, cancelQueuedJenkinsPipeline, getVerificationSettings, listTickets, reconcileJenkinsDeployment, reportJenkinsDeployment, reportJenkinsDeploymentVerification, retryJenkinsDeployment, retryJenkinsVerification, retryTicketFix, syncTicketsToJira, updateTicketStatus, type Severity, type Ticket, type TicketStatus } from '../../lib/api';
 import { canEdit } from '../../lib/roles';
 import { useProject } from '../../lib/project-context';
 import './Tickets.css';
@@ -159,7 +159,8 @@ function DeploymentStatus({ ticket, projectId, onCancel, onRetry, retrying = fal
     return <span className="tickets-pipeline-status"><Link to={`/workspace/${projectId}/jenkins`}>CD not configured · Set up</Link></span>;
   }
   const verificationFailureAfterDeploy = ticket.cdStatus === 'passed' && ticket.cdVerificationStatus === 'failed';
-  const canRetryDeployment = ['failed', 'cancelled'].includes(ticket.cdStatus) && ticket.ciStatus === 'passed' && ticket.githubPrState === 'open';
+  const canRetryDeployment = (['failed', 'cancelled'].includes(ticket.cdStatus) || (ticket.cdStatus === 'needs_review' && isJenkinsBuildUrl(ticket.cdRunUrl)))
+    && ticket.ciStatus === 'passed' && ticket.githubPrState === 'open';
   const label = verificationFailureAfterDeploy ? 'Deployed · Health check failed' : ticket.cdStatus === 'passed' ? 'Deployment passed' : ticket.cdStatus === 'failed' ? 'Deployment failed'
     : ticket.cdStatus === 'needs_review' ? 'Deployment needs review' : ticket.cdStatus === 'running' ? isJenkinsBuildUrl(ticket.cdRunUrl) ? 'Deploying' : 'Starting deployment in Jenkins'
       : ticket.cdStatus === 'queued' ? 'Deployment queued' : 'Deployment cancelled';
@@ -167,7 +168,8 @@ function DeploymentStatus({ ticket, projectId, onCancel, onRetry, retrying = fal
     <span className="tickets-pipeline-status-heading">
       {ticket.cdRunUrl ? <a className="tickets-pipeline-status-label" href={ticket.cdRunUrl} target="_blank" rel="noreferrer">{label}</a> : <span className="tickets-pipeline-status-label">{label}</span>}
       <span className="tickets-pipeline-status-actions">
-        {canRetryDeployment && onRetry && <RetryFixButton className="tickets-ci-retry" onClick={onRetry} retrying={retrying} title="Retry Jenkins deployment" size={19} />}
+        {canRetryDeployment && onRetry && <RetryFixButton className="tickets-ci-retry" onClick={onRetry} retrying={retrying}
+          title={ticket.cdStatus === 'needs_review' ? 'Check Jenkins and retry deployment' : 'Retry Jenkins deployment'} size={19} />}
         {ticket.cdStatus === 'running' && onCancel && isJenkinsBuildUrl(ticket.cdRunUrl) && <button className="tickets-pipeline-cancel" type="button" onClick={onCancel}>Stop deployment</button>}
       </span>
     </span>
@@ -337,12 +339,22 @@ export default function Tickets() {
     let deviceId = '';
     try {
       deviceId = desktopPipelineId();
-      if (ticket.ciStatus !== 'passed' || ticket.githubPrState !== 'open' || !['failed', 'cancelled'].includes(ticket.cdStatus)) {
-        throw new Error('Retry requires a failed or cancelled deployment and a passing CI result for an open PR.');
+      if (ticket.ciStatus !== 'passed' || ticket.githubPrState !== 'open' || !['failed', 'cancelled', 'needs_review'].includes(ticket.cdStatus)) {
+        throw new Error('Retry requires a passing CI result for an open PR and a failed, cancelled, or review-needed deployment.');
       }
       const enabled = localStorage.getItem(`bankai-cd-enabled:${project.id}`) === 'true';
       const jobUrl = localStorage.getItem(`bankai-cd-job:${project.id}`) || '';
       if (!enabled || !jobUrl) throw new Error('Enable CD and select a Jenkins deployment job in CD settings before retrying.');
+      if (ticket.cdStatus === 'needs_review') {
+        if (!isJenkinsBuildUrl(ticket.cdRunUrl)) throw new Error('Bankai has no specific Jenkins build to reconcile. Review Jenkins before retrying.');
+        const previousBuild = await desktop.resumeJenkinsJob(jobUrl, ticket.cdRunUrl);
+        if (!previousBuild.buildUrl || !previousBuild.bankaiCommitSha) throw new Error('Jenkins could not confirm the recorded deployment build and its Bankai commit. Review Jenkins before retrying.');
+        const previousState = previousBuild.state === 'success' ? 'passed' : previousBuild.state === 'aborted' ? 'cancelled' : previousBuild.state === 'failure' ? 'failed' : null;
+        if (!previousState) throw new Error('The recorded Jenkins deployment is still running. Bankai will not start a duplicate.');
+        const reconciliation = await reconcileJenkinsDeployment(project.id, ticketId, { deviceId, buildUrl: previousBuild.buildUrl,
+          commitSha: previousBuild.bankaiCommitSha, state: previousState, buildNumber: previousBuild.number });
+        if (!reconciliation.retryable) return;
+      }
       const jobs = await desktop.listJenkinsJobs();
       if (!jobs.some((job) => job.url === jobUrl && !job.supportsPullRequests)) {
         throw new Error('The selected deployment job is unavailable or is a PR job. Refresh Jenkins settings and choose a deployment job.');

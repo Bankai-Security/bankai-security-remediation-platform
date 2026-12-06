@@ -319,6 +319,14 @@ function getJenkinsBuildCommit(build) {
   if (checkedOut) return checkedOut.toLowerCase();
   return null;
 }
+function getJenkinsBuildParameter(build, name) {
+  const actions = Array.isArray(build?.actions) ? build.actions : [];
+  for (const action of actions) {
+    const parameter = action?.parameters?.find((item) => item?.name === name && typeof item?.value === 'string');
+    if (parameter) return parameter.value;
+  }
+  return null;
+}
 function progress(event, update) {
   if (!event.sender.isDestroyed()) event.sender.send('bankai:jenkins-job-progress', update);
 }
@@ -446,7 +454,7 @@ async function resumeJenkinsJob(event, jobUrl, existingBuildUrl) {
         if (changedCommits.length === 1) commitSha = changedCommits[0];
       }
       const result = { state, buildUrl: current.url || build.url, number: current.number ?? build.number, timestamp: current.timestamp || null,
-        durationMs: current.duration || null, commitSha, jobUrl };
+        durationMs: current.duration || null, commitSha, bankaiCommitSha: getJenkinsBuildParameter(current, 'BANKAI_COMMIT_SHA'), jobUrl };
       progress(event, result);
       return result;
     }
