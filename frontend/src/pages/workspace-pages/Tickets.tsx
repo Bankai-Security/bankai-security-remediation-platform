@@ -334,8 +334,9 @@ export default function Tickets() {
     setStatusError(null);
     let deploymentRetry: Awaited<ReturnType<typeof retryJenkinsDeployment>> | null = null;
     let unsubscribe: (() => void) | null = null;
+    let deviceId = '';
     try {
-      const deviceId = desktopPipelineId();
+      deviceId = desktopPipelineId();
       if (ticket.ciStatus !== 'passed' || ticket.githubPrState !== 'open' || !['failed', 'cancelled'].includes(ticket.cdStatus)) {
         throw new Error('Retry requires a failed or cancelled deployment and a passing CI result for an open PR.');
       }
@@ -406,7 +407,7 @@ export default function Tickets() {
         }
       }
     } catch (reason) {
-      if (deploymentRetry) {
+      if (deploymentRetry && deviceId) {
         const message = reason instanceof Error ? reason.message : 'Bankai could not confirm the Jenkins deployment result.';
         await reportJenkinsDeployment(project.id, deploymentRetry.runId, { deviceId, state: 'needs_review', error: message }).catch(() => undefined);
       }
