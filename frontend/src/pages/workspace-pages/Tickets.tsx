@@ -185,7 +185,7 @@ function DeploymentStatus({ ticket, projectId, onCancel, onRetry, retrying = fal
   const verificationClass = verificationStatus === 'passed' ? ' tickets-verification-status--passed'
     : verificationStatus === 'failed' ? ' tickets-verification-status--failed'
       : verificationStatus === 'needs_review' ? ' tickets-verification-status--review'
-        : verificationStatus === 'queued' || verificationStatus === 'running' ? ' tickets-verification-status--pending' : '';
+        : verificationStatus === 'queued' || verificationStatus === 'running' ? ' tickets-verification-status--pending' : ' tickets-verification-status--unconfigured';
   return <div className="tickets-pipeline-status" title={ticket.cdError ?? label}>
     <div className="tickets-pipeline-status-heading">
       {deploymentPassed && <svg className="tickets-ci-icon tickets-ci-icon--passed" aria-label="Deployment passed" role="img" viewBox="0 0 16 16"><path d="m3 8.2 3.1 3.1L13 4.5" /></svg>}
