@@ -1,3 +1,5 @@
+const { jobsForRepository } = require('./jenkins-multibranch.cjs');
+
 async function listJenkinsJobs(credentials, fetchJobs, repo = null) {
   const jobsByUrl = new Map();
   const visited = new Set();
@@ -58,13 +60,7 @@ async function listJenkinsJobs(credentials, fetchJobs, repo = null) {
   await visit(credentials.url);
   const jobs = [...jobsByUrl.values()];
   if (typeof repo !== 'string') return jobs;
-  // The Bankai managed verification job is a deterministic repo-specific
-  // Jenkins item. Never leak another repository's PR jobs into its picker.
-  // The hash suffix is verified by the desktop main process when ensuring the
-  // job; accept the managed description only when it names this exact repo.
-  return jobs.filter((job) => job.directPullRequest
-    ? String(job.description || '').includes(`Bankai managed direct PR verification for ${repo}.`)
-    : !job.supportsPullRequests);
+  return jobsForRepository(jobs, credentials.url, repo);
 }
 
 module.exports = { listJenkinsJobs };

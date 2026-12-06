@@ -2,7 +2,7 @@ const { app, BrowserWindow, WebContentsView, Menu, shell, ipcMain, safeStorage }
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { buildEndpoint, resolveQueueUrl } = require('./jenkins-build-request.cjs');
-const { repositoryName, pipelineUrl, pipelineConfigXml, jobsForRepository, directPullRequestJobName, directPullRequestPipelineUrl, directPullRequestPipelineConfigXml } = require('./jenkins-multibranch.cjs');
+const { repositoryName, pipelineUrl, pipelineConfigXml, jobsForRepository } = require('./jenkins-multibranch.cjs');
 const { listJenkinsJobs: collectJenkinsJobs } = require('./jenkins-job-listing.cjs');
 const { isCurrentIndexing, indexingFinished, summarizeIndexingLog, rateLimitDelayMs } = require('./jenkins-indexing.cjs');
 
@@ -270,52 +270,11 @@ async function getJenkinsMultibranchIndexingStatus(credentials, jobUrl, scan = {
   }
   return status;
 }
-async function ensureDirectPullRequestPipeline(credentials, repo) {
-  const { owner, repository } = repositoryName(repo);
-  const name = directPullRequestJobName(repo);
-  const expectedUrl = directPullRequestPipelineUrl(credentials.url, repo);
-  const marker = `Bankai managed direct PR verification for ${owner}/${repository}.`;
-  const jobsResponse = await jenkinsFetch(credentials, jenkinsApiUrl(credentials.url, 'api/json?tree=jobs[name,url,_class,description]'));
-  if (!jobsResponse.ok) throw new Error(`Could not inspect Jenkins jobs (HTTP ${jobsResponse.status}).`);
-  const rootJobs = (await jobsResponse.json()).jobs || [];
-  const existing = rootJobs.find((job) => job.name === name);
-  if (existing) {
-    if (!String(existing._class || '').toLowerCase().includes('workflowjob')) {
-      throw new Error(`Jenkins job ${name} already exists with a different job type. Rename it before connecting this repository.`);
-    }
-    if (!String(existing.description || '').includes(marker)) {
-      throw new Error(`Jenkins job ${name} already exists and is not managed by Bankai. Rename it before connecting this repository.`);
-    }
-    const configUrl = validateJenkinsResourceUrl(credentials, `${String(existing.url || expectedUrl).replace(/\/$/, '')}/config.xml`);
-    const config = await jenkinsFetch(credentials, configUrl.toString(), { headers: { Accept: 'application/xml' } });
-    if (!config.ok) throw new Error(`Could not verify the Bankai PR pipeline (HTTP ${config.status}).`);
-    const xml = await config.text();
-    if (!xml.includes(`https://github.com/${owner}/${repository}.git`) || !xml.includes('BANKAI_COMMIT_SHA') || !xml.includes('BANKAI_PR_NUMBER') || !xml.includes('refs/pull/') || !xml.includes('honorRefspec')) {
-      throw new Error(`The Bankai PR pipeline ${name} has an incomplete configuration. Recreate it from Bankai Jenkins settings.`);
-    }
-    return { name, url: existing.url || expectedUrl, created: false, directPullRequest: true };
-  }
-
-  const crumbResponse = await jenkinsFetch(credentials, jenkinsApiUrl(credentials.url, 'crumbIssuer/api/json'));
-  const crumb = crumbResponse.ok ? await crumbResponse.json() : null;
-  const target = new URL(jenkinsApiUrl(credentials.url, `createItem?name=${encodeURIComponent(name)}`));
-  const created = await jenkinsFetch(credentials, target.toString(), {
-    method: 'POST', headers: { ...jenkinsCrumbHeaders(crumb), 'Content-Type': 'application/xml' }, body: directPullRequestPipelineConfigXml(repo),
-  });
-  if (![200, 201, 302, 303].includes(created.status)) {
-    throw new Error(created.status === 404 || created.status === 400
-      ? 'Jenkins could not create the Bankai PR pipeline. Install Pipeline, Pipeline: SCM Step, and Git plugins.'
-      : `Jenkins could not create the Bankai PR pipeline (HTTP ${created.status}). Check that this account can create jobs.`);
-  }
-  return { name, url: expectedUrl, created: true, directPullRequest: true };
-}
-
 async function setupRepositoryPullRequestPipeline(credentials, repo) {
-  const pipeline = await ensureDirectPullRequestPipeline(credentials, repo);
-  const allJobs = await listJenkinsJobs(credentials);
-  const exactPipelineUrl = pipeline.url.replace(/\/$/, '');
-  const jobs = allJobs.filter((job) => job.url.replace(/\/$/, '') === exactPipelineUrl || !job.supportsPullRequests);
-  if (!jobs.some((job) => job.url.replace(/\/$/, '') === exactPipelineUrl)) jobs.unshift({ name: pipeline.name, url: pipeline.url, color: 'notbuilt', supportsPullRequests: true, directPullRequest: true });
+  const root = await listJenkinsJobs(credentials);
+  let pipeline = root.find((job) => job.name === repositoryName(repo).name && job.supportsPullRequests);
+  if (!pipeline) pipeline = await createRepositoryMultibranchPipeline(credentials, repo);
+  const jobs = await listJenkinsJobs(credentials, repo);
   return { pipeline, jobs };
 }
 async function getJenkinsCheckedOutCommit(credentials, buildUrl) {

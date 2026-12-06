@@ -109,8 +109,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
           return;
         }
         const expectedNames = new Set([`pr-${run.pullRequestNumber}`.toLowerCase(), `pr_${run.pullRequestNumber}`.toLowerCase(), `pr/${run.pullRequestNumber}`.toLowerCase(), run.branch.toLowerCase()]);
-        // Legacy multibranch jobs may still be selected on older desktops.
-        // New setups use the managed direct PR job and skip branch indexing.
+        // Jenkins multibranch discovers the PR child under its repository parent.
         let job = selectedDirectJob ?? findPullRequestJob(jobs, scope, expectedNames, run.pullRequestNumber);
         let indexingSupported = false;
         let indexingResult: string | null = null;
@@ -152,8 +151,8 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
               const delay = indexingSummary?.rateLimitDelay;
               await finishJenkinsPipeline(projectId, run.runId, { deviceId: desktopId(), state: "needs_review",
                 failureLog: delay
-                  ? `Jenkins GitHub API rate limit delayed legacy multibranch discovery by ${delay}. Select Bankai's direct PR pipeline on the Jenkins page to build PR Git refs without a GitHub API scan.`
-                  : "Jenkins has not completed legacy multibranch discovery. Select Bankai's direct PR pipeline on the Jenkins page to build PR Git refs without branch indexing." });
+                  ? `Jenkins GitHub API rate limit delayed PR discovery by ${delay}. Check the repository multibranch job's GitHub Branch Source credentials and try again.`
+                  : "Jenkins has not completed PR discovery. Check the repository multibranch job's GitHub Branch Source configuration and try again." });
               return;
             }
             if (indexingResult && indexingResult !== "SUCCESS") {
@@ -176,8 +175,8 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
         if (!job) {
           await finishJenkinsPipeline(projectId, run.runId, { deviceId: desktopId(), state: "needs_review",
             failureLog: indexingSummary?.rateLimitDelay
-              ? `Jenkins GitHub API rate limit delayed legacy discovery by ${indexingSummary.rateLimitDelay}, so Bankai did not find PR #${run.pullRequestNumber}. Select Bankai's direct PR pipeline to avoid multibranch discovery.`
-              : `Jenkins did not expose a branch job for PR #${run.pullRequestNumber}. Select Bankai's direct PR pipeline to build the PR ref without discovery.` });
+              ? `Jenkins GitHub API rate limit delayed discovery by ${indexingSummary.rateLimitDelay}, so Bankai did not find PR #${run.pullRequestNumber}. Check the repository multibranch job's GitHub Branch Source credentials and retry.`
+              : `Jenkins did not expose a child job for PR #${run.pullRequestNumber}. Check that pull request discovery is enabled on the repository multibranch job and retry.` });
           return;
         }
         activeRunJobUrl = job.url;
@@ -198,17 +197,6 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
             if (!existingBuild && attempt < 17) await new Promise((resolve) => window.setTimeout(resolve, 5_000));
           }
         }
-        if (!selectedDirectJob && !run.manualRetry && !existingBuild && !run.buildUrl) {
-          await finishJenkinsPipeline(projectId, run.runId, {
-            deviceId: desktopId(),
-            state: "needs_review",
-            jobUrl: job.url,
-            failureLog: `Waiting for Jenkins did not reveal a build for PR #${run.pullRequestNumber} at commit ${run.commitSha}. Bankai did not start a second build. Check the multibranch PR job in Jenkins and reconcile the exact commit before retrying.`,
-          });
-          return;
-        }
-        // Bankai's managed Pipeline job fetches the exact GitHub PR ref itself.
-        // It does not need a webhook or Jenkins GitHub Branch Source indexing.
         const result = selectedDirectJob
           ? run.resume && run.buildUrl
             ? await desktop.resumeJenkinsJob(job.url, run.buildUrl)
