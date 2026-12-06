@@ -30,7 +30,7 @@ export async function recordJenkinsAuditAction(req: Request, res: Response): Pro
 }
 
 // A Jenkins setup failure can happen before the desktop claims a queued PR
-// run (for example, while the repository's multibranch job is being created).
+// run (for example, while the repository's direct PR job is being created).
 // Move those runs out of the queue so Tickets never implies Jenkins has a build.
 export async function reportJenkinsSetupFailure(req: Request, res: Response): Promise<void> {
   requireRole(req.project!.myRole, ["owner", "admin", "editor"]);
@@ -240,7 +240,7 @@ export async function finishJenkinsRun(req: Request, res: Response): Promise<voi
     return;
   }
   const safeJobUrl = jobUrl == null ? run.jenkins_job_url : validateJenkinsJobUrl(jobUrl);
-  if (!jobBelongsToSelection(run.jenkins_job_url, safeJobUrl)) throw new HttpError(400, "The Jenkins job is outside the selected multibranch job.");
+  if (!jobBelongsToSelection(run.jenkins_job_url, safeJobUrl)) throw new HttpError(400, "The Jenkins job is outside the selected Jenkins job.");
   if (state === "needs_review") {
     const message = typeof failureLog === "string" ? failureLog : "Bankai could not confirm the Jenkins result. Check Jenkins before retrying to avoid starting duplicate work.";
     const safeBuildUrl = typeof buildUrl === "string" ? validateJenkinsJobUrl(buildUrl) : null;
@@ -318,7 +318,7 @@ export async function reportJenkinsProgress(req: Request, res: Response): Promis
     .eq("id", req.params.runId).eq("project_id", req.project!.id).eq("claimed_by", deviceId).eq("status", "in_progress").maybeSingle();
   if (error || !run) throw new HttpError(409, "This Jenkins run is no longer claimed by this desktop.");
   const safeJobUrl = jobUrl == null ? run.jenkins_job_url : validateJenkinsJobUrl(jobUrl);
-  if (!jobBelongsToSelection(run.jenkins_job_url, safeJobUrl)) throw new HttpError(400, "The Jenkins job is outside the selected multibranch job.");
+  if (!jobBelongsToSelection(run.jenkins_job_url, safeJobUrl)) throw new HttpError(400, "The Jenkins job is outside the selected Jenkins job.");
   const safeBuildUrl = validateJenkinsJobUrl(buildUrl);
   try {
     const root = new URL(safeJobUrl);

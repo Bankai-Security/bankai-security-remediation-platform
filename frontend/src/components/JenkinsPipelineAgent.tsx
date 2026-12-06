@@ -94,26 +94,31 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
         if (!connection.connected) return;
         const github = await getGithubConnection(projectId);
         if (!github.connected || !github.repo) return;
-        const jobs = await desktop.listJenkinsJobs();
-        const scope = resolveVerificationScope(jobs, selectedJob);
+        const jobs = await desktop.listJenkinsJobs(github.repo);
+        const selectedDirectJob = jobs.find((job) => job.url === selectedJob && job.directPullRequest && job.supportsPullRequests);
+        const scope = selectedDirectJob ? selectedJob : resolveVerificationScope(jobs, selectedJob);
         const expectedPipelineName = `bankai-${github.repo.replace('/', '-')}`.replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 100);
-        if (!jobs.some((job) => job.url === scope && job.name === expectedPipelineName && job.supportsPullRequests)) return;
+        if (!selectedDirectJob && !jobs.some((job) => job.url === scope && job.name === expectedPipelineName && job.supportsPullRequests)) return;
         const run = await claimJenkinsPipeline(projectId, { deviceId: desktopId(), jobUrl: scope });
         if (!run) return;
         activeRun = run;
+        if (selectedDirectJob && !run.commitSha) {
+          await finishJenkinsPipeline(projectId, run.runId, { deviceId: desktopId(), state: "needs_review", jobUrl: selectedDirectJob.url,
+            failureLog: "Bankai could not confirm the pull request commit to pass to Jenkins. Refresh the pull request before retrying." });
+          activeRun = null;
+          return;
+        }
         const expectedNames = new Set([`pr-${run.pullRequestNumber}`.toLowerCase(), `pr_${run.pullRequestNumber}`.toLowerCase(), `pr/${run.pullRequestNumber}`.toLowerCase(), run.branch.toLowerCase()]);
-        // Jenkins normally discovers the PR from GitHub's webhook. Reuse its
-        // exact job when it is already present; starting another multibranch
-        // scan first can temporarily hide branch jobs and needlessly delay
-        // verification (or hit the GitHub API limiter again).
-        let job = findPullRequestJob(jobs, scope, expectedNames, run.pullRequestNumber);
+        // Legacy multibranch jobs may still be selected on older desktops.
+        // New setups use the managed direct PR job and skip branch indexing.
+        let job = selectedDirectJob ?? findPullRequestJob(jobs, scope, expectedNames, run.pullRequestNumber);
         let indexingSupported = false;
         let indexingResult: string | null = null;
         let indexingSummary: { rateLimitDelay: string | null; rateLimitDelayMs?: number; result: string | null } | null = null;
         // A retry with a persisted build should reconcile that build directly.
         // Other retries need fresh indexing so Jenkins can rediscover a missing
         // PR branch before Bankai looks for its job.
-        if (!job && !run.buildUrl && desktop.scanJenkinsMultibranch) {
+        if (!selectedDirectJob && !job && !run.buildUrl && desktop.scanJenkinsMultibranch) {
           const scan = await desktop.scanJenkinsMultibranch(scope);
           if (desktop.getJenkinsMultibranchIndexingStatus) {
             // Jenkins may be sleeping for a long GitHub API quota window. Extend
@@ -147,8 +152,8 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
               const delay = indexingSummary?.rateLimitDelay;
               await finishJenkinsPipeline(projectId, run.runId, { deviceId: desktopId(), state: "needs_review",
                 failureLog: delay
-                  ? `Jenkins GitHub API rate limit delayed pull request discovery by ${delay}. Bankai waited 15 minutes and found no PR build. In Bankai Desktop → Jenkins, create a GitHub App credential in Jenkins, enter its credential ID under GitHub branch discovery, and choose Save credential and rescan. Then retry CI verification. Avoid repeated scans until authenticated discovery is configured.`
-                  : "Jenkins has not completed pull request discovery. Bankai waited 15 minutes without seeing this scan finish. Check the multibranch indexing log in Jenkins for source permissions, API throttling, or a missing pull request discovery trait, then retry verification." });
+                  ? `Jenkins GitHub API rate limit delayed legacy multibranch discovery by ${delay}. Select Bankai's direct PR pipeline on the Jenkins page to build PR Git refs without a GitHub API scan.`
+                  : "Jenkins has not completed legacy multibranch discovery. Select Bankai's direct PR pipeline on the Jenkins page to build PR Git refs without branch indexing." });
               return;
             }
             if (indexingResult && indexingResult !== "SUCCESS") {
@@ -158,7 +163,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
             }
           }
         }
-        for (let attempt = 0; attempt < 18 && !job; attempt += 1) {
+        for (let attempt = 0; !selectedDirectJob && attempt < 18 && !job; attempt += 1) {
           if (stopped || localStorage.getItem(`bankai-jenkins-choice:${projectId}`) !== "enabled") break;
           const refreshedJobs = await desktop.listJenkinsJobs();
           job = findPullRequestJob(refreshedJobs, scope, expectedNames, run.pullRequestNumber);
@@ -171,8 +176,8 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
         if (!job) {
           await finishJenkinsPipeline(projectId, run.runId, { deviceId: desktopId(), state: "needs_review",
             failureLog: indexingSummary?.rateLimitDelay
-              ? `Jenkins GitHub API rate limit delayed branch discovery by ${indexingSummary.rateLimitDelay}, and Jenkins did not expose a job for PR #${run.pullRequestNumber}. In Bankai Desktop → Jenkins, configure a GitHub App credential ID under GitHub branch discovery and choose Save credential and rescan. Then retry CI verification. Bankai did not start a build.`
-              : `Jenkins completed branch discovery but did not expose a job for PR #${run.pullRequestNumber}. Bankai checked the selected multibranch job. Check its indexing log for GitHub API throttling or source configuration errors; Bankai did not start a build.` });
+              ? `Jenkins GitHub API rate limit delayed legacy discovery by ${indexingSummary.rateLimitDelay}, so Bankai did not find PR #${run.pullRequestNumber}. Select Bankai's direct PR pipeline to avoid multibranch discovery.`
+              : `Jenkins did not expose a branch job for PR #${run.pullRequestNumber}. Select Bankai's direct PR pipeline to build the PR ref without discovery.` });
           return;
         }
         activeRunJobUrl = job.url;
@@ -193,7 +198,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
             if (!existingBuild && attempt < 17) await new Promise((resolve) => window.setTimeout(resolve, 5_000));
           }
         }
-        if (!run.manualRetry && !existingBuild && !run.buildUrl) {
+        if (!selectedDirectJob && !run.manualRetry && !existingBuild && !run.buildUrl) {
           await finishJenkinsPipeline(projectId, run.runId, {
             deviceId: desktopId(),
             state: "needs_review",
@@ -202,12 +207,15 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
           });
           return;
         }
-        // Jenkins' native pull request trigger owns build creation. Bankai
-        // only observes and reconciles an existing build, preventing a slow
-        // webhook/build discovery from starting duplicate work.
-        const result = run.manualRetry
-          ? await desktop.runJenkinsJob(job.url)
-          : await desktop.resumeJenkinsJob(job.url, existingBuild?.url ?? run.buildUrl);
+        // Bankai's managed Pipeline job fetches the exact GitHub PR ref itself.
+        // It does not need a webhook or Jenkins GitHub Branch Source indexing.
+        const result = selectedDirectJob
+          ? run.resume && run.buildUrl
+            ? await desktop.resumeJenkinsJob(job.url, run.buildUrl)
+            : await desktop.runJenkinsJob(job.url, { BANKAI_PR_NUMBER: String(run.pullRequestNumber), BANKAI_COMMIT_SHA: String(run.commitSha) })
+          : run.manualRetry
+            ? await desktop.runJenkinsJob(job.url)
+            : await desktop.resumeJenkinsJob(job.url, existingBuild?.url ?? run.buildUrl);
         const state = result.state === "success" ? "passed" : result.state === "aborted" ? "cancelled" : "failed";
         const failureLog = state === "failed" && result.buildUrl ? await desktop.getJenkinsBuildLog(result.buildUrl).catch(() => "Jenkins build failed; console output could not be retrieved.") : undefined;
         terminalReports.add(run.runId);

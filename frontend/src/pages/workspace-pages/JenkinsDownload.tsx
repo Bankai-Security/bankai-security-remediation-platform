@@ -8,7 +8,7 @@ import JenkinsDeploymentSetup from '../../components/JenkinsDeploymentSetup';
 import { canEdit } from '../../lib/roles';
 
 const downloadUrl = import.meta.env.VITE_BANKAI_DESKTOP_DOWNLOAD_URL;
-type JenkinsJob = { name: string; url: string; color: string; supportsPullRequests?: boolean };
+type JenkinsJob = { name: string; url: string; color: string; supportsPullRequests?: boolean; directPullRequest?: boolean };
 type JenkinsConnection = { connected: boolean; url?: string; username?: string };
 type JenkinsJobProgress = { state: 'queued' | 'running' | 'success' | 'failure' | 'aborted'; buildUrl?: string; number?: number; timestamp?: number | null; durationMs?: number | null; commitSha?: string | null; targetUrl?: string | null; jobUrl?: string };
 type JenkinsParameterDefinition = { name: string; type: string; description: string; defaultValue: string; choices: string[] };
@@ -84,7 +84,6 @@ declare global {
       getJenkinsConnection: () => Promise<JenkinsConnection>;
       connectJenkins: (input: { url: string; username: string; apiToken: string; repo: string }) => Promise<JenkinsConnection & { jobs: JenkinsJob[]; pipeline: { name: string; url: string; created: boolean } }>;
       ensureJenkinsPipeline: (repo: string) => Promise<{ jobs: JenkinsJob[]; pipeline: { name: string; url: string; created: boolean } }>;
-      configureJenkinsGithubCredential: (repo: string, credentialId: string) => Promise<{ credentialId: string; scan: { startedAt: number; previousTimestamp: number | string | null } }>;
       scanJenkinsMultibranch: (jobUrl: string) => Promise<{ startedAt: number; previousTimestamp: number | string | null }>;
       getJenkinsMultibranchIndexingStatus: (jobUrl: string, scan: { startedAt: number; previousTimestamp: number | string | null }, includeLog?: boolean) => Promise<{ supported: boolean; current: boolean; building: boolean; result: string | null; timestamp: number | string | null; summary: { rateLimitDelay: string | null; rateLimitDelayMs?: number; result: string | null } | null }>;
       listJenkinsJobs: (repo?: string) => Promise<JenkinsJob[]>;
@@ -112,7 +111,6 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
   const [deploymentJobs, setDeploymentJobs] = useState<JenkinsJob[]>([]);
   const [selectedJob, setSelectedJob] = useState('');
   const [selectedJobSupportsPr, setSelectedJobSupportsPr] = useState(false);
-  const [githubCredentialId, setGithubCredentialId] = useState(() => localStorage.getItem(`bankai-jenkins-github-credential:${projectId}`) || '');
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -236,7 +234,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
             const setup = await api.ensureJenkinsPipeline(github.repo);
             discovered = setup.jobs;
             pipelineUrl = setup.pipeline.url;
-            if (active) setMessage(`${setup.pipeline.created ? 'Created' : 'Verified'} multibranch pipeline ${setup.pipeline.name} for ${github.repo}.`);
+            if (active) setMessage(`${setup.pipeline.created ? 'Created' : 'Verified'} Bankai direct PR pipeline ${setup.pipeline.name} for ${github.repo}. It uses Git refs without webhooks or GitHub API discovery scans.`);
         } else {
           discovered = await api.listJenkinsJobs(github.repo);
         }
@@ -292,7 +290,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
       setConnection(result); setJobs(result.jobs); setDeploymentJobs(result.jobs.filter((job) => !job.supportsPullRequests)); setApiToken('');
       let savedJob = '';
       try { savedJob = localStorage.getItem(`bankai-jenkins-job:${projectId}`) || ''; } catch { /* optional convenience */ }
-      const validSavedJob = result.jobs.find((job) => job.url === savedJob) || result.jobs.find((job) => job.url === result.pipeline.url);
+      const validSavedJob = result.jobs.find((job) => job.url === result.pipeline.url) || result.jobs.find((job) => job.url === savedJob);
       setSelectedJob(validSavedJob?.url ?? ''); setSelectedJobSupportsPr(Boolean(validSavedJob?.supportsPullRequests)); setRun(null);
       try {
         if (validSavedJob) localStorage.setItem(`bankai-jenkins-job:${projectId}`, validSavedJob.url);
@@ -300,7 +298,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
         if (validSavedJob?.supportsPullRequests) localStorage.setItem(`bankai-jenkins-pr-job:${projectId}`, validSavedJob.url);
         else localStorage.removeItem(`bankai-jenkins-pr-job:${projectId}`);
       } catch { /* optional readiness hint */ }
-      setMessage(`${result.pipeline.created ? 'Created' : 'Verified'} multibranch pipeline ${result.pipeline.name} for ${github.repo}. Found ${result.jobs.length} Jenkins job${result.jobs.length === 1 ? '' : 's'}.`);
+      setMessage(`${result.pipeline.created ? 'Created' : 'Verified'} Bankai direct PR pipeline ${result.pipeline.name} for ${github.repo}. Found ${result.jobs.length} Jenkins job${result.jobs.length === 1 ? '' : 's'}.`);
     } catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(false); }
   };
@@ -310,7 +308,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
     try {
       const github = await getGithubConnection(projectId);
       if (!github.connected || !github.repo) throw new Error('Connect a GitHub repository to this project to show its Jenkins jobs.');
-      const discovered = await api.listJenkinsJobs(github.repo);
+      const discovered = await api.listJenkinsJobs();
       const availableDeploymentJobs = discovered.filter((job) => !job.supportsPullRequests);
       setJobs(discovered);
       setDeploymentJobs(availableDeploymentJobs);
@@ -326,21 +324,6 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
       setMessage(`Found ${discovered.length} Jenkins job${discovered.length === 1 ? '' : 's'} for ${github.repo}.`);
     }
     catch (reason) { setError(errorMessage(reason)); }
-    finally { setBusy(false); }
-  };
-  const saveGithubBranchSourceCredential = async () => {
-    if (!api) return;
-    setBusy(true); setError(null); setMessage(null);
-    try {
-      const github = await getGithubConnection(projectId);
-      if (!github.connected || !github.repo) throw new Error('Connect a GitHub repository to this project before configuring branch discovery.');
-      const result = await api.configureJenkinsGithubCredential(github.repo, githubCredentialId.trim());
-      localStorage.setItem(`bankai-jenkins-github-credential:${projectId}`, result.credentialId);
-      const discovered = await api.listJenkinsJobs(github.repo);
-      setJobs(discovered);
-      setDeploymentJobs(discovered.filter((job) => !job.supportsPullRequests));
-      setMessage(`Saved Jenkins credential ${result.credentialId} for ${github.repo} and started a repository rescan.`);
-    } catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(false); }
   };
   const disconnect = async () => {
@@ -362,6 +345,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
     if (!api || !selectedJob) return;
     setBusy(true); setError(null); setMessage(null); setRun({ state: 'queued' });
     try {
+      if (jobs.find((job) => job.url === selectedJob)?.directPullRequest) throw new Error('Bankai starts this pipeline automatically for the exact pull request and commit on a ticket.');
       await recordJenkinsAuditAction(projectId, 'manual_build_started');
       const result = await api.runJenkinsJob(selectedJob);
       setRun(result);
@@ -465,7 +449,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
       </div>
       {choice === 'enabled' && (
         <>
-        <p className="jenkins-download-note">Bankai Desktop checks for remediation PR builds while the app is open. Choose the Jenkins multibranch job for this repository below; PR branch discovery must be enabled for automatic verification and retries.</p>
+        <p className="jenkins-download-note">Bankai Desktop starts and monitors the exact remediation PR commit while the app is open. It creates a regular Jenkins Pipeline job that fetches only that PR’s Git ref, so GitHub webhooks and Jenkins GitHub API discovery credentials are not required.</p>
         <section className="jenkins-browser-setup" aria-label="Jenkins setup">
           {!connection.connected ? <form onSubmit={(event) => void connect(event)}>
             <label htmlFor="jenkins-url">Jenkins address</label>
@@ -478,20 +462,14 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
             <button className="jenkins-download-cta" type="submit" disabled={busy}>{busy ? 'Connecting…' : 'Connect and find jobs'}</button>
           </form> : <>
             <div className="jenkins-connected-row"><div><strong>Connected to Jenkins</strong><span>{connection.url} · {connection.username}</span></div><div className="jenkins-connected-actions"><button className="jenkins-text-button" type="button" onClick={() => void openJenkinsDashboard()}>Open Jenkins</button><button className="jenkins-text-button" type="button" onClick={() => void disconnect()} disabled={busy}>Disconnect</button></div></div>
-            <section className="jenkins-branch-source-credentials" aria-label="GitHub branch discovery authentication">
-              <h3>GitHub branch discovery</h3>
-              <p className="jenkins-download-note">Anonymous GitHub API requests are rate-limited. Create a GitHub App credential in Jenkins, then enter its credential ID here. Bankai sends only the ID; the credential secret stays in Jenkins.</p>
-              <label htmlFor="jenkins-github-credential-id">Jenkins credential ID</label>
-              <input id="jenkins-github-credential-id" value={githubCredentialId} onChange={(event) => setGithubCredentialId(event.target.value)} maxLength={128} placeholder="github-branch-source" />
-              <button className="jenkins-text-button" type="button" onClick={() => void saveGithubBranchSourceCredential()} disabled={busy || !githubCredentialId.trim()}>{busy ? 'Saving and rescanning…' : 'Save credential and rescan'}</button>
-            </section>
             <label htmlFor="jenkins-job-trigger">Build job</label>
-            <JenkinsJobPicker jobs={jobs} value={selectedJob} onChange={chooseJob} disabled={!jobs.length || busy} />
+            <JenkinsJobPicker jobs={jobs.filter((job) => job.directPullRequest || !job.supportsPullRequests)} value={selectedJob} onChange={chooseJob} disabled={!jobs.length || busy} />
             <div className="jenkins-job-actions">
-              <button className="jenkins-download-cta" type="button" onClick={() => void runJob()} disabled={!selectedJob || busy}>{busy ? 'Working…' : 'Run build'}</button>
+              <button className="jenkins-download-cta" type="button" onClick={() => void runJob()} disabled={!selectedJob || busy || Boolean(jobs.find((job) => job.url === selectedJob)?.directPullRequest)}>{busy ? 'Working…' : 'Run build'}</button>
               <button className="jenkins-text-button" type="button" onClick={() => void refreshJobs()} disabled={busy}>Refresh jobs</button>
             </div>
-            {selectedJob && !selectedJobSupportsPr && <p className="jenkins-download-note" role="status">This job can run manually, but it is not detected as a multibranch PR job. Select a multibranch pipeline with pull request discovery for automatic ticket verification.</p>}
+            {selectedJob && !selectedJobSupportsPr && <p className="jenkins-download-note" role="status">This job can run manually, but it is not configured for automatic pull request verification. Use Bankai’s direct PR pipeline for ticket builds.</p>}
+            {selectedJob && jobs.find((job) => job.url === selectedJob)?.directPullRequest && <p className="jenkins-download-note" role="status">For private repositories, Jenkins still needs an existing Git checkout credential with repository read access. Public repositories can be checked out without adding a GitHub credential.</p>}
             {run && <div className={`jenkins-run-status jenkins-run-status--${run.state}`} role="status">
               <strong>{run.state === 'success' ? 'Build succeeded' : run.state === 'failure' ? 'Build failed' : run.state === 'aborted' ? 'Build was stopped' : run.state === 'running' ? 'Build is running' : 'Build is queued'}</strong>
               {run.number && <span> · #{run.number}</span>}
@@ -610,7 +588,7 @@ function JenkinsJobPicker({ jobs, value, onChange, disabled }: { jobs: JenkinsJo
         onClick={() => setOpen((current) => !current)}
       >
         <span className={selected ? '' : 'jenkins-job-picker-placeholder'}>{selected?.name || (jobs.length ? 'Choose a Jenkins job' : 'No jobs found on this Jenkins server')}</span>
-        {selected && <span className="jenkins-job-picker-summary">{selected.supportsPullRequests ? 'Multibranch PR pipeline' : 'Manual builds only'}</span>}
+        {selected && <span className="jenkins-job-picker-summary">{selected.directPullRequest ? 'Bankai direct PR pipeline' : selected.supportsPullRequests ? 'Multibranch PR pipeline' : 'Manual builds only'}</span>}
         <svg className={`jenkins-job-picker-chevron${open ? ' jenkins-job-picker-chevron--open' : ''}`} width="12" height="8" viewBox="0 0 12 8" fill="none" aria-hidden="true"><path d="m1 1.5 5 5 5-5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
       </button>
       {open && (
@@ -630,7 +608,7 @@ function JenkinsJobPicker({ jobs, value, onChange, disabled }: { jobs: JenkinsJo
                 onMouseEnter={() => setActiveIndex(index)}
                 onClick={() => choose(job)}
               >
-                <span className="jenkins-job-picker-option-copy"><span className="jenkins-job-picker-option-name">{job.name}</span><span className="jenkins-job-picker-option-type">{job.supportsPullRequests ? 'Multibranch PR pipeline' : 'Manual builds only'}</span></span>
+                <span className="jenkins-job-picker-option-copy"><span className="jenkins-job-picker-option-name">{job.name}</span><span className="jenkins-job-picker-option-type">{job.directPullRequest ? 'Bankai direct PR pipeline' : job.supportsPullRequests ? 'Multibranch PR pipeline' : 'Manual builds only'}</span></span>
                 {job.url === value && <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3 8.5 3.2 3.1L13 4.7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>}
               </button>
             )) : <div className="jenkins-job-picker-empty">No Jenkins jobs match “{query}”.</div>}
@@ -698,26 +676,19 @@ function JenkinsfileSetup({ projectId, onOpenJenkins }: { projectId: string; onO
     try {
       const connection = await desktop.getJenkinsConnection();
       if (!connection.connected) {
-        setPrBuildMessage('Connect Jenkins and configure a multibranch pipeline to run this PR branch.');
+        setPrBuildMessage('Connect Jenkins to let Bankai run this PR directly without a webhook or multibranch scan.');
         return;
       }
-      const expectedNames = new Set([`pr-${result.pullRequest.number}`.toLowerCase(), result.branchName.toLowerCase()]);
-      const headRef = result.pullRequest.headRef?.toLowerCase();
-      if (headRef) expectedNames.add(headRef);
-      setPrBuildMessage('Waiting for Jenkins to discover the new pull request branch…');
-      for (let attempt = 0; attempt < 18; attempt += 1) {
-        const jobs = await desktop.listJenkinsJobs();
-        const prJob = jobs.find((job) => expectedNames.has(job.name.toLowerCase()));
-        if (prJob) {
-          setPrBuildMessage(`Starting Jenkins job ${prJob.name} for this pull request…`);
-          const resultBuild = await desktop.runJenkinsJob(prJob.url);
-          setPrBuild(resultBuild);
-          setPrBuildMessage(resultBuild.state === 'success' ? 'The pull request build passed.' : resultBuild.state === 'failure' ? 'The pull request build failed. Review its Jenkins output and update the draft before merging.' : `The pull request build finished: ${resultBuild.state}.`);
-          return;
-        }
-        await new Promise((resolve) => window.setTimeout(resolve, 5000));
-      }
-      setPrBuildMessage('Jenkins did not expose a branch job for this PR. Configure GitHub branch discovery in the Jenkins multibranch job, then refresh Jenkins jobs.');
+      const github = await getGithubConnection(projectId);
+      if (!github.connected || !github.repo) throw new Error('Connect a GitHub repository before starting the PR build.');
+      const setup = await desktop.ensureJenkinsPipeline(github.repo);
+      const headSha = result.pullRequest.headSha || result.commitSha;
+      setPrBuildMessage(`Starting direct Jenkins build for PR #${result.pullRequest.number}…`);
+      const resultBuild = await desktop.runJenkinsJob(setup.pipeline.url, {
+        BANKAI_PR_NUMBER: String(result.pullRequest.number), BANKAI_COMMIT_SHA: headSha,
+      });
+      setPrBuild(resultBuild);
+      setPrBuildMessage(resultBuild.state === 'success' ? 'The pull request build passed.' : resultBuild.state === 'failure' ? 'The pull request build failed. Review its Jenkins output and update the draft before merging.' : `The pull request build finished: ${resultBuild.state}.`);
     } catch (reason) {
       setPrBuildMessage(`Could not run the pull request build: ${errorMessage(reason)}`);
     } finally {
@@ -732,7 +703,7 @@ function JenkinsfileSetup({ projectId, onOpenJenkins }: { projectId: string; onO
       {!busy && githubConnected === false && <p className="jenkins-download-note">Connect this project to GitHub before Bankai can inspect or propose a Jenkinsfile. <a href={`/workspace/${projectId}/settings`}>Open GitHub settings</a>.</p>}
       {inspection?.exists && !createdPr && !proposal && <>
         <p className="jenkins-browser-status" role="status">Found <code>{inspection.path}</code> on <code>{inspection.branch}</code>.</p>
-        <p className="jenkins-download-note">This is the pipeline Jenkins will use for the repository branch. Review it here, then select the matching Jenkins job above.</p>
+        <p className="jenkins-download-note">Bankai’s direct PR job loads the Jenkinsfile from the exact pull request commit shown to Jenkins. Review the file here before enabling automatic verification.</p>
         <pre className="jenkinsfile-code-view">{inspection.content}</pre>
       </>}
       {inspection && !inspection.exists && !proposal && !createdPr && <>
@@ -748,7 +719,7 @@ function JenkinsfileSetup({ projectId, onOpenJenkins }: { projectId: string; onO
         <p className="jenkins-download-note">The draft uses commands found in repository manifests. It includes no deployment steps or credentials. Accepting creates a PR that adds only <code>Jenkinsfile</code>; Bankai will not merge it.</p>
         <div className="jenkins-job-actions"><button className="jenkins-download-cta" type="button" onClick={() => void accept()} disabled={busy}>{busy ? (createdPr ? 'Updating PR…' : 'Creating PR…') : (createdPr ? 'Update PR and rerun Jenkins' : 'Accept and create pull request')}</button>{!createdPr && <button className="jenkins-text-button" type="button" onClick={() => setProposal(null)} disabled={busy}>Discard draft</button>}</div>
       </div>}
-      {createdPr && <div className="jenkinsfile-created-pr"><strong>Jenkinsfile pull request created</strong><span>Review the generated pipeline before merging.</span><a href={createdPr.pullRequest.url} target="_blank" rel="noreferrer">Open PR #{createdPr.pullRequest.number} on GitHub</a>{prBuildMessage && <span role="status">{prBuildMessage}</span>}{prBuildChecking && <span className="jenkins-pr-progress">Looking for the Jenkins PR branch…</span>}{prBuild?.buildUrl && <button className="jenkins-text-button" type="button" onClick={() => void onOpenJenkins(prBuild.buildUrl!)}>Open PR build in Bankai browser</button>}{!prBuildChecking && <button className="jenkins-text-button" type="button" onClick={() => void runPullRequestBuild(createdPr)}>Check Jenkins PR job again</button>}</div>}
+      {createdPr && <div className="jenkinsfile-created-pr"><strong>Jenkinsfile pull request created</strong><span>Review the generated pipeline before merging.</span><a href={createdPr.pullRequest.url} target="_blank" rel="noreferrer">Open PR #{createdPr.pullRequest.number} on GitHub</a>{prBuildMessage && <span role="status">{prBuildMessage}</span>}{prBuildChecking && <span className="jenkins-pr-progress">Running direct Jenkins PR build…</span>}{prBuild?.buildUrl && <button className="jenkins-text-button" type="button" onClick={() => void onOpenJenkins(prBuild.buildUrl!)}>Open PR build in Bankai browser</button>}{!prBuildChecking && <button className="jenkins-text-button" type="button" onClick={() => void runPullRequestBuild(createdPr)}>Run Jenkins PR build again</button>}</div>}
       {error && <p className="jenkins-browser-error" role="alert">{error}</p>}
       {!busy && githubConnected && !inspection && error && <button className="jenkins-text-button" type="button" onClick={() => void refresh()}>Try again</button>}
     </section>

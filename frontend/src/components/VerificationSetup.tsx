@@ -33,12 +33,16 @@ export default function VerificationSetup({ projectId, role }: { projectId: stri
       const github = await getGithubConnection(projectId);
       if (!github.connected || !github.repo) { setJenkinsStatus("Connect a repository"); return; }
       const selected = localStorage.getItem(`bankai-jenkins-job:${projectId}`);
-      if (!selected) { setJenkinsStatus("Choose a multibranch job"); return; }
+      if (!selected) { setJenkinsStatus("Choose Bankai’s PR job"); return; }
       const jobs = await desktop.listJenkinsJobs(github.repo);
+      if (jobs.some(job => job.url === selected && job.directPullRequest && job.supportsPullRequests)) {
+        setJenkinsStatus("Ready");
+        return;
+      }
       const scope = resolveVerificationScope(jobs, selected);
       const expectedPipelineName = `bankai-${github.repo.replace('/', '-')}`.replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 100);
       setJenkinsStatus(jobs.some(job => job.url === scope && job.name === expectedPipelineName && job.supportsPullRequests)
-        ? "Ready" : "Choose a multibranch job");
+        ? "Ready" : "Choose Bankai’s PR job");
     } catch {
       setJenkinsStatus("Could not check Jenkins");
     }
@@ -124,7 +128,7 @@ export default function VerificationSetup({ projectId, role }: { projectId: stri
       </div>
       <div role="status" aria-live="polite">{checkedAt && `Status checked at ${checkedAt}.`}</div>
       {!editable && <div className="ws-card-hint" style={{ marginTop: 10 }}>Only project editors and admins can change the verification provider.</div>}
-      {settings.verification_provider === "jenkins" && <div className="ws-card-hint" style={{ marginTop: 10 }}>{providerReady ? "Jenkins PR verification is configured on this desktop. Keep Bankai Desktop open while builds are monitored." : "Jenkins is selected. In Bankai Desktop, connect Jenkins and choose this repository’s multibranch job on the Jenkins page to enable PR verification."}</div>}
+      {settings.verification_provider === "jenkins" && <div className="ws-card-hint" style={{ marginTop: 10 }}>{providerReady ? "Jenkins PR verification is configured on this desktop. Keep Bankai Desktop open while builds are monitored." : "Jenkins is selected. In Bankai Desktop, connect Jenkins and choose Bankai’s direct PR job on the Jenkins page to enable verification without webhooks or GitHub API branch discovery."}</div>}
       {settings.verification_provider === "hosted_ci" && settings.ci_bootstrap_status === "none" && <div className="ws-card-hint" style={{ marginTop: 10 }}>The hosted workflow has not been added yet. Bankai will show the complete draft for review before opening a setup pull request.</div>}
       {settings.verification_provider === "hosted_ci" && settings.ci_bootstrap_status === "pr_open" && (
         <div className="ws-card-hint" style={{ marginTop: 10 }}>Hosted CI is awaiting human review and merge of its workflow setup pull request. Results remain pending until setup is ready. {setupPr && <a href={setupPr} target="_blank" rel="noreferrer">Review setup pull request</a>}{!setupPr && settings.ci_bootstrap_pr_url && <a href={settings.ci_bootstrap_pr_url} target="_blank" rel="noreferrer">Review setup pull request</a>}</div>

@@ -1,4 +1,4 @@
-async function listJenkinsJobs(credentials, fetchJobs) {
+async function listJenkinsJobs(credentials, fetchJobs, repo = null) {
   const jobsByUrl = new Map();
   const visited = new Set();
   const visit = async (url, depth = 0, underMultibranch = false) => {
@@ -21,11 +21,12 @@ async function listJenkinsJobs(credentials, fetchJobs) {
       const isFolder = jobClass.includes('folder') || isMultibranch || jobClass.includes('computedfolder');
       if (isMultibranch && item.url) {
         const current = jobsByUrl.get(item.url) || {};
-        jobsByUrl.set(item.url, { ...current, name: item.name, url: item.url, color: item.color || '', supportsPullRequests: true });
+        jobsByUrl.set(item.url, { ...current, name: item.name, url: item.url, color: item.color || '', description: item.description || '', supportsPullRequests: true });
       }
       // Multibranch jobs are computed folders too: recurse to enumerate PR jobs.
       if (isFolder && item.url) await visit(item.url, depth + 1, underMultibranch || isMultibranch);
       if (!isMultibranch) {
+        const directPullRequest = String(item.description || '').includes('Bankai managed direct PR verification for ');
         const properties = Array.isArray(item.properties) ? item.properties : [];
         const branch = properties.find((property) => property && (property.branch || property._class?.includes('BranchJobProperty')))?.branch;
         const head = branch?.head || {};
@@ -38,7 +39,8 @@ async function listJenkinsJobs(credentials, fetchJobs) {
         const pullRequest = underMultibranch && (headClass.includes('pullrequest') || headClass.includes('prhead')
           || Number.isInteger(pullRequestNumber) && pullRequestNumber > 0 && Boolean(namePullRequestNumber));
         const current = jobsByUrl.get(item.url) || {};
-        jobsByUrl.set(item.url, { ...current, name: item.name, url: item.url, color: item.color || '', supportsPullRequests: Boolean(pullRequest || current.supportsPullRequests),
+        jobsByUrl.set(item.url, { ...current, name: item.name, url: item.url, color: item.color || '', description: item.description || '', supportsPullRequests: Boolean(directPullRequest || pullRequest || current.supportsPullRequests),
+          ...(directPullRequest ? { directPullRequest: true } : {}),
           ...(pullRequest ? { ...(Number.isInteger(pullRequestNumber) && pullRequestNumber > 0 ? { pullRequestNumber } : {}), branchName: typeof head.name === 'string' ? head.name : item.name } : {}) });
       }
     }
@@ -54,7 +56,15 @@ async function listJenkinsJobs(credentials, fetchJobs) {
     }
   };
   await visit(credentials.url);
-  return [...jobsByUrl.values()];
+  const jobs = [...jobsByUrl.values()];
+  if (typeof repo !== 'string') return jobs;
+  // The Bankai managed verification job is a deterministic repo-specific
+  // Jenkins item. Never leak another repository's PR jobs into its picker.
+  // The hash suffix is verified by the desktop main process when ensuring the
+  // job; accept the managed description only when it names this exact repo.
+  return jobs.filter((job) => job.directPullRequest
+    ? String(job.description || '').includes(`Bankai managed direct PR verification for ${repo}.`)
+    : !job.supportsPullRequests);
 }
 
 module.exports = { listJenkinsJobs };
