@@ -239,7 +239,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
           discovered = await api.listJenkinsJobs(github.repo);
         }
         const availableDeploymentJobs = github.connected && github.repo
-          ? (await api.listJenkinsJobs()).filter((job) => !job.supportsPullRequests)
+          ? discovered.filter((job) => !job.supportsPullRequests)
           : [];
         if (active) {
           setJobs(discovered);
@@ -287,7 +287,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
       if (!github.connected || !github.repo) throw new Error('Connect a GitHub repository in project settings before connecting Jenkins.');
       const result = await api.connectJenkins({ url, username, apiToken, repo: github.repo });
       void recordJenkinsAuditAction(projectId, 'connected').catch(() => undefined);
-      setConnection(result); setJobs(result.jobs); setDeploymentJobs((await api.listJenkinsJobs()).filter((job) => !job.supportsPullRequests)); setApiToken('');
+      setConnection(result); setJobs(result.jobs); setDeploymentJobs(result.jobs.filter((job) => !job.supportsPullRequests)); setApiToken('');
       let savedJob = '';
       try { savedJob = localStorage.getItem(`bankai-jenkins-job:${projectId}`) || ''; } catch { /* optional convenience */ }
       const validSavedJob = result.jobs.find((job) => job.url === savedJob) || result.jobs.find((job) => job.url === result.pipeline.url);
@@ -309,7 +309,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
       const github = await getGithubConnection(projectId);
       if (!github.connected || !github.repo) throw new Error('Connect a GitHub repository to this project to show its Jenkins jobs.');
       const discovered = await api.listJenkinsJobs(github.repo);
-      const availableDeploymentJobs = (await api.listJenkinsJobs()).filter((job) => !job.supportsPullRequests);
+      const availableDeploymentJobs = discovered.filter((job) => !job.supportsPullRequests);
       setJobs(discovered);
       setDeploymentJobs(availableDeploymentJobs);
       const selected = discovered.find((job) => job.url === selectedJob);
