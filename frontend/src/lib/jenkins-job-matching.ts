@@ -24,6 +24,24 @@ export function isJobNestedUnder(parentUrl: string, candidateUrl: string): boole
   }
 }
 
+/** Resolve a selected multibranch child to the child for this remediation's branch. */
+export function deploymentJobForBranch<T extends JenkinsJobCandidate>(jobs: T[], selectedUrl: string, branchName: string): string | undefined {
+  const selected = jobs.find((job) => sameJobUrl(job.url, selectedUrl));
+  if (!selected || !branchName.trim()) return undefined;
+
+  const multibranchParent = jobs.find((job) => job.supportsPullRequests && isJobNestedUnder(job.url, selectedUrl));
+  if (!multibranchParent) return selected.url;
+
+  const candidates = jobs.filter((job) => isJobNestedUnder(multibranchParent.url, job.url));
+  const branchKey = branchName.toLowerCase();
+  const match = candidates.find((job) => {
+    if (job.branchName?.toLowerCase() === branchKey) return true;
+    try { return decodeURIComponent(job.name).toLowerCase() === branchKey; }
+    catch { return job.name.toLowerCase() === branchKey; }
+  });
+  return match?.url;
+}
+
 function pullRequestNumberFromJobUrl(jobUrl: string): number | undefined {
   try {
     const path = decodeURIComponent(new URL(jobUrl).pathname);

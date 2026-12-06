@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { claimJenkinsPipeline, finishJenkinsPipeline, getGithubConnection, reportJenkinsDeployment, reportJenkinsDeploymentVerification, reportJenkinsPipelineProgress } from "../lib/api";
 import { resumedJobUrl } from "../lib/jenkins-resume";
 import { prepareDirectJob } from "../lib/api";
+import { deploymentJobForBranch } from "../lib/jenkins-job-matching";
 
 function desktopId(): string {
   const key = "bankai-pipeline-device-id";
@@ -163,12 +164,22 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
             }
             return;
           }
+          let targetDeploymentJobUrl = deploymentJobUrl;
+          try {
+            const jobs = await desktop.listJenkinsJobs();
+            const branchJobUrl = deploymentJobForBranch(jobs, deploymentJobUrl, run.branch);
+            if (!branchJobUrl) throw new Error(`Jenkins has no discovered job for remediation branch ${run.branch}. Refresh Jenkins job discovery and retry.`);
+            targetDeploymentJobUrl = branchJobUrl;
+          } catch (reason) {
+            await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "needs_review", error: recoveryMessage(reason) });
+            return;
+          }
           activeDeploymentRunId = run.runId;
-          activeDeploymentJobUrl = deploymentJobUrl;
+          activeDeploymentJobUrl = targetDeploymentJobUrl;
           let deploymentTrackingStarted = false;
           try {
             if (run.resume && run.buildUrl) {
-            const resumed = await desktop.resumeJenkinsJob(deploymentJobUrl, run.buildUrl);
+            const resumed = await desktop.resumeJenkinsJob(targetDeploymentJobUrl, run.buildUrl);
               if (resumed.state === "success") {
               await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "passed", buildUrl: resumed.buildUrl,
                 checkedOutCommitSha: resumed.commitSha,
@@ -181,7 +192,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
               }
               return;
             }
-            const jobParameters = await desktop.getJenkinsJobParameters(deploymentJobUrl);
+            const jobParameters = await desktop.getJenkinsJobParameters(targetDeploymentJobUrl);
             if (!jobParameters.supported) {
               await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "needs_review", error: jobParameters.reason ?? "The selected Jenkins deployment job is no longer available." });
               return;
@@ -190,13 +201,13 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
             try { values = JSON.parse(localStorage.getItem(`bankai-cd-parameters:${projectId}:${deploymentJobUrl}`) || "{}"); } catch { /* use Jenkins defaults */ }
             const verifyDeployment = localStorage.getItem(`bankai-cd-verify:${projectId}`) === "true";
             const environment = localStorage.getItem(`bankai-cd-environment:${projectId}`) || "staging";
-            await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "running", jobUrl: deploymentJobUrl,
+            await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "running", jobUrl: targetDeploymentJobUrl,
               ...(verifyDeployment ? { verificationEnvironment: environment } : {}) });
             deploymentTrackingStarted = true;
             try {
             if (!jobParameters.parameters.some((parameter) => parameter.name === "BANKAI_COMMIT_SHA")) throw new Error("The selected deployment job must accept BANKAI_COMMIT_SHA and check out that exact PR commit.");
             values.BANKAI_COMMIT_SHA = run.commitSha;
-            const deployment = await desktop.runJenkinsJob(deploymentJobUrl, values);
+            const deployment = await desktop.runJenkinsJob(targetDeploymentJobUrl, values);
               if (deployment.state === "success" && (deployment.bankaiCommitSha?.toLowerCase() !== run.commitSha.toLowerCase() || deployment.commitSha?.toLowerCase() !== run.commitSha.toLowerCase())) {
                 await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "needs_review", buildUrl: deployment.buildUrl ?? undefined,
                   buildNumber: deployment.number, error: `Jenkins deployed ${deployment.commitSha ?? "an unconfirmed checkout"} (BANKAI_COMMIT_SHA=${deployment.bankaiCommitSha ?? "missing"}); expected remediation commit ${run.commitSha}.` });

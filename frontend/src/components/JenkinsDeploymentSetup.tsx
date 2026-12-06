@@ -70,7 +70,7 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
   return (
     <section className="jenkinsfile-setup jenkins-deployment-setup" aria-label="Optional Jenkins deployment">
       <div className="jenkinsfile-setup-heading"><div><span className="jenkinsfile-setup-eyebrow">Optional CD</span><h2>Deployment job</h2></div></div>
-      <p className="jenkins-download-note">Choose an existing Jenkins job. Bankai passes the exact remediation PR commit in <code>BANKAI_COMMIT_SHA</code>; configure the job to check out and deploy that commit, not its default branch such as main. Bankai starts it only after the PR build passes. Keep Bankai Desktop open.</p>
+      <p className="jenkins-download-note">Choose a Jenkins deployment job or a representative branch job from its multibranch pipeline. For each remediation, Bankai automatically selects the job for that remediation branch and passes its exact commit in <code>BANKAI_COMMIT_SHA</code>. Configure the Jenkinsfile to check out and deploy that commit. Bankai starts deployment only after the PR build passes. Keep Bankai Desktop open.</p>
       <label className="jenkins-deployment-enable"><input type="checkbox" checked={enabled} onChange={(event) => setChoice(event.target.checked)} /> Enable automatic deployment after passing checks</label>
       {enabled && <div className="jenkins-deployment-options">
         <label className="jenkins-deployment-enable"><input type="checkbox" checked={verifyAfterDeploy} onChange={(event) => {
