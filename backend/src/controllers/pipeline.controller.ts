@@ -588,9 +588,10 @@ export async function reportJenkinsProgress(req: Request, res: Response): Promis
 
 export async function reportJenkinsDeployment(req: Request, res: Response): Promise<void> {
   requireRole(req.project!.myRole, ["owner", "admin", "editor"]);
-  const { deviceId, state, jobUrl, buildUrl, buildNumber, targetUrl, error: suppliedError, verificationEnvironment } = req.body ?? {};
+  const { deviceId, state, jobUrl, buildUrl, buildNumber, targetUrl, error: suppliedError, verificationEnvironment, checkedOutCommitSha } = req.body ?? {};
   if (typeof deviceId !== "string" || !/^[\w.-]{8,100}$/.test(deviceId)
     || !["running", "passed", "failed", "needs_review", "cancelled"].includes(state)
+    || (checkedOutCommitSha != null && (typeof checkedOutCommitSha !== "string" || !/^[a-f0-9]{40}$/i.test(checkedOutCommitSha)))
     || (verificationEnvironment != null && (typeof verificationEnvironment !== "string" || !verificationEnvironment.trim() || verificationEnvironment.length > 100))) {
     throw new HttpError(400, "The Jenkins deployment update is invalid.");
   }
@@ -601,6 +602,9 @@ export async function reportJenkinsDeployment(req: Request, res: Response): Prom
   if (ticketLoadError || ticket?.github_pr_state !== "open" || ticket.github_pr_number !== run.pull_request_number
     || !ticket.github_fix_commit_sha || ticket.github_fix_commit_sha.toLowerCase() !== run.commit_sha.toLowerCase()) {
     throw new HttpError(409, "Deployment is only available for the currently verified remediation pull request commit.");
+  }
+  if (state === "passed" && checkedOutCommitSha?.toLowerCase() !== run.commit_sha.toLowerCase()) {
+    throw new HttpError(409, "Jenkins did not confirm that the deployment build checked out the exact remediation PR commit. Configure the job to check out BANKAI_COMMIT_SHA instead of its default branch.");
   }
   const verifiedRolloutCorrection = run.deployment_status === "failed" && state === "passed" && !!run.verification_expected_environment
     && typeof buildUrl === "string" && run.deployment_build_url === buildUrl;

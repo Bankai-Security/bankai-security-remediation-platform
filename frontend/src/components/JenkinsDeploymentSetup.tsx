@@ -70,7 +70,7 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
   return (
     <section className="jenkinsfile-setup jenkins-deployment-setup" aria-label="Optional Jenkins deployment">
       <div className="jenkinsfile-setup-heading"><div><span className="jenkinsfile-setup-eyebrow">Optional CD</span><h2>Deployment job</h2></div></div>
-      <p className="jenkins-download-note">Choose an existing Jenkins job. That job defines the environment and deployment destination. Bankai starts it only after the remediation PR build passes. Keep Bankai Desktop open.</p>
+      <p className="jenkins-download-note">Choose an existing Jenkins job. Bankai passes the exact remediation PR commit in <code>BANKAI_COMMIT_SHA</code>; configure the job to check out and deploy that commit, not its default branch such as main. Bankai starts it only after the PR build passes. Keep Bankai Desktop open.</p>
       <label className="jenkins-deployment-enable"><input type="checkbox" checked={enabled} onChange={(event) => setChoice(event.target.checked)} /> Enable automatic deployment after passing checks</label>
       {enabled && <div className="jenkins-deployment-options">
         <label className="jenkins-deployment-enable"><input type="checkbox" checked={verifyAfterDeploy} onChange={(event) => {
@@ -80,13 +80,14 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
         {verifyAfterDeploy && <div className="jenkins-deployment-field"><label htmlFor="jenkins-cd-environment">Environment name</label><input id="jenkins-cd-environment" value={environment} maxLength={100} onChange={(event) => {
           setEnvironment(event.target.value);
           localStorage.setItem(`bankai-cd-environment:${projectId}`, event.target.value);
-        }} /><p className="jenkins-download-note">Jenkins must archive a verification report with the running commit and health results. Bankai Desktop submits the report when the deployment finishes.</p></div>}
+        }} /><p className="jenkins-download-note">After rollout, the Jenkins job must archive <code>bankai-verification.json</code> at the build root. Include <code>environment</code> (this exact name), <code>observedCommitSha</code> (the 40-character commit actually serving traffic), <code>deploymentOutcome</code> (<code>passed</code> or <code>failed</code>), and a non-empty <code>checks</code> array of named checks with boolean <code>passed</code> values. Bankai Desktop waits up to one minute for Jenkins to publish the report.</p></div>}
         <div className="jenkins-deployment-field"><label htmlFor="jenkins-deployment-job">Deployment job</label>
         <select id="jenkins-deployment-job" value={jobUrl} onChange={(event) => selectJob(event.target.value)} disabled={!deployableJobs.length || busy}>
           <option value="">{deployableJobs.length ? "Choose an existing Jenkins job" : "No deployment jobs found"}</option>
           {deployableJobs.map((job) => <option key={job.url} value={job.url}>{job.name}</option>)}
         </select></div>
         {busy && <p className="jenkins-download-note">Checking the job’s parameters…</p>}
+        {definitions?.supported && !definitions.parameters.some((parameter) => parameter.name === "BANKAI_COMMIT_SHA") && <p className="jenkins-browser-error" role="alert">This job cannot receive the remediation commit. Add a string parameter named BANKAI_COMMIT_SHA and configure the job to check out that SHA before enabling deployment.</p>}
         {definitions?.supported && definitions.parameters.length === 0 && <p className="jenkins-download-note">No parameters are required. The deployment destination and credentials remain configured in Jenkins.</p>}
         {definitions?.supported && definitions.parameters.filter((parameter) => parameter.name !== "BANKAI_COMMIT_SHA").map((parameter) => (
           <div className="jenkins-deployment-parameter" key={parameter.name}>
@@ -102,7 +103,7 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
         ))}
         {definitions && !definitions.supported && <p className="jenkins-browser-error" role="alert">{definitions.reason}</p>}
         {error && <p className="jenkins-browser-error" role="alert">{error}</p>}
-        {definitions?.supported && definitions.parameters.some((parameter) => parameter.name === "BANKAI_COMMIT_SHA") && <p className="jenkins-download-note">Bankai supplies the exact remediation PR commit to this parameter automatically.</p>}
+        {definitions?.supported && definitions.parameters.some((parameter) => parameter.name === "BANKAI_COMMIT_SHA") && <p className="jenkins-download-note">Bankai supplies the exact remediation PR commit to this parameter automatically. The Jenkins build must check out and deploy that SHA; a successful build on main is rejected.</p>}
         {enabled && !jobUrl && <p className="jenkins-download-note">CD is not configured yet. Select a deployment job to enable it.</p>}
         {enabled && jobUrl && definitions?.supported && <p className="jenkins-download-note">Parameter values are saved on this computer only. Do not enter secrets here; store deployment credentials in Jenkins.</p>}
       </div>}

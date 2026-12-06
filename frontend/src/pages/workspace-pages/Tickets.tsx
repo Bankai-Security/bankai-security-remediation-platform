@@ -366,7 +366,11 @@ export default function Tickets() {
     const deviceId = desktopPipelineId();
     try {
       retry = await retryJenkinsDeploymentVerification(project.id, ticketId, { deviceId });
-      const artifact = await desktop.getJenkinsArtifact(retry.buildUrl, 'bankai-verification.json');
+      let artifact: string | null = null;
+      for (let attempt = 0; attempt < 12 && !artifact; attempt += 1) {
+        artifact = await desktop.getJenkinsArtifact(retry.buildUrl, 'bankai-verification.json');
+        if (!artifact && attempt < 11) await new Promise((resolve) => window.setTimeout(resolve, 5000));
+      }
       if (!artifact) throw new Error('Jenkins did not archive bankai-verification.json for the completed deployment build.');
       let report: { environment?: string; observedCommitSha?: string; deploymentOutcome?: 'passed' | 'failed'; deploymentCompletedAt?: string; checks?: Array<{ name: string; passed: boolean; detail?: string }> };
       try { report = JSON.parse(artifact); }
@@ -465,9 +469,15 @@ export default function Tickets() {
       });
 
       const result = await desktop.runJenkinsJob(retryRun.jobUrl, values, correlationId);
+      if (result.state === 'success' && (result.bankaiCommitSha?.toLowerCase() !== retryRun.commitSha.toLowerCase()
+        || result.commitSha?.toLowerCase() !== retryRun.commitSha.toLowerCase())) {
+        await reportJenkinsDeployment(project.id, retryRun.runId, { deviceId, state: 'needs_review', buildUrl: result.buildUrl ?? undefined,
+          buildNumber: result.number, error: `Jenkins deployment job used ${result.commitSha ?? 'an unconfirmed checkout'} (BANKAI_COMMIT_SHA=${result.bankaiCommitSha ?? 'missing'}); expected remediation commit ${retryRun.commitSha}. Configure the job to check out BANKAI_COMMIT_SHA instead of main.` });
+        return;
+      }
       const state = result.state === 'success' ? 'passed' : result.state === 'aborted' ? 'cancelled' : 'failed';
       await reportJenkinsDeployment(project.id, retryRun.runId, { deviceId, state, buildUrl: result.buildUrl,
-        buildNumber: result.number, targetUrl: result.targetUrl, verificationEnvironment: retryRun.verificationEnvironment ?? undefined,
+        buildNumber: result.number, targetUrl: result.targetUrl, checkedOutCommitSha: result.commitSha, verificationEnvironment: retryRun.verificationEnvironment ?? undefined,
         error: state === 'failed' ? 'Jenkins deployment failed. Review its build output.' : undefined });
 
       if (retryRun.verificationEnvironment && (state === 'passed' || state === 'failed') && result.buildUrl) {

@@ -603,7 +603,7 @@ export function reportJenkinsPipelineProgress(projectId: string, runId: string, 
 }
 export function reportJenkinsDeployment(projectId: string, runId: string, input: {
   deviceId: string; state: "running" | "passed" | "failed" | "needs_review" | "cancelled";
-  jobUrl?: string; buildUrl?: string; buildNumber?: number | null; targetUrl?: string | null; error?: string; verificationEnvironment?: string;
+  jobUrl?: string; buildUrl?: string; buildNumber?: number | null; targetUrl?: string | null; error?: string; verificationEnvironment?: string; checkedOutCommitSha?: string | null;
 }): Promise<{ cdStatus: string }> {
   return apiFetch(`/projects/${projectId}/pipeline/runs/${runId}/deployment`, { method: "POST", body: JSON.stringify(input) });
 }
