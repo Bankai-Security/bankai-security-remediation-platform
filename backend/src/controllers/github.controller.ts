@@ -207,11 +207,20 @@ interface GithubConnectionRow {
   github_webhook_workflow_run_enabled?: boolean;
 }
 
+function checkoutInstallationUrl(repo: string): string | null {
+  if (!env.BANKAI_GITHUB_APP_SLUG) return null;
+  const url = new URL(`https://github.com/apps/${encodeURIComponent(env.BANKAI_GITHUB_APP_SLUG)}/installations/new`);
+  const [owner, name] = repo.split("/");
+  url.searchParams.set("repository", name!);
+  url.searchParams.set("target_id", owner!);
+  return url.toString();
+}
+
 function toPublicConnection(row: GithubConnectionRow, projectId: string) {
   return {
     connected: row.github_connected_at !== null,
     repo: row.github_repo,
-    checkoutAppUrl: env.BANKAI_GITHUB_APP_SLUG ? `https://github.com/apps/${encodeURIComponent(env.BANKAI_GITHUB_APP_SLUG)}/installations/new` : null,
+    checkoutAppUrl: row.github_repo ? checkoutInstallationUrl(row.github_repo) : null,
     defaultBranch: row.github_default_branch,
     connectedAt: row.github_connected_at,
     webhookRegistered: row.github_webhook_registered_at !== null,
@@ -425,7 +434,8 @@ export async function connectGithubFromAccount(req: Request, res: Response): Pro
     .single();
 
   const tokenEnc = (profile as { github_user_token_enc: string | null } | null)?.github_user_token_enc;
-  if (profileError || !tokenEnc) {
+  if (profileError) throw new HttpError(503, "Could not load your GitHub connection. Please retry.");
+  if (!tokenEnc) {
     throw new HttpError(422, "Connect your GitHub account in Settings first.");
   }
 
@@ -558,6 +568,30 @@ export async function inspectJenkinsfile(req: Request, res: Response): Promise<v
     path: entry?.path ?? JENKINSFILE_PATH,
     content,
   });
+}
+
+export function inspectJenkinsfileContent(content: string | null, branch: string): {ready: boolean; message: string} {
+  if (!content) return {ready:false,message:`Add a reviewed Jenkinsfile to ${branch} before enabling automatic Jenkins CI.`};
+  const validation = validateJenkinsfile(content);
+  return validation ? {ready:false,message:`The Jenkinsfile on ${branch} needs review: ${validation}`} : {ready:true,message:`Reviewed Jenkinsfile found on ${branch}.`};
+}
+export async function inspectDefaultBranchJenkinsfile(creds: GithubCredentials, branch: string): Promise<{ready: boolean; message: string}> {
+  try {
+    const headSha = await getBranchHeadSha(creds, branch);
+    const tree = await getTree(creds, headSha);
+    const entry = findRootJenkinsfile(tree);
+    return inspectJenkinsfileContent(entry ? await getBlob(creds, entry.sha) : null, branch);
+  } catch {
+    return {ready:false,message:`Bankai could not verify the Jenkinsfile on ${branch}. Check GitHub access and try again.`};
+  }
+}
+export async function getJenkinsCheckoutSetupStatus(req: Request, res: Response): Promise<void> {
+  const github = await loadGithubCreds(userScopedClient(req), req.project!.id);
+  if (!github) throw new HttpError(422, "Connect a GitHub repository before setting up Jenkins.");
+  const pipeline = await inspectDefaultBranchJenkinsfile(github.creds, github.defaultBranch);
+  res.set("Cache-Control", "no-store").json({repo:github.creds.repo,defaultBranch:github.defaultBranch,
+    checkoutAppUrl:checkoutInstallationUrl(github.creds.repo), appConfigured:Boolean(env.BANKAI_GITHUB_APP_ID&&env.BANKAI_GITHUB_APP_PRIVATE_KEY&&env.BANKAI_GITHUB_APP_SLUG),
+    jenkinsfileReady:pipeline.ready,jenkinsfileMessage:pipeline.message});
 }
 
 export async function proposeJenkinsfile(req: Request, res: Response): Promise<void> {

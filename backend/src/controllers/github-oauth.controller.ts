@@ -140,7 +140,8 @@ export async function githubAccountCallback(req: Request, res: Response): Promis
     const { error: projectError } = await supabaseAdmin
       .from("projects")
       .update({ github_token_enc: encrypt(token) })
-      .eq("github_oauth_user_id", verifiedState.userId);
+      .eq("github_oauth_user_id", verifiedState.userId)
+      .not("github_repo", "is", null);
     if (projectError) {
       logger.error({ err: projectError, userId: verifiedState.userId }, "Could not refresh GitHub credentials for linked projects");
       redirectTo("error");
@@ -167,9 +168,8 @@ export async function getGithubAccountStatus(req: Request, res: Response): Promi
     .eq("id", req.user!.id)
     .single();
 
-  if (error || !data) {
-    throw new HttpError(500, "Could not load your GitHub account connection.");
-  }
+  if (error) throw new HttpError(503, "Could not load your GitHub account connection. Please retry.");
+  if (!data) throw new HttpError(404, "GitHub account profile was not found.");
 
   const row = data as GithubIdentityRow;
   res.status(200).json({ connected: row.github_oauth_connected_at !== null, login: row.github_login });
@@ -208,7 +208,8 @@ export async function listMyGithubRepos(req: Request, res: Response): Promise<vo
     .single();
 
   const row = data as GithubTokenRow | null;
-  if (error || !row?.github_user_token_enc) {
+  if (error) throw new HttpError(503, "Could not load your GitHub connection. Please retry.");
+  if (!row?.github_user_token_enc) {
     throw new HttpError(422, "Connect your GitHub account in Settings first.");
   }
 
@@ -217,7 +218,11 @@ export async function listMyGithubRepos(req: Request, res: Response): Promise<vo
     res.status(200).json({ repos });
   } catch (err) {
     if (err instanceof GithubApiError) {
-      throw new HttpError(err.status === 401 ? 401 : 502, err.message);
+      if (err.status === 401) {
+        await supabase.from("profiles").update({ github_user_id: null, github_login: null, github_user_token_enc: null, github_oauth_scope: null, github_oauth_connected_at: null }).eq("id", req.user!.id);
+        throw new HttpError(422, "GitHub authorization expired or was revoked. Reconnect GitHub in Account Settings.");
+      }
+      throw new HttpError(502, err.message);
     }
     logger.error({ err, userId: req.user!.id }, "Could not list GitHub repositories");
     throw new HttpError(502, "Could not reach GitHub. Please try again.");

@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { claimJenkinsPipeline, finishJenkinsPipeline, getGithubConnection, reportJenkinsDeployment, reportJenkinsDeploymentVerification, reportJenkinsPipelineProgress } from "../lib/api";
+import { claimJenkinsPipeline, finishJenkinsPipeline, getGithubConnection, getJenkinsCheckoutSetup, getVerificationSettings, reportJenkinsSetupFailure, reportJenkinsDeployment, reportJenkinsDeploymentVerification, reportJenkinsPipelineProgress } from "../lib/api";
 import { resumedJobUrl } from "../lib/jenkins-resume";
 import { prepareDirectJob } from "../lib/api";
 import { deploymentJobForBranch } from "../lib/jenkins-job-matching";
@@ -87,13 +87,18 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
       }
     });
     const poll = async () => {
-      if (stopped || working || document.hidden || localStorage.getItem(`bankai-jenkins-choice:${projectId}`) !== "enabled") return;
+      if (stopped || working || document.hidden) return;
       const selectedJob = localStorage.getItem(`bankai-jenkins-job:${projectId}`);
       if (!selectedJob) return;
       working = true;
       try {
         const connection = await desktop.getJenkinsConnection();
         if (!connection.connected) return;
+        if (localStorage.getItem(`bankai-jenkins-choice:${projectId}`) !== "enabled") {
+          const settings = await getVerificationSettings(projectId);
+          if (settings.verification_provider !== "jenkins") return;
+          localStorage.setItem(`bankai-jenkins-choice:${projectId}`, "enabled");
+        }
         const github = await getGithubConnection(projectId);
         if (!github.connected || !github.repo) return;
         if (!desktop.prepareDirectJob) return;
@@ -101,6 +106,11 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
           folder = {repo: github.repo, server: connection.url, url: (await desktop.ensureJenkinsPipeline(github.repo)).pipeline.url};
         }
         const scope = folder.url;
+        const readiness = await getJenkinsCheckoutSetup(projectId);
+        if (!readiness.jenkinsfileReady) {
+          await reportJenkinsSetupFailure(projectId, readiness.jenkinsfileMessage);
+          return;
+        }
         if (selectedJob !== scope) localStorage.setItem(`bankai-jenkins-job:${projectId}`, scope);
         const run = await claimJenkinsPipeline(projectId, { deviceId: desktopId(), jobUrl: scope });
         if (!run) return;
@@ -117,7 +127,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
         } else {
           job = await prepareDirectJob(projectId, github.repo, run.pullRequestNumber, run.commitSha);
           activeRunJobUrl = job.url;
-          if (stopped || localStorage.getItem(`bankai-jenkins-choice:${projectId}`) !== "enabled") throw new Error("Automatic verification stopped before queueing the build.");
+          if (stopped || (localStorage.getItem(`bankai-jenkins-choice:${projectId}`) !== "enabled" && (await getVerificationSettings(projectId)).verification_provider !== "jenkins")) throw new Error("Automatic verification stopped before queueing the build.");
           if (run.resume) {
             const prior = run.buildSearchSince && await desktop.findRecentJenkinsBuild(job.url, run.buildSearchSince, run.commitSha);
             if (!prior) throw new Error("Cannot confirm whether the previous request queued a build. Check Jenkins before retrying.");

@@ -1,3 +1,4 @@
+import { useGithubAccountStatus } from "../lib/use-connection-status";
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import bankaiMark from '../assets/bankai-mark.svg';
@@ -12,7 +13,6 @@ import {
   deleteTeam,
   disconnectGithubAccount,
   disconnectJiraAccountOAuth,
-  getGithubAccountStatus,
   getJiraAccountOAuthStatus,
   startJiraAccountOAuth,
   startGithubAccountOAuth,
@@ -20,7 +20,6 @@ import {
   listProjects,
   listTeams,
   updateProfile,
-  type GithubAccountStatus,
   type JiraAccountOAuthStatus,
   type OrgSummary,
   type Project,
@@ -149,7 +148,8 @@ export default function AccountSettings() {
   const [passwordSuccess, setPasswordSuccess] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
 
-  const [githubAccount, setGithubAccount] = useState<GithubAccountStatus | null>(null);
+  const accountStatus = useGithubAccountStatus();
+  const githubAccount = accountStatus.value;
   const [githubConnectBusy, setGithubConnectBusy] = useState(false);
   const [githubDisconnectBusy, setGithubDisconnectBusy] = useState(false);
   const [githubAccountBanner, setGithubAccountBanner] = useState<'connected' | 'error' | null>(null);
@@ -165,9 +165,6 @@ export default function AccountSettings() {
   // pick that up once, show a banner, refresh the account status, then strip
   // the query param so a refresh doesn't re-show it.
   useEffect(() => {
-    getGithubAccountStatus()
-      .then(setGithubAccount)
-      .catch(() => {});
     getJiraAccountOAuthStatus().then(setJiraAccount).catch(() => {});
     const params = new URLSearchParams(window.location.search);
     const status = params.get('github_account');
@@ -209,7 +206,7 @@ export default function AccountSettings() {
     setGithubAccountNotice(null);
     try {
       const status = await disconnectGithubAccount();
-      setGithubAccount(status);
+      accountStatus.set(status);
     } catch (err) {
       setGithubAccountError(err instanceof ApiError ? err.message : 'Could not disconnect your GitHub account. Please try again.');
     } finally {
@@ -453,11 +450,11 @@ export default function AccountSettings() {
             </div>
           )}
           {githubAccountError && <div className="new-project-error" role="alert" style={{ marginTop: 12 }}>{githubAccountError}</div>}
-          {githubAccountNotice && <div className="account-settings-hint" role="status" style={{ marginTop: 12 }}>{githubAccountNotice}</div>}
+          {githubAccountNotice && !githubAccount?.connected && <div className="account-settings-hint" role="status" style={{ marginTop: 12 }}>{githubAccountNotice}</div>}
           {githubConnectBusy && <div className="account-settings-hint" role="status" style={{ marginTop: 12 }}>Opening GitHub authorization…</div>}
           {githubDisconnectBusy && <div className="account-settings-hint" role="status" style={{ marginTop: 12 }}>Disconnecting GitHub account…</div>}
 
-          {githubAccount?.connected ? (
+          {githubAccount === null ? (accountStatus.error ? <button type="button" onClick={() => void accountStatus.refresh()}>Retry GitHub connection status</button> : <span role="status">Checking GitHub connection…</span>) : githubAccount.connected ? (
             <div className="new-project-actions" style={{ marginTop: 16 }}>
               <span className="account-settings-profile-name" style={{ fontSize: 14 }}>@{githubAccount.login}</span>
               <button

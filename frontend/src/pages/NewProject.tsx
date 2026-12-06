@@ -1,3 +1,4 @@
+import { useGithubAccountStatus } from "../lib/use-connection-status";
 import { useEffect, useState, type KeyboardEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import bankaiMark from '../assets/bankai-mark.svg';
@@ -16,12 +17,10 @@ import {
   getJiraConnection,
   getJiraOAuthProjects,
   getJiraOAuthSites,
-  getGithubAccountStatus,
   startGithubAccountOAuth,
   openOAuthUrl,
   selectJiraOAuthProject,
   startJiraAccountOAuth,
-  type GithubAccountStatus,
   type JiraOAuthProject,
   type JiraOAuthSite,
 } from '../lib/api';
@@ -82,14 +81,10 @@ export default function NewProject() {
   const [githubError, setGithubError] = useState<string | null>(null);
   const [githubFieldErrors, setGithubFieldErrors] = useState<Record<string, string>>({});
 
-  const [githubAccount, setGithubAccount] = useState<GithubAccountStatus | null>(null);
+  const accountStatus = useGithubAccountStatus();
+  const githubAccount = accountStatus.value;
   const [useManualPat, setUseManualPat] = useState(() => readOnboardingDraft().useManualPat || false);
 
-  useEffect(() => {
-    getGithubAccountStatus()
-      .then(setGithubAccount)
-      .catch(() => {});
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -521,7 +516,7 @@ export default function NewProject() {
             </div>
             {githubError && <div className="new-project-error" role="alert">{githubError}</div>}
 
-            {usingRepoPicker ? (
+            {githubAccount === null && !useManualPat ? (accountStatus.error ? <button type="button" onClick={() => void accountStatus.refresh()}>Retry GitHub connection status</button> : <span role="status">Checking GitHub connection…</span>) : usingRepoPicker ? (
               <>
                 <div className="new-project-section-hint">
                   Picking from your connected GitHub account (@{githubAccount!.login}).

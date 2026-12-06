@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { createJenkinsfilePullRequest, generateJenkinsfileProposal, getGithubConnection, getVerificationSettings, inspectJenkinsfile, recordJenkinsAuditAction, reportJenkinsSetupFailure, setVerificationProvider, updateJenkinsfilePullRequest, type JenkinsfileInspection, type JenkinsfileProposal, type JenkinsfilePullRequest } from '../../lib/api';
+import { createJenkinsfilePullRequest, generateJenkinsfileProposal, getGithubConnection, getJenkinsCheckoutSetup, getVerificationSettings, inspectJenkinsfile, recordJenkinsAuditAction, reportJenkinsSetupFailure, setVerificationProvider, updateJenkinsfilePullRequest, type JenkinsCheckoutSetup, type JenkinsfileInspection, type JenkinsfileProposal, type JenkinsfilePullRequest } from '../../lib/api';
 import jenkinsLogo from '../../assets/jenkins.svg';
 import { useProject } from '../../lib/project-context';
 import WorkspaceBreadcrumb from '../../components/WorkspaceBreadcrumb';
@@ -116,6 +116,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
   const [selectedJobSupportsPr, setSelectedJobSupportsPr] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [readiness, setReadiness] = useState<JenkinsCheckoutSetup | null>(null);
   const [busy, setBusy] = useState(false);
   const [run, setRun] = useState<JenkinsJobProgress | null>(null);
   const [browserOpen, setBrowserOpen] = useState(false);
@@ -245,6 +246,11 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
         } else {
           discovered = await api.listJenkinsJobs(github.repo);
         }
+        if (github.connected && github.repo && active) {
+          const readinessState = await getJenkinsCheckoutSetup(projectId);
+          setReadiness(readinessState);
+          if (choice === 'enabled' && !readinessState.jenkinsfileReady) setError(readinessState.jenkinsfileMessage);
+        }
         const availableDeploymentJobs = github.connected && github.repo
           ? discovered.filter((job) => !job.supportsPullRequests)
           : [];
@@ -295,6 +301,13 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
       const result = await api.connectJenkins({ url, username, apiToken, repo: github.repo });
       void recordJenkinsAuditAction(projectId, 'connected').catch(() => undefined);
       setConnection(result); setJobs(result.jobs); setDeploymentJobs(result.jobs.filter((job) => !job.supportsPullRequests)); setApiToken('');
+      const setup = await getJenkinsCheckoutSetup(projectId);
+      setReadiness(setup);
+      if (setup.jenkinsfileReady) {
+        await setVerificationProvider(projectId, 'jenkins');
+        setChoice('enabled');
+        try { localStorage.setItem(`bankai-jenkins-choice:${projectId}`, 'enabled'); } catch { /* preference is optional */ }
+      }
       let savedJob = '';
       try { savedJob = localStorage.getItem(`bankai-jenkins-job:${projectId}`) || ''; } catch { /* optional convenience */ }
       const validSavedJob = result.jobs.find((job) => job.url === result.pipeline.url) || result.jobs.find((job) => job.url === savedJob);
@@ -316,6 +329,8 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
       const github = await getGithubConnection(projectId);
       if (!github.connected || !github.repo) throw new Error('Connect a GitHub repository to this project to show its Jenkins jobs.');
       const setup = await api.ensureJenkinsPipeline(github.repo);
+      const readinessResult = await getJenkinsCheckoutSetup(projectId);
+      setReadiness(readinessResult);
       const discovered = setup.jobs;
       const availableDeploymentJobs = discovered.filter((job) => !job.supportsPullRequests);
       setJobs(discovered);
@@ -458,6 +473,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
       {choice === 'enabled' && (
         <>
         <p className="jenkins-download-note">Bankai Desktop uses one repository checks folder. Bankai checks out each PR directly at its exact commit.</p>
+        {readiness && <div className="jenkins-download-note" role="status"><strong>CI {readiness.jenkinsfileReady ? 'ready' : 'needs setup'}</strong><p>{readiness.jenkinsfileMessage}</p>{readiness.checkoutAppUrl && <p>Private checkout access <a href={readiness.checkoutAppUrl} target="_blank" rel="noreferrer">Grant Bankai GitHub App access for {readiness.repo}</a>. {readiness.appConfigured ? 'Authorize this repository once.' : 'The Bankai operator still needs to configure the GitHub App.'}</p>}<p>Deployment {localStorage.getItem(`bankai-cd-enabled:${projectId}`)==='true'?'enabled':'optional, off'} · Post-deployment verification {localStorage.getItem(`bankai-cd-verify:${projectId}`)==='true'?'enabled':'optional, off'}</p></div>}
         <section className="jenkins-browser-setup" aria-label="Jenkins setup">
           {!connection.connected ? <form onSubmit={(event) => void connect(event)}>
             <label htmlFor="jenkins-url">Jenkins address</label>
@@ -470,7 +486,9 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
             <button className="jenkins-download-cta" type="submit" disabled={busy}>{busy ? 'Connecting…' : 'Connect and find jobs'}</button>
           </form> : <>
             <div className="jenkins-connected-row"><div><strong>Connected to Jenkins</strong><span>{connection.url} · {connection.username}</span></div><div className="jenkins-connected-actions"><button className="jenkins-text-button" type="button" onClick={() => void openJenkinsDashboard()}>Open Jenkins</button><button className="jenkins-text-button" type="button" onClick={() => void disconnect()} disabled={busy}>Disconnect</button></div></div>
+            {readiness && !readiness.jenkinsfileReady && <p className="jenkins-download-note">Automatic CI is waiting. {readiness.jenkinsfileMessage} After the Jenkinsfile is reviewed and merged, reconnect Jenkins or refresh this page.</p>}
             <label htmlFor="jenkins-job-trigger">Build job</label>
+            <p className="jenkins-download-note">Jenkins is connected for automatic PR checks. Bankai creates a job for each approved PR commit.</p>
             <JenkinsJobPicker jobs={jobs.filter((job) => job.name.endsWith('-checks') || !job.supportsPullRequests)} value={selectedJob} onChange={chooseJob} disabled={!jobs.length || busy} />
             <div className="jenkins-job-actions">
               <button className="jenkins-download-cta" type="button" onClick={() => void runJob()} disabled={!selectedJob || busy || Boolean(jobs.find((job) => job.url === selectedJob)?.directPullRequest)}>{busy ? 'Working…' : 'Run build'}</button>

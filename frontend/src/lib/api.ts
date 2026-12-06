@@ -307,6 +307,14 @@ export async function prepareDirectJob(projectId: string, repo: string, pr: numb
   return window.bankaiDesktop.prepareDirectJob({...checkout, pr, sha});
 }
 
+export interface JenkinsCheckoutSetup {
+  repo:string; defaultBranch:string; checkoutAppUrl:string|null; appConfigured:boolean;
+  jenkinsfileReady:boolean; jenkinsfileMessage:string;
+}
+export function getJenkinsCheckoutSetup(projectId:string):Promise<JenkinsCheckoutSetup> {
+  return apiFetch(`/projects/${projectId}/github/jenkins-setup`,{method:"GET"});
+}
+
 
 export function getGithubConnection(projectId: string): Promise<GithubConnection> {
   return apiFetch(`/projects/${projectId}/github`, { method: "GET" });

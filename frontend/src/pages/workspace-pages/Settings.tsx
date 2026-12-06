@@ -1,3 +1,4 @@
+import { useGithubAccountStatus, useProjectGithubStatus } from "../../lib/use-connection-status";
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import GithubIcon from '../../components/GithubIcon';
@@ -13,8 +14,6 @@ import {
   deleteProject,
   disconnectGithub,
   disconnectJira,
-  getGithubAccountStatus,
-  getGithubConnection,
   getJiraConnection,
   getJiraOAuthProjects,
   openOAuthUrl,
@@ -31,8 +30,6 @@ import {
   listTeams,
   updateProjectSettings,
   updateSlaPolicy,
-  type GithubAccountStatus,
-  type GithubConnection,
   type GithubUserRepo,
   type JiraConnection,
   type JiraOAuthProject,
@@ -144,7 +141,8 @@ export default function Settings() {
   const [jiraOAuthProjectKey, setJiraOAuthProjectKey] = useState('');
   const [jiraOAuthError, setJiraOAuthError] = useState<string | null>(null);
 
-  const [github, setGithub] = useState<GithubConnection | null>(null);
+  const projectStatus = useProjectGithubStatus(project?.id);
+  const {value: github, set: setGithub} = projectStatus;
   const [githubLoading, setGithubLoading] = useState(false);
   const [githubError, setGithubError] = useState<string | null>(null);
   const [githubFieldErrors, setGithubFieldErrors] = useState<Record<string, string>>({});
@@ -161,7 +159,8 @@ export default function Settings() {
   // OAuth grant lives in AccountSettings.tsx (it's a per-user setting, not
   // a per-project one). This project's GitHub card only needs to know
   // whether one exists, to decide whether to default to the repo picker.
-  const [githubAccount, setGithubAccount] = useState<GithubAccountStatus | null>(null);
+  const accountStatus = useGithubAccountStatus();
+  const githubAccount = accountStatus.value;
   const [useManualPat, setUseManualPat] = useState(false);
   const [pickerBaseBranch, setPickerBaseBranch] = useState('');
   const [pickerBusy, setPickerBusy] = useState(false);
@@ -185,16 +184,6 @@ export default function Settings() {
             if (!cancelled) setJiraOAuthError(err instanceof ApiError ? err.message : 'Could not load your Jira sites. Reconnect Atlassian to continue.');
           });
         }
-      })
-      .catch(() => {});
-    getGithubConnection(project.id)
-      .then((conn) => {
-        if (!cancelled) setGithub(conn);
-      })
-      .catch(() => {});
-    getGithubAccountStatus()
-      .then((status) => {
-        if (!cancelled) setGithubAccount(status);
       })
       .catch(() => {});
     return () => {
@@ -838,7 +827,7 @@ export default function Settings() {
           )}
         </div>
 
-        {github?.connected ? (
+        {github === null ? (projectStatus.error ? <button type="button" onClick={() => void projectStatus.refresh()}>Retry GitHub connection status</button> : <span role="status">Checking GitHub connection…</span>) : github.connected ? (
           <>
             <div className="settings-jira-grid">
               <div>
@@ -919,13 +908,14 @@ export default function Settings() {
           </>
         ) : project && !canManageProject(project.myRole) ? (
           <div className="ws-card-hint">Only admins can connect GitHub for this project.</div>
-        ) : githubAccount?.connected && !useManualPat ? (
+        ) : githubAccount === null && !useManualPat ? (accountStatus.error ? <button type="button" onClick={() => void accountStatus.refresh()}>Retry GitHub connection status</button> : <span role="status">Checking GitHub connection…</span>) : githubAccount?.connected && !useManualPat ? (
           <div>
             <div className="ws-card-hint" style={{ marginBottom: 16 }}>
               Pick a repository from your connected GitHub account (@{githubAccount.login}). Bankai will scan it with
               AI, populate AI Triage with findings and detailed remediation guidance, and open a remediation branch
               for each one.
             </div>
+            {project && <p className="ws-card-hint">Private Jenkins checkouts also require the Bankai GitHub App grant for this repository. After selecting the repository, use the link shown in the Jenkins setup card to authorize it once.</p>}
             {pickerError && <div className="settings-jira-error" role="alert" style={{ marginBottom: 12 }}>{pickerError}</div>}
             <div className="settings-jira-field" style={{ marginBottom: 12 }}>
               <label htmlFor="picker-base-branch" className="settings-field-label">Base branch (optional)</label>

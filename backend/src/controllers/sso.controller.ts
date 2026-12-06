@@ -161,7 +161,10 @@ async function autoConnectGithub(session: Session): Promise<void> {
         github_oauth_scope: GITHUB_SSO_SCOPES,
         github_oauth_connected_at: new Date().toISOString(),
       })
-      .eq("id", session.user.id);
+      .eq("id", session.user.id)
+      // SSO bootstraps repository access only. Explicit account authorization
+      // owns credential rotation and synchronizes the linked project copies.
+      .is("github_user_token_enc", null);
 
     if (error) {
       logger.warn({ err: error }, "Could not auto-connect GitHub repos from SSO login");
