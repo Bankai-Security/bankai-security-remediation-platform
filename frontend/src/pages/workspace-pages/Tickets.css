@@ -146,8 +146,9 @@
 .tickets-table-title-markdown code { padding: 1px 3px; border-radius: 3px; background: var(--color-fill); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em; }
 
 .tickets-remediation-progress {
-  display: flex;
-  align-items: flex-start;
+  display: inline-grid;
+  grid-template-columns: 12px minmax(0, 1fr) 12px;
+  align-items: center;
   gap: 9px;
   margin-top: 10px;
   padding: 9px 10px;
@@ -162,7 +163,7 @@
   flex: 0 0 auto;
   width: 12px;
   height: 12px;
-  margin-top: 2px;
+  margin-top: 0;
   border: 2px solid var(--color-blue-border);
   border-top-color: var(--color-blue);
   border-radius: 50%;
@@ -170,18 +171,20 @@
 }
 
 .tickets-remediation-progress-stage {
+  grid-column: 2;
   min-width: 0;
   overflow: hidden;
   color: var(--color-text);
   font-size: 9.5px;
   font-weight: 600;
+  text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .tickets-remediation-progress--compact {
-  display: inline-flex;
-  align-items: center;
+  grid-template-columns: 9px minmax(0, 1fr) 9px;
+  gap: 7px;
   max-width: 210px;
   margin: 3px 0 0;
   padding: 3px 7px;
@@ -265,14 +268,15 @@
 .tickets-ci-icon--failed { color: var(--color-error); }
 .tickets-ci-icon--review { color: var(--color-warning, #eab308); }
 .tickets-ci-icon--pending { color: var(--color-blue); }
-.tickets-verification-status { display: inline-flex; align-items: center; gap: 7px; width: fit-content; max-width: 100%; box-sizing: border-box; margin: 4px 0 0; padding: 4px 9px; border: 1px solid var(--color-border-subtle); border-radius: 999px; color: var(--color-text-muted); font-size: 11px; font-weight: 600; line-height: 1.35; }
+.tickets-verification-status { position: relative; display: inline-flex; align-items: center; justify-content: center; width: fit-content; min-width: 190px; max-width: 100%; box-sizing: border-box; margin: 4px 0 0; padding: 4px 26px; border: 1px solid var(--color-border-subtle); border-radius: 999px; color: var(--color-text-muted); font-size: 11px; font-weight: 600; line-height: 1.35; }
 .tickets-verification-status--passed { border-color: color-mix(in srgb, var(--color-success) 30%, transparent); background: color-mix(in srgb, var(--color-success) 10%, transparent); color: var(--color-success); }
 .tickets-verification-status--failed { border-color: color-mix(in srgb, var(--color-error) 30%, transparent); background: color-mix(in srgb, var(--color-error) 10%, transparent); color: var(--color-error); }
 .tickets-verification-status--review { border-color: color-mix(in srgb, var(--color-warning, #eab308) 36%, transparent); background: color-mix(in srgb, var(--color-warning, #eab308) 10%, transparent); color: var(--color-warning, #eab308); }
 .tickets-verification-status--pending { border-color: color-mix(in srgb, var(--color-blue) 30%, transparent); background: color-mix(in srgb, var(--color-blue) 10%, transparent); color: var(--color-blue); }
 .tickets-verification-status--unconfigured { border-color: var(--color-border-subtle); background: color-mix(in srgb, var(--color-text-muted) 8%, transparent); color: var(--color-text-muted); }
-.tickets-verification-status > .tickets-ci-icon { flex: 0 0 15px; width: 15px; height: 15px; margin: 0; }
-.tickets-verification-status > span:first-of-type:not(.tickets-verification-environment) { min-width: 0; text-align: left; }
+.tickets-verification-status > .tickets-ci-icon { position: absolute; left: 9px; flex: 0 0 15px; width: 15px; height: 15px; margin: 0; }
+.tickets-verification-copy { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 0; max-width: 100%; text-align: center; }
+.tickets-verification-copy > span:first-child { min-width: 0; text-align: center; }
 .tickets-verification-environment { flex: 0 0 auto; padding-left: 7px; border-left: 1px solid currentColor; opacity: .82; }
 .tickets-ci-retry { display: inline-flex !important; margin: 0; vertical-align: middle; }
 .tickets-pipeline-status a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
