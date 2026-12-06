@@ -630,7 +630,7 @@ export function cancelQueuedJenkinsPipeline(projectId: string, ticketId: string)
 export function retryJenkinsVerification(projectId: string, ticketId: string): Promise<{ queued: boolean }> {
   return apiFetch(`/projects/${projectId}/pipeline/tickets/${ticketId}/retry`, { method: "POST" });
 }
-export function retryJenkinsDeployment(projectId: string, ticketId: string, input: { deviceId: string; jobUrl: string; verificationEnvironment?: string | null }): Promise<{
+export function retryJenkinsDeployment(projectId: string, ticketId: string, input: { deviceId: string; jobUrl: string; targetJobUrl: string; verificationEnvironment?: string | null }): Promise<{
   runId: string; commitSha: string; jobUrl: string; verificationEnvironment: string | null;
 }> {
   return apiFetch(`/projects/${projectId}/pipeline/tickets/${ticketId}/deployment-retry`, { method: "POST", body: JSON.stringify(input) });

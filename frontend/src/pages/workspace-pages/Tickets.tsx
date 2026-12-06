@@ -7,6 +7,7 @@ import RetryFixButton from '../../components/RetryFixButton';
 import MarkdownText from '../../components/MarkdownText';
 import { ApiError, cancelQueuedJenkinsPipeline, getVerificationSettings, listTickets, reconcileJenkinsDeployment, reportJenkinsDeployment, reportJenkinsDeploymentVerification, retryJenkinsDeployment, retryJenkinsDeploymentVerification, retryJenkinsVerification, retryTicketFix, syncTicketsToJira, updateTicketStatus, type Severity, type Ticket, type TicketStatus } from '../../lib/api';
 import { canEdit } from '../../lib/roles';
+import { deploymentJobForBranch } from '../../lib/jenkins-job-matching';
 import { useProject } from '../../lib/project-context';
 import './Tickets.css';
 
@@ -134,7 +135,18 @@ function PipelineStatus({ ticket, onCancel, onRetry, retrying = false, compact =
 
 function isJenkinsBuildUrl(value: string | null): boolean {
   if (!value) return false;
-  try { return /\/job\/[^/]+\/\d+\/?$/.test(new URL(value).pathname); } catch { return false; }
+  try { return /(?:\/job\/[^/]+)+\/\d+\/?$/.test(new URL(value).pathname); } catch { return false; }
+}
+
+function jenkinsJobUrlForBuild(value: string | null): string | undefined {
+  if (!value || !isJenkinsBuildUrl(value)) return undefined;
+  try {
+    const url = new URL(value);
+    url.pathname = url.pathname.replace(/\/\d+\/?$/, '').replace(/\/$/, '');
+    url.search = '';
+    url.hash = '';
+    return url.toString();
+  } catch { return undefined; }
 }
 
 function DeploymentStatus({ ticket, projectId, onCancel, onRetry, retrying = false, compact = false }: {
@@ -431,7 +443,7 @@ export default function Tickets() {
       if (!enabled || !jobUrl) throw new Error('Enable CD and select a Jenkins deployment job in CD settings before retrying.');
       if (ticket.cdStatus === 'needs_review') {
         if (!isJenkinsBuildUrl(ticket.cdRunUrl)) throw new Error('Bankai has no specific Jenkins build to reconcile. Review Jenkins before retrying.');
-        const previousBuild = await desktop.resumeJenkinsJob(jobUrl, ticket.cdRunUrl);
+        const previousBuild = await desktop.resumeJenkinsJob(jenkinsJobUrlForBuild(ticket.cdRunUrl) ?? jobUrl, ticket.cdRunUrl);
         if (!previousBuild.buildUrl || !previousBuild.bankaiCommitSha) throw new Error('Jenkins could not confirm the recorded deployment build and its Bankai commit. Review Jenkins before retrying.');
         const previousState = previousBuild.state === 'success' ? 'passed' : previousBuild.state === 'aborted' ? 'cancelled' : previousBuild.state === 'failure' ? 'failed' : null;
         if (!previousState) throw new Error('The recorded Jenkins deployment is still running. Bankai will not start a duplicate.');
@@ -443,7 +455,10 @@ export default function Tickets() {
       if (!jobs.some((job) => job.url === jobUrl && !job.supportsPullRequests)) {
         throw new Error('The selected deployment job is unavailable or is a PR job. Refresh Jenkins settings and choose a deployment job.');
       }
-      const parameterInfo = await desktop.getJenkinsJobParameters(jobUrl);
+      if (!ticket.githubBranchName) throw new Error('Bankai could not identify the remediation branch for this retry. Refresh the ticket and try again.');
+      const targetJobUrl = deploymentJobForBranch(jobs, jobUrl, ticket.githubBranchName);
+      if (!targetJobUrl) throw new Error(`Jenkins has no discovered deployment job for remediation branch ${ticket.githubBranchName}. Refresh Jenkins job discovery and retry.`);
+      const parameterInfo = await desktop.getJenkinsJobParameters(targetJobUrl);
       if (!parameterInfo.supported) throw new Error(parameterInfo.reason ?? 'This Jenkins deployment job cannot be started safely.');
       const parameterNames = new Set(parameterInfo.parameters.map((parameter) => parameter.name));
       if (!parameterNames.has('BANKAI_COMMIT_SHA')) throw new Error('The selected Jenkins job must accept BANKAI_COMMIT_SHA to deploy the verified PR commit.');
@@ -459,7 +474,7 @@ export default function Tickets() {
       const environment = verifyDeployment ? (localStorage.getItem(`bankai-cd-environment:${project.id}`) || 'staging').trim() : null;
       if (verifyDeployment && !environment) throw new Error('Enter a deployment environment in CD settings before retrying.');
 
-      const retryRun = await retryJenkinsDeployment(project.id, ticketId, { deviceId, jobUrl, verificationEnvironment: environment });
+      const retryRun = await retryJenkinsDeployment(project.id, ticketId, { deviceId, jobUrl, targetJobUrl, verificationEnvironment: environment });
       deploymentRetry = retryRun;
       values.BANKAI_COMMIT_SHA = retryRun.commitSha;
       const correlationId = crypto.randomUUID();
