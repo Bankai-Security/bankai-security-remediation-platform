@@ -166,21 +166,43 @@ function DeploymentStatus({ ticket, projectId, onCancel, onRetry, retrying = fal
   const label = verificationFailureAfterDeploy ? 'Deployed · Health check failed' : ticket.cdStatus === 'passed' ? 'Deployment passed' : ticket.cdStatus === 'failed' ? 'Deployment failed'
     : ticket.cdStatus === 'needs_review' ? 'Deployment needs review' : ticket.cdStatus === 'running' ? isJenkinsBuildUrl(ticket.cdRunUrl) ? 'Deploying' : 'Starting deployment in Jenkins'
       : ticket.cdStatus === 'queued' ? 'Deployment queued' : 'Deployment cancelled';
-  return <span className="tickets-pipeline-status" title={ticket.cdError ?? label}>
-    <span className="tickets-pipeline-status-heading">
+  const deploymentPassed = ticket.cdStatus === 'passed';
+  const deploymentFailed = ticket.cdStatus === 'failed' || ticket.cdStatus === 'cancelled';
+  const deploymentNeedsReview = ticket.cdStatus === 'needs_review';
+  const verificationStatus = ticket.cdVerificationStatus;
+  const verificationLabel = verificationStatus === 'passed' ? 'passed' : verificationStatus === 'failed' ? 'failed'
+    : verificationStatus === 'needs_review' ? 'needs review' : verificationStatus === 'running' ? 'running' : 'not configured';
+  const verificationIcon = verificationStatus === 'passed'
+    ? <svg className="tickets-ci-icon tickets-ci-icon--passed" aria-label="Verification passed" role="img" viewBox="0 0 16 16"><path d="m3 8.2 3.1 3.1L13 4.5" /></svg>
+    : verificationStatus === 'failed'
+      ? <svg className="tickets-ci-icon tickets-ci-icon--failed" aria-label="Verification failed" role="img" viewBox="0 0 16 16"><path d="m4 4 8 8m0-8-8 8" /></svg>
+      : verificationStatus === 'needs_review'
+        ? <svg className="tickets-ci-icon tickets-ci-icon--review" aria-label="Verification needs review" role="img" viewBox="0 0 16 16"><path d="M8 2.5 14 13H2L8 2.5Z" /><path d="M8 6v3.2m0 1.8h.01" /></svg>
+        : null;
+  const verificationClass = verificationStatus === 'passed' ? ' tickets-verification-status--passed'
+    : verificationStatus === 'failed' ? ' tickets-verification-status--failed'
+      : verificationStatus === 'needs_review' ? ' tickets-verification-status--review' : '';
+  return <div className="tickets-pipeline-status" title={ticket.cdError ?? label}>
+    <div className="tickets-pipeline-status-heading">
+      {deploymentPassed && <svg className="tickets-ci-icon tickets-ci-icon--passed" aria-label="Deployment passed" role="img" viewBox="0 0 16 16"><path d="m3 8.2 3.1 3.1L13 4.5" /></svg>}
+      {deploymentFailed && <svg className="tickets-ci-icon tickets-ci-icon--failed" aria-label={ticket.cdStatus === 'cancelled' ? 'Deployment cancelled' : 'Deployment failed'} role="img" viewBox="0 0 16 16"><path d="m4 4 8 8m0-8-8 8" /></svg>}
+      {deploymentNeedsReview && <svg className="tickets-ci-icon tickets-ci-icon--review" aria-label="Deployment needs review" role="img" viewBox="0 0 16 16"><path d="M8 2.5 14 13H2L8 2.5Z" /><path d="M8 6v3.2m0 1.8h.01" /></svg>}
       {ticket.cdRunUrl ? <a className="tickets-pipeline-status-label" href={ticket.cdRunUrl} target="_blank" rel="noreferrer">{label}</a> : <span className="tickets-pipeline-status-label">{label}</span>}
       <span className="tickets-pipeline-status-actions">
         {canRetryDeployment && onRetry && <RetryFixButton className="tickets-ci-retry" onClick={onRetry} retrying={retrying}
           title={ticket.cdStatus === 'needs_review' ? 'Check Jenkins and retry deployment' : 'Retry Jenkins deployment'} size={19} />}
         {ticket.cdStatus === 'running' && onCancel && isJenkinsBuildUrl(ticket.cdRunUrl) && <button className="tickets-pipeline-cancel" type="button" onClick={onCancel}>Stop deployment</button>}
       </span>
-    </span>
+    </div>
     {ticket.cdTargetUrl && <a className="tickets-deployment-target" href={ticket.cdTargetUrl} target="_blank" rel="noreferrer">Open target</a>}
-    <span title={ticket.cdVerificationError ?? undefined}> · Verification {ticket.cdVerificationStatus === 'passed' ? 'passed' : ticket.cdVerificationStatus === 'failed' ? 'failed' : ticket.cdVerificationStatus === 'needs_review' ? 'needs review' : ticket.cdVerificationStatus === 'running' ? 'running' : 'not configured'}{ticket.cdVerificationEnvironment ? ` · ${ticket.cdVerificationEnvironment}` : ''}</span>
+    <span className={`tickets-verification-status${verificationClass}`} title={ticket.cdVerificationError ?? undefined}>
+      {verificationIcon}<span>Verification {verificationLabel}</span>
+      {ticket.cdVerificationEnvironment && <span className="tickets-verification-environment">{ticket.cdVerificationEnvironment}</span>}
+    </span>
     <StatusDetails message={ticket.cdVerificationError} compact={compact} />
     {['failed', 'needs_review', 'cancelled'].includes(ticket.cdStatus) && <Link className="tickets-deployment-target" to={`/workspace/${projectId}/jenkins`}>Review Jenkins setup</Link>}
     <StatusDetails message={ticket.cdError} compact={compact} />
-  </span>;
+  </div>;
 }
 
 export default function Tickets() {
