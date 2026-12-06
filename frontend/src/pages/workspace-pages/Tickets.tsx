@@ -159,7 +159,9 @@ function DeploymentStatus({ ticket, projectId, onCancel, onRetry, retrying = fal
     return <span className="tickets-pipeline-status"><Link to={`/workspace/${projectId}/jenkins`}>CD not configured · Set up</Link></span>;
   }
   const verificationFailureAfterDeploy = ticket.cdStatus === 'passed' && ticket.cdVerificationStatus === 'failed';
-  const canRetryDeployment = (['failed', 'cancelled'].includes(ticket.cdStatus) || (ticket.cdStatus === 'needs_review' && isJenkinsBuildUrl(ticket.cdRunUrl)))
+  const canRetryDeployment = (['failed', 'cancelled'].includes(ticket.cdStatus)
+    || (ticket.cdStatus === 'needs_review' && isJenkinsBuildUrl(ticket.cdRunUrl))
+    || (ticket.cdStatus === 'passed' && ticket.cdVerificationStatus === 'needs_review'))
     && ticket.ciStatus === 'passed' && ticket.githubPrState === 'open';
   const label = verificationFailureAfterDeploy ? 'Deployed · Health check failed' : ticket.cdStatus === 'passed' ? 'Deployment passed' : ticket.cdStatus === 'failed' ? 'Deployment failed'
     : ticket.cdStatus === 'needs_review' ? 'Deployment needs review' : ticket.cdStatus === 'running' ? isJenkinsBuildUrl(ticket.cdRunUrl) ? 'Deploying' : 'Starting deployment in Jenkins'
@@ -339,7 +341,9 @@ export default function Tickets() {
     let deviceId = '';
     try {
       deviceId = desktopPipelineId();
-      if (ticket.ciStatus !== 'passed' || ticket.githubPrState !== 'open' || !['failed', 'cancelled', 'needs_review'].includes(ticket.cdStatus)) {
+      const verificationNeedsReview = ticket.cdStatus === 'passed' && ticket.cdVerificationStatus === 'needs_review';
+      if (ticket.ciStatus !== 'passed' || ticket.githubPrState !== 'open'
+        || (!['failed', 'cancelled', 'needs_review'].includes(ticket.cdStatus) && !verificationNeedsReview)) {
         throw new Error('Retry requires a passing CI result for an open PR and a failed, cancelled, or review-needed deployment.');
       }
       const enabled = localStorage.getItem(`bankai-cd-enabled:${project.id}`) === 'true';
