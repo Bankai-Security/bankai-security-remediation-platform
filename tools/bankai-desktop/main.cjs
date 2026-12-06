@@ -139,7 +139,7 @@ async function getJenkinsJobParameters(credentials, jobUrl) {
 }
 async function getJenkinsArtifact(credentials, buildUrl, artifactPath) {
   const build = validateJenkinsResourceUrl(credentials, buildUrl);
-  if (!/^artifacts\/[A-Za-z0-9._/-]{1,180}$/.test(artifactPath) || artifactPath.includes('..')) throw new Error('Choose a valid archived Jenkins artifact.');
+  if (!/^(?:artifacts\/[A-Za-z0-9._/-]{1,180}|bankai-verification\.json)$/.test(artifactPath) || artifactPath.includes('..')) throw new Error('Choose a valid archived Jenkins artifact.');
   const artifactUrl = `${build.toString().replace(/\/$/, '')}/artifact/${artifactPath.split('/').map(encodeURIComponent).join('/')}`;
   const response = await jenkinsFetch(credentials, artifactUrl, { headers: { Accept: 'application/octet-stream' } });
   if (response.status === 404) return null;
