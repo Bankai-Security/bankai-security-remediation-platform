@@ -355,6 +355,7 @@ export async function reportJenkinsDeployment(req: Request, res: Response): Prom
   }
   const verifiedRolloutCorrection = run.deployment_status === "failed" && state === "passed" && !!run.verification_expected_environment
     && typeof buildUrl === "string" && run.deployment_build_url === buildUrl;
+  let safeDeploymentJobUrl: string | null = null;
   if (run.deployment_status === state && state !== "running" && (!buildUrl || run.deployment_build_url === buildUrl)) {
     res.status(200).json({ cdStatus: state, duplicate: true }); return;
   }
@@ -368,6 +369,7 @@ export async function reportJenkinsDeployment(req: Request, res: Response): Prom
       const deployJob = new URL(selectedJob);
       if (deployJob.origin !== ciJob.origin || deployJob.protocol !== ciJob.protocol || !deployJob.pathname.includes("/job/")) throw new Error("deployment job is outside the Jenkins server");
     } catch { throw new HttpError(400, "Select a deployment job from the connected Jenkins server."); }
+    safeDeploymentJobUrl = selectedJob;
     if (run.deployment_status == null) {
       const { data: started, error } = await supabaseAdmin.from("pipeline_runs").update({ deployment_status: "running", deployment_job_url: selectedJob,
         deployment_started_at: new Date().toISOString(), deployment_error: null,
@@ -416,7 +418,7 @@ export async function reportJenkinsDeployment(req: Request, res: Response): Prom
     .eq("id", run.id);
   if (updateError) throw new HttpError(500, "Could not save the deployment result.");
   const { error: ticketError } = await supabaseAdmin.from("tickets").update({ cd_status: finalState,
-    cd_run_url: safeBuildUrl ?? (state === "running" ? null : undefined), cd_error: finalError, cd_target_url: safeTargetUrl }).eq("id", run.ticket_id).eq("project_id", req.project!.id);
+    cd_run_url: safeBuildUrl ?? (state === "running" ? safeDeploymentJobUrl ?? run.deployment_job_url : undefined), cd_error: finalError, cd_target_url: safeTargetUrl }).eq("id", run.ticket_id).eq("project_id", req.project!.id);
   if (ticketError) throw new HttpError(500, "Could not update the ticket deployment status.");
   if (finished) await recordActivity(supabaseAdmin, { projectId: req.project!.id, actorId: req.user!.id, actorLabel: "Bankai Desktop", eventType: "pipeline",
     summary: `${finalState === "passed" ? "completed" : finalState === "failed" ? "failed" : finalState === "cancelled" ? "cancelled" : "could not confirm"} Jenkins deployment for`,

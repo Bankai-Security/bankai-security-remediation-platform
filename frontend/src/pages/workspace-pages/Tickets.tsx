@@ -125,6 +125,11 @@ function PipelineStatus({ ticket, onCancel, onRetry, retrying = false, compact =
   </div>;
 }
 
+function isJenkinsBuildUrl(value: string | null): boolean {
+  if (!value) return false;
+  try { return /\/\d+\/?$/.test(new URL(value).pathname); } catch { return false; }
+}
+
 function DeploymentStatus({ ticket, projectId, onCancel, compact = false }: { ticket: Ticket; projectId: string; onCancel?: () => void; compact?: boolean }) {
   if (ticket.cdStatus === 'not_configured') {
     let cdEnabled = false;
@@ -146,7 +151,7 @@ function DeploymentStatus({ ticket, projectId, onCancel, compact = false }: { ti
   }
   const verificationFailureAfterDeploy = ticket.cdStatus === 'passed' && ticket.cdVerificationStatus === 'failed';
   const label = verificationFailureAfterDeploy ? 'Deployed · Health check failed' : ticket.cdStatus === 'passed' ? 'Deployment passed' : ticket.cdStatus === 'failed' ? 'Deployment failed'
-    : ticket.cdStatus === 'needs_review' ? 'Deployment needs review' : ticket.cdStatus === 'running' ? 'Deploying'
+    : ticket.cdStatus === 'needs_review' ? 'Deployment needs review' : ticket.cdStatus === 'running' ? isJenkinsBuildUrl(ticket.cdRunUrl) ? 'Deploying' : 'Starting deployment in Jenkins'
       : ticket.cdStatus === 'queued' ? 'Deployment queued' : 'Deployment cancelled';
   return <span className="tickets-pipeline-status" title={ticket.cdError ?? label}>
     {ticket.cdRunUrl ? <a href={ticket.cdRunUrl} target="_blank" rel="noreferrer">{label}</a> : label}
@@ -155,7 +160,7 @@ function DeploymentStatus({ ticket, projectId, onCancel, compact = false }: { ti
     <StatusDetails message={ticket.cdVerificationError} compact={compact} />
     {['failed', 'needs_review', 'cancelled'].includes(ticket.cdStatus) && <Link className="tickets-deployment-target" to={`/workspace/${projectId}/jenkins`}>Review Jenkins setup</Link>}
     <StatusDetails message={ticket.cdError} compact={compact} />
-    {ticket.cdStatus === 'running' && onCancel && ticket.cdRunUrl && <button className="tickets-pipeline-cancel" type="button" onClick={onCancel}>Stop deployment</button>}
+    {ticket.cdStatus === 'running' && onCancel && isJenkinsBuildUrl(ticket.cdRunUrl) && <button className="tickets-pipeline-cancel" type="button" onClick={onCancel}>Stop deployment</button>}
   </span>;
 }
 
