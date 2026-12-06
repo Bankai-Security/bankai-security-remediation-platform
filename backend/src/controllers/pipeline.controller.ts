@@ -427,6 +427,55 @@ export async function retryJenkinsDeployment(req: Request, res: Response): Promi
   res.status(202).json({ runId: run.id, commitSha: expectedSha, jobUrl, verificationEnvironment: expectedEnvironment });
 }
 
+export async function retryJenkinsDeploymentVerification(req: Request, res: Response): Promise<void> {
+  requireRole(req.project!.myRole, ["owner", "admin", "editor"]);
+  const ticketId = Array.isArray(req.params.ticketId) ? req.params.ticketId[0] : req.params.ticketId;
+  const { deviceId } = req.body ?? {};
+  if (!ticketId || typeof deviceId !== "string" || !/^[\w.-]{8,100}$/.test(deviceId)) {
+    throw new HttpError(400, "The Jenkins verification retry request is invalid.");
+  }
+  const { data: ticket, error: ticketError } = await supabaseAdmin.from("tickets")
+    .select("id,ci_status,cd_status,cd_verification_status,github_pr_number,github_pr_state,github_fix_commit_sha")
+    .eq("id", ticketId).eq("project_id", req.project!.id).maybeSingle();
+  if (ticketError) throw new HttpError(500, "Could not load the ticket for Jenkins verification retry.");
+  if (!ticket) throw new HttpError(404, "Ticket not found.");
+  if (ticket.ci_status !== "passed" || ticket.cd_status !== "passed" || ticket.cd_verification_status !== "needs_review"
+    || ticket.github_pr_state !== "open" || !ticket.github_pr_number || !ticket.github_fix_commit_sha) {
+    throw new HttpError(409, "Only a CI-passed, deployed pull request with unconfirmed verification can retry its report.");
+  }
+  const { data: run, error: runError } = await supabaseAdmin.from("pipeline_runs")
+    .select("id,commit_sha,claimed_by,pull_request_number,deployment_build_url,deployment_status,verification_status,verification_expected_environment")
+    .eq("ticket_id", ticketId).eq("project_id", req.project!.id).eq("commit_sha", ticket.github_fix_commit_sha.toLowerCase())
+    .eq("pull_request_number", ticket.github_pr_number).eq("conclusion", "passed").eq("deployment_status", "passed")
+    .eq("verification_status", "needs_review").order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (runError) throw new HttpError(500, "Could not load the completed Jenkins deployment report.");
+  if (!run || !run.deployment_build_url || !run.verification_expected_environment || run.commit_sha?.toLowerCase() !== ticket.github_fix_commit_sha.toLowerCase()) {
+    throw new HttpError(409, "The completed Jenkins deployment or its verification environment is unavailable.");
+  }
+  const buildUrl = validateJenkinsJobUrl(run.deployment_build_url);
+  const now = new Date().toISOString();
+  const { data: claimed, error: claimError } = await supabaseAdmin.from("pipeline_runs").update({
+    verification_status: "running", verification_device_id: deviceId, claimed_by: deviceId, verification_build_url: buildUrl,
+    verification_commit_sha: null, verification_report: null, verification_started_at: now, verification_completed_at: null,
+  }).eq("id", run.id).eq("deployment_status", "passed").eq("verification_status", "needs_review").select("id").maybeSingle();
+  if (claimError) throw new HttpError(500, "Could not claim the Jenkins verification retry.");
+  if (!claimed) throw new HttpError(409, "Another verification retry already started. Refresh the ticket before trying again.");
+  const { data: updatedTicket, error: updateError } = await supabaseAdmin.from("tickets").update({
+    cd_verification_status: "running", cd_verification_error: null,
+  }).eq("id", ticketId).eq("project_id", req.project!.id).eq("ci_status", "passed").eq("cd_status", "passed")
+    .eq("cd_verification_status", "needs_review").eq("github_fix_commit_sha", run.commit_sha).select("id").maybeSingle();
+  if (updateError || !updatedTicket) {
+    await supabaseAdmin.from("pipeline_runs").update({ verification_status: "needs_review", verification_device_id: null, claimed_by: run.claimed_by,
+      verification_build_url: null, verification_started_at: null, verification_completed_at: null })
+      .eq("id", run.id).eq("verification_status", "running").eq("verification_device_id", deviceId);
+    throw new HttpError(updateError ? 500 : 409, "The ticket changed while Bankai was starting the verification retry.");
+  }
+  await recordActivity(supabaseAdmin, { projectId: req.project!.id, actorId: req.user!.id, actorLabel: req.user!.email ?? "Bankai user",
+    eventType: "pipeline", summary: "retried Jenkins deployment verification for", linkLabel: `PR #${ticket.github_pr_number}`, linkTo: "tickets" });
+  await publishJenkinsEvidence(req.project!.id, ticketId);
+  res.status(202).json({ runId: run.id, buildUrl, commitSha: run.commit_sha, environment: run.verification_expected_environment });
+}
+
 export async function reconcileJenkinsDeployment(req: Request, res: Response): Promise<void> {
   requireRole(req.project!.myRole, ["owner", "admin", "editor"]);
   const ticketId = Array.isArray(req.params.ticketId) ? req.params.ticketId[0] : req.params.ticketId;
@@ -629,13 +678,14 @@ export async function reportJenkinsDeployment(req: Request, res: Response): Prom
 
 export async function reportJenkinsDeploymentVerification(req: Request, res: Response): Promise<void> {
   requireRole(req.project!.myRole, ["owner", "admin", "editor"]);
-  const { deviceId, state, environment, observedCommitSha, deploymentOutcome, deploymentCompletedAt, checks } = req.body ?? {};
+  const { deviceId, state, environment, observedCommitSha, deploymentOutcome, deploymentCompletedAt, checks, verificationError } = req.body ?? {};
   if (typeof deviceId !== "string" || !/^[\w.-]{8,100}$/.test(deviceId)
     || !["running", "passed", "failed", "needs_review"].includes(state)
     || typeof environment !== "string" || !environment.trim() || environment.length > 100
     || (observedCommitSha != null && (typeof observedCommitSha !== "string" || !/^[a-f0-9]{40}$/i.test(observedCommitSha)))
     || (deploymentOutcome != null && !["passed", "failed"].includes(deploymentOutcome))
     || (deploymentCompletedAt != null && (typeof deploymentCompletedAt !== "string" || Number.isNaN(Date.parse(deploymentCompletedAt))))
+    || (verificationError != null && (typeof verificationError !== "string" || verificationError.length > 500))
     || !Array.isArray(checks) || checks.length > 30
     || checks.some((check: any) => !check || typeof check.name !== "string" || !check.name.trim() || check.name.length > 120 || typeof check.passed !== "boolean"
       || (check.detail != null && (typeof check.detail !== "string" || check.detail.length > 1000)))) {
@@ -649,6 +699,7 @@ export async function reportJenkinsDeploymentVerification(req: Request, res: Res
     deploymentOutcome: deploymentOutcome === "failed" ? "failed" : "passed",
     deploymentCompletedAt: typeof deploymentCompletedAt === "string" ? new Date(deploymentCompletedAt).toISOString() : null,
     checks: checks.map((check: any) => ({ name: check.name.trim(), passed: check.passed, ...(typeof check.detail === "string" ? { detail: redact(check.detail).slice(0, 500) } : {}) })) };
+  const safeVerificationError = typeof verificationError === "string" ? redact(verificationError.trim()).slice(0, 500) : null;
   let requestedBuildUrl: string;
   try {
     requestedBuildUrl = validateJenkinsJobUrl(req.body?.buildUrl);
@@ -673,7 +724,7 @@ export async function reportJenkinsDeploymentVerification(req: Request, res: Res
       const { data: repaired, error: repairError } = await supabaseAdmin.from("tickets").update({
         cd_verification_status: result, cd_verification_environment: report.environment,
         cd_verification_error: result === "passed" ? null : result === "failed" ? report.deploymentOutcome === "failed" ? "Deployment did not complete successfully." : "Deployment completed, but one or more health checks failed."
-          : "The deployed commit or verification report could not be confirmed.",
+          : safeVerificationError ?? "The deployed commit or verification report could not be confirmed.",
       }).eq("id", run.ticket_id).eq("project_id", req.project!.id).eq("github_fix_commit_sha", run.commit_sha)
         .eq("cd_run_url", run.deployment_build_url).select("id").maybeSingle();
       if (repairError) throw new HttpError(500, "The verification result was saved, but the ticket status could not be updated.");
@@ -695,7 +746,7 @@ export async function reportJenkinsDeploymentVerification(req: Request, res: Res
   const { data: updatedTicket, error: ticketError } = await supabaseAdmin.from("tickets").update({
     cd_verification_status: ticketResult, cd_verification_environment: report.environment,
     cd_verification_error: result === "passed" ? null : result === "failed" ? report.deploymentOutcome === "failed" ? "Deployment did not complete successfully." : "Deployment completed, but one or more health checks failed."
-      : result === "needs_review" ? "The deployed commit or verification report could not be confirmed." : null,
+      : result === "needs_review" ? safeVerificationError ?? "The deployed commit or verification report could not be confirmed." : null,
   }).eq("id", run.ticket_id).eq("project_id", req.project!.id).eq("github_fix_commit_sha", run.commit_sha)
     .eq("cd_run_url", run.deployment_build_url).select("id").maybeSingle();
   if (ticketError) throw new HttpError(500, "Could not update the ticket verification status.");

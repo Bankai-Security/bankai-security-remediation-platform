@@ -5,7 +5,7 @@ import GithubIcon from '../../components/GithubIcon';
 import JiraIcon from '../../components/JiraIcon';
 import RetryFixButton from '../../components/RetryFixButton';
 import MarkdownText from '../../components/MarkdownText';
-import { ApiError, cancelQueuedJenkinsPipeline, getVerificationSettings, listTickets, reconcileJenkinsDeployment, reportJenkinsDeployment, reportJenkinsDeploymentVerification, retryJenkinsDeployment, retryJenkinsVerification, retryTicketFix, syncTicketsToJira, updateTicketStatus, type Severity, type Ticket, type TicketStatus } from '../../lib/api';
+import { ApiError, cancelQueuedJenkinsPipeline, getVerificationSettings, listTickets, reconcileJenkinsDeployment, reportJenkinsDeployment, reportJenkinsDeploymentVerification, retryJenkinsDeployment, retryJenkinsDeploymentVerification, retryJenkinsVerification, retryTicketFix, syncTicketsToJira, updateTicketStatus, type Severity, type Ticket, type TicketStatus } from '../../lib/api';
 import { canEdit } from '../../lib/roles';
 import { useProject } from '../../lib/project-context';
 import './Tickets.css';
@@ -194,7 +194,7 @@ function DeploymentStatus({ ticket, projectId, onCancel, onRetry, retrying = fal
       {ticket.cdRunUrl ? <a className="tickets-pipeline-status-label" href={ticket.cdRunUrl} target="_blank" rel="noreferrer">{label}</a> : <span className="tickets-pipeline-status-label">{label}</span>}
       <span className="tickets-pipeline-status-actions">
         {canRetryDeployment && onRetry && <RetryFixButton className="tickets-ci-retry" onClick={onRetry} retrying={retrying}
-          title={ticket.cdStatus === 'needs_review' ? 'Check Jenkins and retry deployment' : 'Retry Jenkins deployment'} size={19} />}
+          title={ticket.cdStatus === 'passed' && ticket.cdVerificationStatus === 'needs_review' ? 'Retry deployment verification' : ticket.cdStatus === 'needs_review' ? 'Check Jenkins and retry deployment' : 'Retry Jenkins deployment'} size={19} />}
         {ticket.cdStatus === 'running' && onCancel && isJenkinsBuildUrl(ticket.cdRunUrl) && <button className="tickets-pipeline-cancel" type="button" onClick={onCancel}>Stop deployment</button>}
       </span>
     </div>
@@ -352,6 +352,55 @@ export default function Tickets() {
       setStatusError('Jenkins stop requested. Bankai will update deployment status when Jenkins confirms it stopped.');
     } catch (reason) {
       setStatusError(reason instanceof Error ? reason.message : 'Could not stop the Jenkins deployment.');
+    }
+  };
+
+  const handleRetryJenkinsDeploymentVerification = async (ticketId: string) => {
+    if (!project) return;
+    const desktop = window.bankaiDesktop;
+    const ticket = tickets?.find((item) => item.id === ticketId);
+    if (!desktop || !ticket) return;
+    setRetryingDeploymentId(ticketId);
+    setStatusError(null);
+    let retry: Awaited<ReturnType<typeof retryJenkinsDeploymentVerification>> | null = null;
+    const deviceId = desktopPipelineId();
+    try {
+      retry = await retryJenkinsDeploymentVerification(project.id, ticketId, { deviceId });
+      const artifact = await desktop.getJenkinsArtifact(retry.buildUrl, 'bankai-verification.json');
+      if (!artifact) throw new Error('Jenkins did not archive bankai-verification.json for the completed deployment build.');
+      let report: { environment?: string; observedCommitSha?: string; deploymentOutcome?: 'passed' | 'failed'; deploymentCompletedAt?: string; checks?: Array<{ name: string; passed: boolean; detail?: string }> };
+      try { report = JSON.parse(artifact); }
+      catch { throw new Error('Jenkins archived an invalid bankai-verification.json report.'); }
+      const checks = Array.isArray(report.checks) ? report.checks : [];
+      const hasValidEvidence = report.environment?.toLowerCase() === retry.environment.toLowerCase()
+        && report.observedCommitSha?.toLowerCase() === retry.commitSha.toLowerCase()
+        && (report.deploymentOutcome === 'passed' || report.deploymentOutcome === 'failed')
+        && checks.length > 0 && checks.every((check) => typeof check?.name === 'string' && typeof check.passed === 'boolean');
+      if (!hasValidEvidence) {
+        throw new Error('Jenkins report is missing the expected environment, deployed commit, outcome, or health checks.');
+      }
+      const state = report.deploymentOutcome === 'failed' || checks.some((check) => !check.passed) ? 'failed' : 'passed';
+      await reportJenkinsDeploymentVerification(project.id, retry.runId, { deviceId, state,
+        environment: report.environment!, buildUrl: retry.buildUrl, observedCommitSha: report.observedCommitSha,
+        deploymentOutcome: report.deploymentOutcome, deploymentCompletedAt: report.deploymentCompletedAt, checks });
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : 'Bankai could not confirm the Jenkins verification report.';
+      if (retry) {
+        try {
+          await reportJenkinsDeploymentVerification(project.id, retry.runId, { deviceId, state: 'needs_review',
+            environment: retry.environment, buildUrl: retry.buildUrl, deploymentOutcome: 'passed', checks: [], verificationError: message });
+        } catch (reportError) {
+          setStatusError(reportError instanceof ApiError ? reportError.message : message);
+        }
+      } else {
+        setStatusError(reason instanceof ApiError ? reason.message : message);
+      }
+    } finally {
+      setRetryingDeploymentId(null);
+      try {
+        const { tickets: refreshed } = await listTickets(project.id);
+        setTickets(refreshed);
+      } catch { /* The normal ticket refresh will reconcile after a temporary API outage. */ }
     }
   };
 
@@ -618,7 +667,8 @@ export default function Tickets() {
                         <PipelineStatus ticket={t} onCancel={editable && (t.ciStatus === 'queued' || t.ciStatus === 'retrying' || (t.ciStatus === 'running' && Boolean(t.ciRunUrl && window.bankaiDesktop))) ? () => void handleCancelPipeline(t.id) : undefined}
                           onRetry={editable && verificationProvider === 'jenkins' && canRetryJenkinsVerification(t) ? () => void handleRetryJenkins(t.id) : undefined} retrying={retryingPipelineId === t.id} />
                         <DeploymentStatus ticket={t} projectId={project?.id ?? ''} onCancel={editable && Boolean(window.bankaiDesktop) ? () => void handleStopDeployment(t.id) : undefined}
-                          onRetry={editable && verificationProvider === 'jenkins' && Boolean(window.bankaiDesktop) ? () => void handleRetryJenkinsDeployment(t.id) : undefined} retrying={retryingDeploymentId === t.id} />
+                        onRetry={editable && verificationProvider === 'jenkins' && Boolean(window.bankaiDesktop) ? () => void (t.cdStatus === 'passed' && t.cdVerificationStatus === 'needs_review'
+                          ? handleRetryJenkinsDeploymentVerification(t.id) : handleRetryJenkinsDeployment(t.id)) : undefined} retrying={retryingDeploymentId === t.id} />
                         <div className="tickets-kanban-card-meta">
                           {t.service}
                           {t.findingExternalId && (
@@ -709,7 +759,8 @@ export default function Tickets() {
                       <PipelineStatus ticket={t} onCancel={editable && (t.ciStatus === 'queued' || t.ciStatus === 'retrying' || (t.ciStatus === 'running' && Boolean(t.ciRunUrl && window.bankaiDesktop))) ? () => void handleCancelPipeline(t.id) : undefined}
                         onRetry={editable && verificationProvider === 'jenkins' && canRetryJenkinsVerification(t) ? () => void handleRetryJenkins(t.id) : undefined} retrying={retryingPipelineId === t.id} compact />
                       <DeploymentStatus ticket={t} projectId={project?.id ?? ''} onCancel={editable && Boolean(window.bankaiDesktop) ? () => void handleStopDeployment(t.id) : undefined}
-                        onRetry={editable && verificationProvider === 'jenkins' && Boolean(window.bankaiDesktop) ? () => void handleRetryJenkinsDeployment(t.id) : undefined} retrying={retryingDeploymentId === t.id} compact />
+                        onRetry={editable && verificationProvider === 'jenkins' && Boolean(window.bankaiDesktop) ? () => void (t.cdStatus === 'passed' && t.cdVerificationStatus === 'needs_review'
+                          ? handleRetryJenkinsDeploymentVerification(t.id) : handleRetryJenkinsDeployment(t.id)) : undefined} retrying={retryingDeploymentId === t.id} compact />
                     </span>
                     <span className="tickets-table-status"><span className="ws-dot-status" style={{ color: sc.color }}><span className="ws-dot" style={{ background: sc.dot }} />{t.status}</span></span>
                     <span className="ws-col-right tickets-table-due" style={{ color: t.overdue ? 'var(--color-error)' : 'var(--color-text-muted)' }}>

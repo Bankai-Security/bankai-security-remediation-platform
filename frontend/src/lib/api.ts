@@ -609,7 +609,8 @@ export function reportJenkinsDeployment(projectId: string, runId: string, input:
 }
 export function reportJenkinsDeploymentVerification(projectId: string, runId: string, input: {
   deviceId: string; state: "running" | "passed" | "failed" | "needs_review";
-  environment: string; buildUrl: string; observedCommitSha?: string; deploymentOutcome?: "passed" | "failed"; deploymentCompletedAt?: string; checks?: Array<{ name: string; passed: boolean; detail?: string }>;
+  environment: string; buildUrl: string; observedCommitSha?: string; deploymentOutcome?: "passed" | "failed"; deploymentCompletedAt?: string;
+  checks?: Array<{ name: string; passed: boolean; detail?: string }>; verificationError?: string;
 }): Promise<{ verificationStatus: string }> {
   return apiFetch(`/projects/${projectId}/pipeline/runs/${runId}/verification`, { method: "POST", body: JSON.stringify(input) });
 }
@@ -623,6 +624,11 @@ export function retryJenkinsDeployment(projectId: string, ticketId: string, inpu
   runId: string; commitSha: string; jobUrl: string; verificationEnvironment: string | null;
 }> {
   return apiFetch(`/projects/${projectId}/pipeline/tickets/${ticketId}/deployment-retry`, { method: "POST", body: JSON.stringify(input) });
+}
+export function retryJenkinsDeploymentVerification(projectId: string, ticketId: string, input: { deviceId: string }): Promise<{
+  runId: string; buildUrl: string; commitSha: string; environment: string;
+}> {
+  return apiFetch(`/projects/${projectId}/pipeline/tickets/${ticketId}/deployment-verification-retry`, { method: "POST", body: JSON.stringify(input) });
 }
 export function reconcileJenkinsDeployment(projectId: string, ticketId: string, input: {
   deviceId: string; buildUrl: string; commitSha: string; state: "passed" | "failed" | "cancelled"; buildNumber?: number | null;
