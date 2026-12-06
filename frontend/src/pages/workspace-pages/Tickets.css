@@ -270,7 +270,7 @@
 .tickets-verification-status--failed { border-color: color-mix(in srgb, var(--color-error) 30%, transparent); background: color-mix(in srgb, var(--color-error) 10%, transparent); color: var(--color-error); }
 .tickets-verification-status--review { border-color: color-mix(in srgb, var(--color-warning, #eab308) 36%, transparent); background: color-mix(in srgb, var(--color-warning, #eab308) 10%, transparent); color: var(--color-warning, #eab308); }
 .tickets-verification-status--pending { border-color: color-mix(in srgb, var(--color-blue) 30%, transparent); background: color-mix(in srgb, var(--color-blue) 10%, transparent); color: var(--color-blue); }
-.tickets-verification-status .tickets-ci-icon { width: 15px; height: 15px; margin-left: -7px; margin-right: 7px; }
+.tickets-verification-status .tickets-ci-icon { width: 15px; height: 15px; margin-left: -7px; margin-right: 2px; }
 .tickets-verification-environment { padding-left: 5px; border-left: 1px solid currentColor; opacity: .82; }
 .tickets-ci-retry { display: inline-flex !important; margin: 0; vertical-align: middle; }
 .tickets-pipeline-status a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
