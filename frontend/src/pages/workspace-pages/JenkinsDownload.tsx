@@ -309,11 +309,12 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
     try {
       const github = await getGithubConnection(projectId);
       if (!github.connected || !github.repo) throw new Error('Connect a GitHub repository to this project to show its Jenkins jobs.');
-      const discovered = await api.listJenkinsJobs();
+      const setup = await api.ensureJenkinsPipeline(github.repo);
+      const discovered = setup.jobs;
       const availableDeploymentJobs = discovered.filter((job) => !job.supportsPullRequests);
       setJobs(discovered);
       setDeploymentJobs(availableDeploymentJobs);
-      const selected = discovered.find((job) => job.url === selectedJob);
+      const selected = discovered.find((job) => job.url === setup.pipeline.url);
       setSelectedJob(selected?.url ?? '');
       setSelectedJobSupportsPr(Boolean(selected?.supportsPullRequests));
       try {
@@ -464,13 +465,12 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
           </form> : <>
             <div className="jenkins-connected-row"><div><strong>Connected to Jenkins</strong><span>{connection.url} · {connection.username}</span></div><div className="jenkins-connected-actions"><button className="jenkins-text-button" type="button" onClick={() => void openJenkinsDashboard()}>Open Jenkins</button><button className="jenkins-text-button" type="button" onClick={() => void disconnect()} disabled={busy}>Disconnect</button></div></div>
             <label htmlFor="jenkins-job-trigger">Build job</label>
-            <JenkinsJobPicker jobs={jobs.filter((job) => job.directPullRequest || !job.supportsPullRequests || job.name.startsWith('bankai-'))} value={selectedJob} onChange={chooseJob} disabled={!jobs.length || busy} />
+            <JenkinsJobPicker jobs={jobs.filter((job) => !job.directPullRequest && (!job.supportsPullRequests || job.name.startsWith('bankai-')))} value={selectedJob} onChange={chooseJob} disabled={!jobs.length || busy} />
             <div className="jenkins-job-actions">
-              <button className="jenkins-download-cta" type="button" onClick={() => void runJob()} disabled={!selectedJob || busy || Boolean(jobs.find((job) => job.url === selectedJob)?.directPullRequest)}>{busy ? 'Working…' : 'Run build'}</button>
+              <button className="jenkins-download-cta" type="button" onClick={() => void runJob()} disabled={!selectedJob || busy}>{busy ? 'Working…' : 'Run build'}</button>
               <button className="jenkins-text-button" type="button" onClick={() => void refreshJobs()} disabled={busy}>Refresh jobs</button>
             </div>
             {selectedJob && !selectedJobSupportsPr && <p className="jenkins-download-note" role="status">This job can run manually, but it is not configured for automatic pull request verification. Select the repository multibranch pipeline to run PR builds.</p>}
-            {selectedJob && jobs.find((job) => job.url === selectedJob)?.directPullRequest && <p className="jenkins-download-note" role="status">For private repositories, Jenkins still needs an existing Git checkout credential with repository read access. Public repositories can be checked out without adding a GitHub credential.</p>}
             {run && <div className={`jenkins-run-status jenkins-run-status--${run.state}`} role="status">
               <strong>{run.state === 'success' ? 'Build succeeded' : run.state === 'failure' ? 'Build failed' : run.state === 'aborted' ? 'Build was stopped' : run.state === 'running' ? 'Build is running' : 'Build is queued'}</strong>
               {run.number && <span> · #{run.number}</span>}

@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { claimJenkinsPipeline, finishJenkinsPipeline, getGithubConnection, reportJenkinsDeployment, reportJenkinsDeploymentVerification, reportJenkinsPipelineProgress } from "../lib/api";
-import { findPullRequestJob, resolveVerificationScope } from "../lib/jenkins-job-matching";
+import { findPullRequestJob } from "../lib/jenkins-job-matching";
 
 function desktopId(): string {
   const key = "bankai-pipeline-device-id";
@@ -19,6 +19,14 @@ function recoveryMessage(reason: unknown): string {
   const safeMessage = message.replace(/(authorization|api[_-]?token|password)\s*[:=]\s*[^\s,;]+/gi, "$1=[redacted]").slice(0, 400);
   if (safeMessage) return `Jenkins: ${safeMessage}`;
   return "Bankai could not confirm the Jenkins result. Check the Jenkins job before retrying to avoid duplicate work.";
+}
+
+function buildBelongsToJob(jobUrl: string, buildUrl: string): boolean {
+  try {
+    const job = new URL(jobUrl);
+    const build = new URL(buildUrl);
+    return job.origin === build.origin && build.pathname.startsWith(`${job.pathname.replace(/\/+$/, "")}/`);
+  } catch { return false; }
 }
 
 export default function JenkinsPipelineAgent({ projectId }: { projectId: string }) {
@@ -95,29 +103,27 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
         const github = await getGithubConnection(projectId);
         if (!github.connected || !github.repo) return;
         const jobs = await desktop.listJenkinsJobs(github.repo);
-        const selectedDirectJob = jobs.find((job) => job.url === selectedJob && job.directPullRequest && job.supportsPullRequests);
-        const scope = selectedDirectJob ? selectedJob : resolveVerificationScope(jobs, selectedJob);
         const expectedPipelineName = `bankai-${github.repo.replace('/', '-')}`.replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 100);
-        if (!selectedDirectJob && !jobs.some((job) => job.url === scope && job.name === expectedPipelineName && job.supportsPullRequests)) return;
+        const pipeline = jobs.find((job) => job.name === expectedPipelineName && job.supportsPullRequests && !job.directPullRequest);
+        if (!pipeline) return;
+        // Migrate stale desktop selections from the old bankai-pr-* job to the
+        // one repository multibranch parent before claiming queued PR work.
+        const scope = pipeline.url;
+        if (selectedJob !== scope) localStorage.setItem(`bankai-jenkins-job:${projectId}`, scope);
+        localStorage.setItem(`bankai-jenkins-pr-job:${projectId}`, scope);
         const run = await claimJenkinsPipeline(projectId, { deviceId: desktopId(), jobUrl: scope });
         if (!run) return;
         activeRun = run;
-        if (selectedDirectJob && !run.commitSha) {
-          await finishJenkinsPipeline(projectId, run.runId, { deviceId: desktopId(), state: "needs_review", jobUrl: selectedDirectJob.url,
-            failureLog: "Bankai could not confirm the pull request commit to pass to Jenkins. Refresh the pull request before retrying." });
-          activeRun = null;
-          return;
-        }
         const expectedNames = new Set([`pr-${run.pullRequestNumber}`.toLowerCase(), `pr_${run.pullRequestNumber}`.toLowerCase(), `pr/${run.pullRequestNumber}`.toLowerCase(), run.branch.toLowerCase()]);
         // Jenkins multibranch discovers the PR child under its repository parent.
-        let job = selectedDirectJob ?? findPullRequestJob(jobs, scope, expectedNames, run.pullRequestNumber);
+        let job = findPullRequestJob(jobs, scope, expectedNames, run.pullRequestNumber);
         let indexingSupported = false;
         let indexingResult: string | null = null;
         let indexingSummary: { rateLimitDelay: string | null; rateLimitDelayMs?: number; result: string | null } | null = null;
         // A retry with a persisted build should reconcile that build directly.
         // Other retries need fresh indexing so Jenkins can rediscover a missing
         // PR branch before Bankai looks for its job.
-        if (!selectedDirectJob && !run.buildUrl && desktop.scanJenkinsMultibranch) {
+        if (!run.buildUrl && desktop.scanJenkinsMultibranch) {
           const scan = await desktop.scanJenkinsMultibranch(scope);
           if (desktop.getJenkinsMultibranchIndexingStatus) {
             // Jenkins may be sleeping for a long GitHub API quota window. Extend
@@ -162,7 +168,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
             }
           }
         }
-        for (let attempt = 0; !selectedDirectJob && attempt < 18 && !run.buildUrl && !job; attempt += 1) {
+        for (let attempt = 0; attempt < 18 && !run.buildUrl && !job; attempt += 1) {
           if (stopped || localStorage.getItem(`bankai-jenkins-choice:${projectId}`) !== "enabled") break;
           const refreshedJobs = await desktop.listJenkinsJobs();
           job = findPullRequestJob(refreshedJobs, scope, expectedNames, run.pullRequestNumber);
@@ -180,7 +186,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
           return;
         }
         activeRunJobUrl = job.url;
-        let existingBuild: { url: string; timestamp?: number; building?: boolean } | null = run.buildUrl ? { url: run.buildUrl } : null;
+        let existingBuild: { url: string; timestamp?: number; building?: boolean } | null = run.buildUrl && buildBelongsToJob(job.url, run.buildUrl) ? { url: run.buildUrl } : null;
         if (!existingBuild && run.buildSearchSince && desktop.findRecentJenkinsBuild) {
           // Jenkins may build a newly discovered PR branch automatically. Give
           // that build a short window to appear before requesting another one.
@@ -197,20 +203,16 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
             if (!existingBuild && attempt < 17) await new Promise((resolve) => window.setTimeout(resolve, 5_000));
           }
         }
-        if (!selectedDirectJob && !run.buildUrl && !existingBuild) {
+        if (!run.manualRetry && !existingBuild) {
           await finishJenkinsPipeline(projectId, run.runId, { deviceId: desktopId(), state: "needs_review", jobUrl: job.url,
             failureLog: `No Jenkins build matching PR #${run.pullRequestNumber} at commit ${run.commitSha} was found. Bankai did not start a duplicate build. Update Bankai Desktop, check that GitHub's Jenkins webhook is configured, and retry after confirming no build was queued.` });
           return;
         }
-        const result = selectedDirectJob
-          ? run.resume && run.buildUrl
-            ? await desktop.resumeJenkinsJob(job.url, run.buildUrl)
-            : await desktop.runJenkinsJob(job.url, { BANKAI_PR_NUMBER: String(run.pullRequestNumber), BANKAI_COMMIT_SHA: String(run.commitSha) })
-          : existingBuild?.building
-            ? await desktop.resumeJenkinsJob(job.url, existingBuild.url)
-            : run.manualRetry && !existingBuild
-              ? await desktop.runJenkinsJob(job.url)
-              : await desktop.resumeJenkinsJob(job.url, existingBuild?.url ?? run.buildUrl);
+        const result = existingBuild?.building
+          ? await desktop.resumeJenkinsJob(job.url, existingBuild.url)
+          : run.manualRetry && !existingBuild
+            ? await desktop.runJenkinsJob(job.url)
+            : await desktop.resumeJenkinsJob(job.url, existingBuild?.url ?? run.buildUrl);
         const state = result.state === "success" ? "passed" : result.state === "aborted" ? "cancelled" : "failed";
         const failureLog = state === "failed" && result.buildUrl ? await desktop.getJenkinsBuildLog(result.buildUrl).catch(() => "Jenkins build failed; console output could not be retrieved.") : undefined;
         terminalReports.add(run.runId);
