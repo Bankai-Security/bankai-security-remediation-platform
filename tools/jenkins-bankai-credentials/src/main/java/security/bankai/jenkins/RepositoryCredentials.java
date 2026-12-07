@@ -48,8 +48,8 @@ public final class RepositoryCredentials extends BaseStandardCredentials impleme
     public String getBrokerUrl() { return brokerUrl; }
     public String getControllerUrl() { return controllerUrl; }
     public Secret getEnrollmentSecret() { return null; }
-    public boolean isEnrollmentSecretConfigured() { return enrollmentSecret != null && !enrollmentSecret.getPlainText().isBlank(); }
-    public void setEnrollmentSecret(String value) {
+    public synchronized boolean isEnrollmentSecretConfigured() { return enrollmentSecret != null && !enrollmentSecret.getPlainText().isBlank(); }
+    public synchronized void setEnrollmentSecret(String value) {
         if (value != null && !value.isBlank()) enrollmentSecret = Secret.fromString(value);
     }
     @Override public String getUsername() { return "x-access-token"; }
