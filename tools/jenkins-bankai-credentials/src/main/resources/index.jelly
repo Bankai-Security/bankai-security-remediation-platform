@@ -1,0 +1,2 @@
+<?jelly escape-by-default='true'?>
+<div>Refreshes repository-scoped GitHub App tokens through Bankai for Jenkins discovery and checkout.</div>

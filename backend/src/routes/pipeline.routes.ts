@@ -1,8 +1,15 @@
 import { Router } from "express";
+import { createJenkinsRepositoryGrant } from "../controllers/jenkins-broker.controller.js";
+import { heartbeatJenkinsRun } from "../controllers/pipeline.controller.js";
+import { getJenkinsDeploymentSettings, saveJenkinsDeploymentSettings } from "../controllers/jenkins-settings.controller.js";
 import { cancelQueuedJenkinsRun, claimJenkinsRun, finishJenkinsRun, recordJenkinsAuditAction, reconcileJenkinsDeployment, reportJenkinsDeployment, reportJenkinsDeploymentVerification, reportJenkinsProgress, reportJenkinsSetupFailure, retryJenkinsDeployment, retryJenkinsDeploymentVerification, retryJenkinsVerification } from "../controllers/pipeline.controller.js";
 
 export const pipelineRouter = Router({ mergeParams: true });
+pipelineRouter.get("/deployment-settings", getJenkinsDeploymentSettings);
+pipelineRouter.post("/repository-grant", createJenkinsRepositoryGrant);
+pipelineRouter.put("/deployment-settings", saveJenkinsDeploymentSettings);
 pipelineRouter.post("/claim", claimJenkinsRun);
+pipelineRouter.post("/runs/:runId/heartbeat", heartbeatJenkinsRun);
 pipelineRouter.post("/audit", recordJenkinsAuditAction);
 pipelineRouter.post("/setup-failure", reportJenkinsSetupFailure);
 pipelineRouter.post("/runs/:runId/result", finishJenkinsRun);

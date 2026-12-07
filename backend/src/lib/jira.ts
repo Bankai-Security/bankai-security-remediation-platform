@@ -55,6 +55,29 @@ export async function verifyConnection(creds: JiraCredentials, projectKey: strin
   if (!proj.ok) throw new JiraApiError(`Could not verify the project key (status ${proj.status}).`, proj.status);
 }
 
+export async function upsertPipelineEvidenceComment(creds: JiraCredentials, issueKey: string, runId: string, markdown: string) {
+  const marker = `Bankai execution: ${runId}`;
+  const root = `/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment`;
+  const meResponse = await jiraFetch(creds, "/rest/api/3/myself");
+  if (!meResponse.ok) throw new JiraApiError("Jira evidence identity could not be verified.", meResponse.status);
+  const me = await meResponse.json() as {accountId?:string};
+  if (!me.accountId) throw new JiraApiError("Jira returned no evidence author identity.");
+  let existing: string | undefined;
+  for (let start=0;start<1000;start+=100) {
+    const response = await jiraFetch(creds, `${root}?startAt=${start}&maxResults=100`);
+    if (!response.ok) throw new JiraApiError("Jira evidence history could not be read.", response.status);
+    const page = await response.json() as {comments:Array<{id:string;body:unknown;author?:{accountId?:string}}>;total:number};
+    existing = page.comments.find(comment => comment.author?.accountId === me.accountId && JSON.stringify(comment.body).includes(marker))?.id;
+    if (existing || start+page.comments.length >= page.total) break;
+    if (start === 900 || page.comments.length === 0) throw new JiraApiError("Jira evidence history exceeds the safe reconciliation limit.");
+  }
+  const response = await jiraFetch(creds, existing ? `${root}/${encodeURIComponent(existing)}` : root,
+    {method:existing ? "PUT":"POST",body:JSON.stringify({body:toADF(`${marker}\n${markdown}`)})});
+  if (!response.ok) throw new JiraApiError("Jira evidence could not be saved.", response.status);
+  const result = await response.json() as {id:string};
+  return {external_id:result.id,external_url:`${baseUrl(creds.site)}/browse/${encodeURIComponent(issueKey)}?focusedCommentId=${encodeURIComponent(result.id)}`};
+}
+
 // Jira API v3 requires the `description` field as Atlassian Document
 // Format, not plain text — this wraps each non-empty line as a paragraph.
 function toADF(text: string) {

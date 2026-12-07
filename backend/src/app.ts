@@ -2,6 +2,7 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import { randomUUID } from "node:crypto";
 import express, { type Express } from "express";
+import { refreshJenkinsRepositoryToken } from "./controllers/jenkins-broker.controller.js";
 import helmet from "helmet";
 import { pinoHttp } from "pino-http";
 import { env } from "./env.js";
@@ -65,6 +66,7 @@ export function createApp(): Express {
     }),
   );
   app.use(originCheck);
+  app.post("/api/jenkins/repository-token", refreshJenkinsRepositoryToken);
 
   app.get("/healthz", async (_req, res) => {
     try {

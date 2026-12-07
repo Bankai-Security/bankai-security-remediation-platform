@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { createJenkinsfilePullRequest, generateJenkinsfileProposal, getGithubConnection, getJenkinsCheckoutSetup, getVerificationSettings, inspectJenkinsfile, recordJenkinsAuditAction, reportJenkinsSetupFailure, setVerificationProvider, updateJenkinsfilePullRequest, type JenkinsCheckoutSetup, type JenkinsfileInspection, type JenkinsfileProposal, type JenkinsfilePullRequest } from '../../lib/api';
+import { authorizeJenkinsRepository, type JenkinsRepositoryEnrollment, createJenkinsfilePullRequest, generateJenkinsfileProposal, getGithubConnection, getJenkinsCheckoutSetup, getVerificationSettings, inspectJenkinsfile, recordJenkinsAuditAction, reportJenkinsSetupFailure, setVerificationProvider, updateJenkinsfilePullRequest, type JenkinsCheckoutSetup, type JenkinsfileInspection, type JenkinsfileProposal, type JenkinsfilePullRequest } from '../../lib/api';
 import jenkinsLogo from '../../assets/jenkins.svg';
 import { useProject } from '../../lib/project-context';
 import WorkspaceBreadcrumb from '../../components/WorkspaceBreadcrumb';
@@ -83,9 +83,9 @@ declare global {
       onJenkinsBrowserNavigation: (callback: (url: string) => void) => () => void;
       openExternal: (url: string) => Promise<void>;
       getJenkinsConnection: () => Promise<JenkinsConnection>;
-      connectJenkins: (input: { url: string; username: string; apiToken: string; repo: string }) => Promise<JenkinsConnection & { jobs: JenkinsJob[]; pipeline: { name: string; url: string; created: boolean } }>;
+      connectJenkins: (input: { url: string; username: string; apiToken: string; repo: string; enrollment: JenkinsRepositoryEnrollment }) => Promise<JenkinsConnection & { jobs: JenkinsJob[]; pipeline: { name: string; url: string; created: boolean } }>;
       prepareDirectJob: (input: {repo: string; pr: number; sha: string; token: string | null}) => Promise<{url:string}>;
-      ensureJenkinsPipeline: (repo: string) => Promise<{ jobs: JenkinsJob[]; pipeline: { name: string; url: string; created: boolean } }>;
+      ensureJenkinsPipeline: (enrollment: JenkinsRepositoryEnrollment) => Promise<{ jobs: JenkinsJob[]; pipeline: { name: string; url: string; created: boolean } }>;
       scanJenkinsMultibranch: (jobUrl: string) => Promise<{ startedAt: number; previousTimestamp: number | string | null }>;
       getJenkinsMultibranchIndexingStatus: (jobUrl: string, scan: { startedAt: number; previousTimestamp: number | string | null }, includeLog?: boolean) => Promise<{ supported: boolean; current: boolean; building: boolean; result: string | null; timestamp: number | string | null; summary: { rateLimitDelay: string | null; rateLimitDelayMs?: number; result: string | null } | null }>;
       listJenkinsJobs: (repo?: string) => Promise<JenkinsJob[]>;
@@ -95,7 +95,7 @@ declare global {
       findRecentJenkinsBuild: (jobUrl: string, since?: string | null, expectedCommitSha?: string) => Promise<{ url: string; timestamp: number; building?: boolean } | null>;
       getJenkinsJobParameters: (url: string) => Promise<{ supported: boolean; reason: string | null; parameters: JenkinsParameterDefinition[] }>;
       getJenkinsArtifact: (buildUrl: string, artifactPath: string) => Promise<string | null>;
-      getJenkinsDeploymentVerification: (jobUrl: string, buildUrl: string, sha: string, environment: string) => Promise<{state: "pending" | "passed"; report?: {environment: string; observedCommitSha: string; deploymentOutcome: "passed" | "failed"; deploymentCompletedAt?: string | null; checks: Array<{name: string; passed: boolean}>}; retryAfterMs?: number}>;
+      getJenkinsDeploymentVerification: (jobUrl: string, buildUrl: string, sha: string, environment: string) => Promise<{state: "pending" | "passed"; report?: {environment: string; observedArtifactDigest?: string; observedCommitSha: string; deploymentOutcome: "passed" | "failed"; deploymentCompletedAt?: string | null; checks: Array<{name: string; passed: boolean}>}; retryAfterMs?: number}>;
       getJenkinsBuildLog: (url: string) => Promise<string>;
       cancelJenkinsJob: (url: string) => Promise<{ requested: boolean }>;
       onJenkinsJobProgress: (callback: (progress: JenkinsJobProgress) => void) => () => void;
@@ -113,7 +113,6 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
   const [jobs, setJobs] = useState<JenkinsJob[]>([]);
   const [deploymentJobs, setDeploymentJobs] = useState<JenkinsJob[]>([]);
   const [selectedJob, setSelectedJob] = useState('');
-  const [selectedJobSupportsPr, setSelectedJobSupportsPr] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [readiness, setReadiness] = useState<JenkinsCheckoutSetup | null>(null);
@@ -220,8 +219,8 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
 
   useEffect(() => {
     if (!api || !canManage) return;
-    if (!api.prepareDirectJob) {
-      setError('Update Bankai Desktop to use direct PR checks for public and private repositories.');
+    if (!api.ensureJenkinsPipeline) {
+      setError('Update Bankai Desktop to use managed multibranch pipelines.');
       return;
     }
     let active = true;
@@ -239,10 +238,10 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
           if (choice === 'enabled') setError('Connect a GitHub repository to this project to show its Jenkins jobs.');
         } else if (choice === 'enabled') {
           setBusy(true);
-            const setup = await api.ensureJenkinsPipeline(github.repo);
+            const setup = await api.ensureJenkinsPipeline(await authorizeJenkinsRepository(projectId, saved.url!));
             discovered = setup.jobs;
             pipelineUrl = setup.pipeline.url;
-            if (active) setMessage(`${setup.pipeline.created ? 'Created' : 'Verified'} repository checks folder ${setup.pipeline.name} for ${github.repo}. Bankai starts checks for the exact PR commit.`);
+            if (active) setMessage(`${setup.pipeline.created ? 'Created' : 'Verified'} repository multibranch pipeline ${setup.pipeline.name} for ${github.repo}. Bankai starts checks for the exact PR commit.`);
         } else {
           discovered = await api.listJenkinsJobs(github.repo);
         }
@@ -261,7 +260,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
             const savedJob = localStorage.getItem(`bankai-jenkins-job:${projectId}`) || '';
             const selected = discovered.find((job) => job.url === pipelineUrl) ?? discovered.find((job) => job.url === savedJob);
             setSelectedJob(selected?.url ?? '');
-            setSelectedJobSupportsPr(Boolean(selected?.supportsPullRequests));
+
             try {
               if (selected) localStorage.setItem(`bankai-jenkins-job:${projectId}`, selected.url);
               else localStorage.removeItem(`bankai-jenkins-job:${projectId}`);
@@ -298,7 +297,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
     try {
       const github = await getGithubConnection(projectId);
       if (!github.connected || !github.repo) throw new Error('Connect a GitHub repository in project settings before connecting Jenkins.');
-      const result = await api.connectJenkins({ url, username, apiToken, repo: github.repo });
+      const result = await api.connectJenkins({ url, username, apiToken, repo: github.repo, enrollment: await authorizeJenkinsRepository(projectId, url) });
       const setup = await getJenkinsCheckoutSetup(projectId);
       setReadiness(setup);
       await setVerificationProvider(projectId, 'jenkins');
@@ -309,43 +308,15 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
       let savedJob = '';
       try { savedJob = localStorage.getItem(`bankai-jenkins-job:${projectId}`) || ''; } catch { /* optional convenience */ }
       const validSavedJob = result.jobs.find((job) => job.url === result.pipeline.url) || result.jobs.find((job) => job.url === savedJob);
-      setSelectedJob(validSavedJob?.url ?? ''); setSelectedJobSupportsPr(Boolean(validSavedJob?.supportsPullRequests)); setRun(null);
+      setSelectedJob(validSavedJob?.url ?? '');  setRun(null);
       try {
         if (validSavedJob) localStorage.setItem(`bankai-jenkins-job:${projectId}`, validSavedJob.url);
         else localStorage.removeItem(`bankai-jenkins-job:${projectId}`);
         if (validSavedJob?.supportsPullRequests) localStorage.setItem(`bankai-jenkins-pr-job:${projectId}`, validSavedJob.url);
         else localStorage.removeItem(`bankai-jenkins-pr-job:${projectId}`);
       } catch { /* optional readiness hint */ }
-      setMessage(`${result.pipeline.created ? 'Created' : 'Verified'} repository checks folder ${result.pipeline.name} for ${github.repo}. ${setup.jenkinsfileReady ? setup.jenkinsfileMessage : `Automatic CI is waiting. ${setup.jenkinsfileMessage}`}`);
+      setMessage(`${result.pipeline.created ? 'Created' : 'Verified'} repository multibranch pipeline ${result.pipeline.name} for ${github.repo}. ${setup.jenkinsfileReady ? setup.jenkinsfileMessage : `Automatic CI is waiting. ${setup.jenkinsfileMessage}`}`);
     } catch (reason) { setError(errorMessage(reason)); }
-    finally { setBusy(false); }
-  };
-  const refreshJobs = async () => {
-    if (!api) return;
-    setBusy(true); setError(null);
-    try {
-      const github = await getGithubConnection(projectId);
-      if (!github.connected || !github.repo) throw new Error('Connect a GitHub repository to this project to show its Jenkins jobs.');
-      const setup = await api.ensureJenkinsPipeline(github.repo);
-      const readinessResult = await getJenkinsCheckoutSetup(projectId);
-      setReadiness(readinessResult);
-      if (!readinessResult.jenkinsfileReady) setError(readinessResult.jenkinsfileMessage);
-      const discovered = setup.jobs;
-      const availableDeploymentJobs = discovered.filter((job) => !job.supportsPullRequests);
-      setJobs(discovered);
-      setDeploymentJobs(availableDeploymentJobs);
-      const selected = discovered.find((job) => job.url === setup.pipeline.url);
-      setSelectedJob(selected?.url ?? '');
-      setSelectedJobSupportsPr(Boolean(selected?.supportsPullRequests));
-      try {
-        if (selected) localStorage.setItem(`bankai-jenkins-job:${projectId}`, selected.url);
-        else localStorage.removeItem(`bankai-jenkins-job:${projectId}`);
-        if (selected?.supportsPullRequests) localStorage.setItem(`bankai-jenkins-pr-job:${projectId}`, selected.url);
-        else localStorage.removeItem(`bankai-jenkins-pr-job:${projectId}`);
-      } catch { /* optional readiness hint */ }
-      setMessage(`Found ${discovered.length} Jenkins job${discovered.length === 1 ? '' : 's'} for ${github.repo}.`);
-    }
-    catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(false); }
   };
   const disconnect = async () => {
@@ -356,36 +327,12 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
       await api.closeJenkinsBrowser();
       setBrowserOpen(false); setBrowserExpanded(false);
       void recordJenkinsAuditAction(projectId, 'disconnected').catch(() => undefined);
-      setConnection({ connected: false }); setJobs([]); setDeploymentJobs([]); setSelectedJob(''); setSelectedJobSupportsPr(false); setApiToken(''); setRun(null); setMessage('Jenkins disconnected.');
+      setConnection({ connected: false }); setJobs([]); setDeploymentJobs([]); setSelectedJob('');  setApiToken(''); setRun(null); setMessage('Jenkins disconnected.');
       try { localStorage.removeItem(`bankai-jenkins-choice:${projectId}`); } catch { /* optional preference */ }
       try { localStorage.removeItem(`bankai-jenkins-job:${projectId}`); } catch { /* optional preference */ }
       try { localStorage.removeItem(`bankai-jenkins-pr-job:${projectId}`); } catch { /* optional preference */ }
     } catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(false); }
-  };
-  const runJob = async () => {
-    if (!api || !selectedJob) return;
-    setBusy(true); setError(null); setMessage(null); setRun({ state: 'queued' });
-    try {
-      if (jobs.find((job) => job.url === selectedJob)?.directPullRequest) throw new Error('Bankai starts this pipeline automatically for the exact pull request and commit on a ticket.');
-      await recordJenkinsAuditAction(projectId, 'manual_build_started');
-      const result = await api.runJenkinsJob(selectedJob);
-      setRun(result);
-    } catch (reason) { setRun(null); setError(errorMessage(reason)); }
-    finally { setBusy(false); }
-  };
-  const chooseJob = (value: string) => {
-    setSelectedJob(value);
-    setSelectedJobSupportsPr(Boolean(jobs.find((job) => job.url === value)?.supportsPullRequests));
-    try { localStorage.setItem(`bankai-jenkins-job:${projectId}`, value); } catch { /* optional convenience */ }
-    try {
-      if (jobs.find((job) => job.url === value)?.supportsPullRequests) localStorage.setItem(`bankai-jenkins-pr-job:${projectId}`, value);
-      else localStorage.removeItem(`bankai-jenkins-pr-job:${projectId}`);
-    } catch { /* optional readiness hint */ }
-    if (value && choice === 'enabled') {
-      try { localStorage.setItem(`bankai-jenkins-choice:${projectId}`, 'enabled'); } catch { /* optional preference */ }
-    }
-    if (value) void recordJenkinsAuditAction(projectId, 'ci_job_selected').catch(() => undefined);
   };
   const openJenkinsInApp = async (targetUrl: string) => {
     if (!api) return;
@@ -471,7 +418,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
       </div>
       {choice === 'enabled' && (
         <>
-        <p className="jenkins-download-note">Bankai Desktop uses one repository checks folder. Bankai checks out each PR directly at its exact commit.</p>
+        <p className="jenkins-download-note">Bankai manages one multibranch pipeline per repository. Each remediation PR reuses its own child job across commits.</p>
         {readiness && <div className="jenkins-download-note" role="status"><strong>CI {readiness.jenkinsfileReady ? 'ready' : 'needs setup'}</strong><p>{readiness.jenkinsfileMessage}</p>{readiness.checkoutAppUrl && <p>Private checkout access <a href={readiness.checkoutAppUrl} target="_blank" rel="noreferrer">Grant Bankai GitHub App access for {readiness.repo}</a>. {readiness.appConfigured ? 'Authorize this repository once.' : 'The Bankai operator still needs to configure the GitHub App.'}</p>}<p>Deployment {localStorage.getItem(`bankai-cd-enabled:${projectId}`)==='true'?'enabled':'optional, off'} · Post-deployment verification {localStorage.getItem(`bankai-cd-verify:${projectId}`)==='true'?'enabled':'optional, off'}</p></div>}
         <section className="jenkins-browser-setup" aria-label="Jenkins setup">
           {!connection.connected ? <form onSubmit={(event) => void connect(event)}>
@@ -486,14 +433,9 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
           </form> : <>
             <div className="jenkins-connected-row"><div><strong>Connected to Jenkins</strong><span>{connection.url} · {connection.username}</span></div><div className="jenkins-connected-actions"><button className="jenkins-text-button" type="button" onClick={() => void openJenkinsDashboard()}>Open Jenkins</button><button className="jenkins-text-button" type="button" onClick={() => void disconnect()} disabled={busy}>Disconnect</button></div></div>
             {readiness && !readiness.jenkinsfileReady && <p className="jenkins-download-note">Automatic CI is waiting. {readiness.jenkinsfileMessage} After the Jenkinsfile is reviewed and merged, reconnect Jenkins or refresh this page.</p>}
-            <label htmlFor="jenkins-job-trigger">Build job</label>
-            <p className="jenkins-download-note">Jenkins is connected for automatic PR checks. Bankai creates a job for each approved PR commit.</p>
-            <JenkinsJobPicker jobs={jobs.filter((job) => job.name.endsWith('-checks') || !job.supportsPullRequests)} value={selectedJob} onChange={chooseJob} disabled={!jobs.length || busy} />
-            <div className="jenkins-job-actions">
-              <button className="jenkins-download-cta" type="button" onClick={() => void runJob()} disabled={!selectedJob || busy || Boolean(jobs.find((job) => job.url === selectedJob)?.directPullRequest)}>{busy ? 'Working…' : 'Run build'}</button>
-              <button className="jenkins-text-button" type="button" onClick={() => void refreshJobs()} disabled={busy}>Refresh jobs</button>
-            </div>
-            {selectedJob && !selectedJobSupportsPr && <p className="jenkins-download-note" role="status">This job can run manually, but it is not configured for automatic pull request verification. Select the repository checks folder to run PR builds.</p>}
+            <strong>Managed repository pipeline</strong>
+            <p className="jenkins-download-note">Assign a remediation ticket to start the workflow. Bankai discovers its PR and follows CI, deployment, verification, and evidence automatically.</p>
+            {selectedJob && <p className="jenkins-download-note">{jobs.find(job => job.url === selectedJob)?.name || selectedJob}</p>}
             {run && <div className={`jenkins-run-status jenkins-run-status--${run.state}`} role="status">
               <strong>{run.state === 'success' ? 'Build succeeded' : run.state === 'failure' ? 'Build failed' : run.state === 'aborted' ? 'Build was stopped' : run.state === 'running' ? 'Build is running' : 'Build is queued'}</strong>
               {run.number && <span> · #{run.number}</span>}
@@ -542,104 +484,6 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
         </div>
       </div>}
     </>
-  );
-}
-
-function JenkinsJobPicker({ jobs, value, onChange, disabled }: { jobs: JenkinsJob[]; value: string; onChange: (url: string) => void; disabled: boolean }) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const [activeIndex, setActiveIndex] = useState(0);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
-  const selected = jobs.find((job) => job.url === value);
-  const filtered = jobs.filter((job) => job.name.toLowerCase().includes(query.trim().toLowerCase()));
-
-  useEffect(() => {
-    if (!open) return;
-    setQuery('');
-    setActiveIndex(Math.max(0, jobs.findIndex((job) => job.url === value)));
-    const focusTimer = window.setTimeout(() => searchRef.current?.focus(), 0);
-    const dismissOutside = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const dismissEscape = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') { setOpen(false); triggerRef.current?.focus(); }
-    };
-    document.addEventListener('pointerdown', dismissOutside);
-    document.addEventListener('keydown', dismissEscape);
-    return () => {
-      window.clearTimeout(focusTimer);
-      document.removeEventListener('pointerdown', dismissOutside);
-      document.removeEventListener('keydown', dismissEscape);
-    };
-  }, [open, jobs, value]);
-
-  const choose = (job: JenkinsJob) => {
-    onChange(job.url);
-    setOpen(false);
-    setQuery('');
-    triggerRef.current?.focus();
-  };
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'ArrowDown' && open) {
-      event.preventDefault();
-      setActiveIndex((index) => Math.min(index + 1, filtered.length - 1));
-    } else if (event.key === 'ArrowUp' && open) {
-      event.preventDefault();
-      setActiveIndex((index) => Math.max(index - 1, 0));
-    } else if (event.key === 'Enter' && open && filtered[activeIndex]) {
-      event.preventDefault();
-      choose(filtered[activeIndex]!);
-    } else if (event.key === 'ArrowDown' && !open) {
-      event.preventDefault();
-      setOpen(true);
-    }
-  };
-
-  return (
-    <div className="jenkins-job-picker" ref={rootRef} onKeyDown={handleKeyDown}>
-      <button
-        id="jenkins-job-trigger"
-        ref={triggerRef}
-        className={`jenkins-job-picker-trigger${open ? ' jenkins-job-picker-trigger--open' : ''}`}
-        type="button"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls="jenkins-job-listbox"
-        disabled={disabled}
-        onClick={() => setOpen((current) => !current)}
-      >
-        <span className={selected ? '' : 'jenkins-job-picker-placeholder'}>{selected?.name || (jobs.length ? 'Choose a Jenkins job' : 'No jobs found on this Jenkins server')}</span>
-        {selected && <span className="jenkins-job-picker-summary">{selected.directPullRequest ? 'Direct PR checks' : selected.supportsPullRequests ? 'Multibranch pipeline' : 'Manual builds only'}</span>}
-        <svg className={`jenkins-job-picker-chevron${open ? ' jenkins-job-picker-chevron--open' : ''}`} width="12" height="8" viewBox="0 0 12 8" fill="none" aria-hidden="true"><path d="m1 1.5 5 5 5-5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
-      </button>
-      {open && (
-        <div className="jenkins-job-picker-menu">
-          <div className="jenkins-job-picker-search-wrap">
-            <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.8" stroke="currentColor" strokeWidth="1.5"/><path d="m13.2 13.2 4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg>
-            <input ref={searchRef} className="jenkins-job-picker-search" type="search" aria-label="Search Jenkins jobs" placeholder="Search Jenkins jobs…" value={query} onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); }} />
-          </div>
-          <div id="jenkins-job-listbox" className="jenkins-job-picker-options" role="listbox" aria-label="Jenkins jobs">
-            {filtered.length ? filtered.map((job, index) => (
-              <button
-                key={job.url}
-                type="button"
-                role="option"
-                aria-selected={job.url === value}
-                className={`jenkins-job-picker-option${job.url === value ? ' jenkins-job-picker-option--selected' : ''}${index === activeIndex ? ' jenkins-job-picker-option--active' : ''}`}
-                onMouseEnter={() => setActiveIndex(index)}
-                onClick={() => choose(job)}
-              >
-                <span className="jenkins-job-picker-option-copy"><span className="jenkins-job-picker-option-name">{job.name}</span><span className="jenkins-job-picker-option-type">{job.directPullRequest ? 'Direct PR checks' : job.supportsPullRequests ? 'Multibranch pipeline' : 'Manual builds only'}</span></span>
-                {job.url === value && <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3 8.5 3.2 3.1L13 4.7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>}
-              </button>
-            )) : <div className="jenkins-job-picker-empty">No Jenkins jobs match “{query}”.</div>}
-          </div>
-        </div>
-      )}
-    </div>
   );
 }
 

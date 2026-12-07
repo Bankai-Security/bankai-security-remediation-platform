@@ -1,15 +1,8 @@
 import { useEffect } from "react";
-import { claimJenkinsPipeline, finishJenkinsPipeline, getGithubConnection, getJenkinsCheckoutSetup, getVerificationSettings, reportJenkinsSetupFailure, reportJenkinsDeployment, reportJenkinsDeploymentVerification, reportJenkinsPipelineProgress } from "../lib/api";
+import { authorizeJenkinsRepository, heartbeatJenkinsPipeline, getJenkinsDeploymentSettings, type JenkinsDeploymentConfiguration, claimJenkinsPipeline, finishJenkinsPipeline, getGithubConnection, getJenkinsCheckoutSetup, getVerificationSettings, reportJenkinsSetupFailure, reportJenkinsDeployment, reportJenkinsDeploymentVerification, reportJenkinsPipelineProgress, validateJenkinsPullRequest } from "../lib/api";
 import { resumedJobUrl } from "../lib/jenkins-resume";
-import { prepareDirectJob } from "../lib/api";
 import { deploymentJobForBranch } from "../lib/jenkins-job-matching";
-
-function desktopId(): string {
-  const key = "bankai-pipeline-device-id";
-  let id = localStorage.getItem(key);
-  if (!id) { id = crypto.randomUUID(); localStorage.setItem(key, id); }
-  return id;
-}
+import { discoverRemediationJob } from "../lib/jenkins-pr-discovery";
 
 function recoveryMessage(reason: unknown): string {
   const message = reason instanceof Error ? reason.message : String(reason ?? "");
@@ -27,6 +20,9 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
   useEffect(() => {
     const desktop = window.bankaiDesktop;
     if (!desktop) return;
+    const workerId = crypto.randomUUID();
+    const desktopId = () => workerId;
+    let leaseRunId: string | null = null;
     let stopped = false;
     let working = false;
     let folder: {repo: string; server?: string; url: string} | undefined;
@@ -35,8 +31,9 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
     let activeRunJobUrl: string | null = null;
     let activeDeploymentRunId: string | null = null;
     let activeDeploymentJobUrl: string | null = null;
+    let deploymentConfiguration: JenkinsDeploymentConfiguration | null = null;
     const terminalReports = new Set<string>();
-    const submitVerificationReport = async (runId: string, buildUrl: string, expectedCommitSha: string, expectedEnvironment = localStorage.getItem(`bankai-cd-environment:${projectId}`) || "staging", deploymentOutcome: "passed" | "failed" = "passed", deploymentCompletedAt = new Date().toISOString()) => {
+    const submitVerificationReport = async (runId: string, buildUrl: string, expectedCommitSha: string, expectedEnvironment = deploymentConfiguration?.environment || "staging", deploymentOutcome: "passed" | "failed" = "passed", deploymentCompletedAt = new Date().toISOString()) => {
       let lastReadError: unknown;
       for (let attempt = 0; attempt < 12 && !stopped; attempt += 1) {
         try {
@@ -49,9 +46,9 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
             const hasFailedCheck = checks.some((check) => !check.passed);
             const outcome = report.deploymentOutcome ?? deploymentOutcome;
             if (outcome === "passed") await reportJenkinsDeployment(projectId, runId, { deviceId: desktopId(), state: "passed", buildUrl,
-              checkedOutCommitSha: report.observedCommitSha, verificationEnvironment: expectedEnvironment, error: undefined });
+              checkedOutCommitSha: report.observedCommitSha, observedArtifactDigest: report.observedArtifactDigest, verificationEnvironment: expectedEnvironment, error: undefined });
             await reportJenkinsDeploymentVerification(projectId, runId, { deviceId: desktopId(), state: outcome === "failed" || hasFailedCheck ? "failed" : "passed",
-              environment: report.environment, buildUrl, observedCommitSha: report.observedCommitSha, deploymentOutcome: outcome,
+              environment: report.environment, buildUrl, observedArtifactDigest: report.observedArtifactDigest, observedCommitSha: report.observedCommitSha, deploymentOutcome: outcome,
               deploymentCompletedAt: report.deploymentCompletedAt ?? deploymentCompletedAt, checks });
             return;
           }
@@ -69,16 +66,6 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
       if (activeRun?.runId && progress.jobUrl === activeRunJobUrl) {
         if (progress.state === "running") {
           void reportJenkinsPipelineProgress(projectId, activeRun.runId, { deviceId: desktopId(), jobUrl: progress.jobUrl, buildUrl: progress.buildUrl, buildNumber: progress.number }).catch(() => undefined);
-        } else if (["success", "failure", "aborted"].includes(progress.state) && !terminalReports.has(activeRun.runId)) {
-          const run = activeRun;
-          const runId = run.runId;
-          terminalReports.add(runId);
-          const state = progress.state === "success" ? "passed" : progress.state === "aborted" ? "cancelled" : "failed";
-          void (async () => {
-            const failureLog = state === "failed" ? await desktop.getJenkinsBuildLog(progress.buildUrl!).catch(() => "Jenkins build failed; console output could not be retrieved.") : undefined;
-            await finishJenkinsPipeline(projectId, runId, { deviceId: desktopId(), state, jobUrl: progress.jobUrl, buildUrl: progress.buildUrl!,
-              buildNumber: progress.number, commitSha: progress.commitSha, failureLog });
-          })().catch(() => { terminalReports.delete(runId); });
         }
       } else if (activeDeploymentRunId && progress.jobUrl === activeDeploymentJobUrl) {
         if (progress.state === "running") {
@@ -87,7 +74,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
       }
     });
     const poll = async () => {
-      if (stopped || working || document.hidden) return;
+      if (stopped || working) return;
       working = true;
       try {
         const connection = await desktop.getJenkinsConnection();
@@ -99,11 +86,11 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
         }
         const github = await getGithubConnection(projectId);
         if (!github.connected || !github.repo) return;
-        if (!desktop.prepareDirectJob) return;
         if (!folder || folder.repo !== github.repo || folder.server !== connection.url) {
-          folder = {repo: github.repo, server: connection.url, url: (await desktop.ensureJenkinsPipeline(github.repo)).pipeline.url};
+          folder = {repo: github.repo, server: connection.url, url: (await desktop.ensureJenkinsPipeline(await authorizeJenkinsRepository(projectId, connection.url!))).pipeline.url};
         }
         const scope = folder.url;
+        deploymentConfiguration = (await getJenkinsDeploymentSettings(projectId)).configuration;
         const readiness = await getJenkinsCheckoutSetup(projectId);
         if (!readiness.jenkinsfileReady) {
           await reportJenkinsSetupFailure(projectId, readiness.jenkinsfileMessage);
@@ -114,7 +101,15 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
         const run = await claimJenkinsPipeline(projectId, { deviceId: desktopId(), jobUrl: scope });
         if (!run) return;
         activeRun = run;
+        leaseRunId = run.runId;
+        if (run.deploymentConfiguration) deploymentConfiguration = run.deploymentConfiguration;
         if (!run.commitSha) throw new Error("Missing PR commit.");
+        // Multibranch executes the Jenkinsfile from the PR revision. Reject
+        // modified/unreviewed Jenkinsfiles and stale PR heads before any CI,
+        // deployment, or verification result can be accepted.
+        await validateJenkinsPullRequest(projectId, run.pullRequestNumber, run.commitSha);
+        let completion: {ciStatus: string} = {ciStatus: "passed"};
+        if (!run.ciPassed) {
         let job: {url: string};
         let result;
         const previousJob = run.resume && run.buildUrl ? resumedJobUrl(run.jobUrl, run.buildUrl) : null;
@@ -124,49 +119,70 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
           activeRunJobUrl = job.url;
           result = await desktop.resumeJenkinsJob(job.url, run.buildUrl);
         } else {
-          job = await prepareDirectJob(projectId, github.repo, run.pullRequestNumber, run.commitSha);
+          const child = await discoverRemediationJob({ pipelineUrl: scope, pr: run.pullRequestNumber,
+            scan: () => desktop.scanJenkinsMultibranch(scope), list: () => desktop.listJenkinsJobs(),
+            cancelled: () => stopped });
+          job = {url: child.url};
           activeRunJobUrl = job.url;
           if (stopped || (localStorage.getItem(`bankai-jenkins-choice:${projectId}`) !== "enabled" && (await getVerificationSettings(projectId)).verification_provider !== "jenkins")) throw new Error("Automatic verification stopped before queueing the build.");
-          if (run.resume) {
-            const prior = run.buildSearchSince && await desktop.findRecentJenkinsBuild(job.url, run.buildSearchSince, run.commitSha);
-            if (!prior) throw new Error("Cannot confirm whether the previous request queued a build. Check Jenkins before retrying.");
-            result = await desktop.resumeJenkinsJob(job.url, prior.url);
-          } else {
+          if (run.manualRetry && !run.resume) {
             result = await desktop.runJenkinsJob(job.url, {}, run.runId);
+          } else {
+            // Jenkins indexing owns normal CI scheduling. Observing its build
+            // avoids a second POST racing the automatic branch-source trigger.
+            let prior = null;
+            for (let attempt = 0; attempt < 40 && !stopped; attempt++) {
+              prior = await desktop.findRecentJenkinsBuild(job.url, run.buildSearchSince ?? "1970-01-01T00:00:00Z", run.commitSha);
+              if (prior) break;
+              await new Promise(resolve => window.setTimeout(resolve, 3000));
+            }
+            if (!prior) return; // Keep the claim recoverable while Jenkins is queued.
+            result = await desktop.resumeJenkinsJob(job.url, prior.url);
           }
         }
         const state = result.state === "success" ? "passed" : result.state === "aborted" ? "cancelled" : "failed";
         const failureLog = state === "failed" && result.buildUrl ? await desktop.getJenkinsBuildLog(result.buildUrl).catch(() => "Jenkins build failed; console output could not be retrieved.") : undefined;
         terminalReports.add(run.runId);
-        const completion = await finishJenkinsPipeline(projectId, run.runId, { deviceId: desktopId(), state, jobUrl: result.jobUrl ?? job.url, buildUrl: result.buildUrl ?? job.url,
+        let artifact: {commitSha:string;digest:string;uri:string} | undefined;
+        if (state === "passed" && result.buildUrl) {
+          const manifest = await desktop.getJenkinsArtifact(result.buildUrl, "bankai-artifact.json");
+          if (manifest) artifact = JSON.parse(manifest);
+        }
+        completion = await finishJenkinsPipeline(projectId, run.runId, { artifact, deviceId: desktopId(), state, jobUrl: result.jobUrl ?? job.url, buildUrl: result.buildUrl ?? job.url,
           buildNumber: result.number, commitSha: result.commitSha, failureLog });
+        }
         activeRun = null;
         activeRunJobUrl = null;
-        if (completion.ciStatus === "passed" && localStorage.getItem(`bankai-cd-enabled:${projectId}`) === "true") {
+        if (!run.ciPassed) return; // The backend claims the next stage independently.
+        if (completion.ciStatus === "passed" && deploymentConfiguration?.enabled === true) {
           if (!run.commitSha) {
             await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "needs_review",
               error: "Bankai could not confirm the remediation commit to deploy. Review the pull request before retrying." });
             return;
           }
-          const deploymentJobUrl = localStorage.getItem(`bankai-cd-job:${projectId}`);
+          const deploymentJobUrl = deploymentConfiguration?.jobUrl;
           if (!deploymentJobUrl) return;
+          if (run.deploymentStatus === "passed" && run.deploymentBuildUrl && run.deploymentJobUrl) {
+            activeDeploymentRunId = run.runId;
+            activeDeploymentJobUrl = run.deploymentJobUrl;
+            if (run.verificationStatus !== "passed") await submitVerificationReport(run.runId, run.deploymentBuildUrl, run.commitSha);
+            return;
+          }
+          if (run.deploymentStatus === "running" && !run.deploymentBuildUrl) {
+            // An accepted submission may have lost its response. Never deploy
+            // again merely because the original queue/build URL is unavailable.
+            if (!run.deploymentJobUrl || !run.deploymentSearchSince) return;
+            const prior = await desktop.findRecentJenkinsBuild(run.deploymentJobUrl, run.deploymentSearchSince, run.commitSha);
+            if (!prior) return;
+            run.deploymentBuildUrl = prior.url;
+          }
           if (run.resume && run.deploymentStatus === "running" && run.deploymentBuildUrl && run.deploymentJobUrl) {
             activeDeploymentRunId = run.runId;
             activeDeploymentJobUrl = run.deploymentJobUrl;
             const resumedDeployment = await desktop.resumeJenkinsJob(run.deploymentJobUrl, run.deploymentBuildUrl);
             if (resumedDeployment.state === "success" || resumedDeployment.state === "running") {
               if (resumedDeployment.state === "running") return;
-              if (resumedDeployment.bankaiCommitSha?.toLowerCase() !== run.commitSha.toLowerCase()
-                || resumedDeployment.commitSha?.toLowerCase() !== run.commitSha.toLowerCase()) {
-                await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "needs_review", buildUrl: run.deploymentBuildUrl,
-                  buildNumber: resumedDeployment.number, error: `Jenkins deployment job used ${resumedDeployment.commitSha ?? "an unconfirmed checkout"} (BANKAI_COMMIT_SHA=${resumedDeployment.bankaiCommitSha ?? "missing"}); expected remediation commit ${run.commitSha}. Configure the job to check out BANKAI_COMMIT_SHA instead of main.` });
-                return;
-              }
-              await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "passed", buildUrl: run.deploymentBuildUrl,
-                checkedOutCommitSha: resumedDeployment.commitSha,
-                ...(localStorage.getItem(`bankai-cd-verify:${projectId}`) === "true" ? { verificationEnvironment: localStorage.getItem(`bankai-cd-environment:${projectId}`) || "staging" } : {}),
-                buildNumber: resumedDeployment.number });
-              if (localStorage.getItem(`bankai-cd-verify:${projectId}`) === "true" && run.verificationStatus !== "passed") await submitVerificationReport(run.runId, run.deploymentBuildUrl, run.commitSha);
+              await submitVerificationReport(run.runId, run.deploymentBuildUrl, run.commitSha);
             } else if (resumedDeployment.state === "failure" || resumedDeployment.state === "aborted") {
               await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: resumedDeployment.state === "aborted" ? "cancelled" : "failed",
                 buildUrl: run.deploymentBuildUrl, buildNumber: resumedDeployment.number });
@@ -187,46 +203,35 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
           activeDeploymentJobUrl = targetDeploymentJobUrl;
           let deploymentTrackingStarted = false;
           try {
-            if (run.resume && run.buildUrl) {
-            const resumed = await desktop.resumeJenkinsJob(targetDeploymentJobUrl, run.buildUrl);
-              if (resumed.state === "success") {
-              await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "passed", buildUrl: resumed.buildUrl,
-                checkedOutCommitSha: resumed.commitSha,
-                ...(localStorage.getItem(`bankai-cd-verify:${projectId}`) === "true" ? { verificationEnvironment: localStorage.getItem(`bankai-cd-environment:${projectId}`) || "staging" } : {}),
-                buildNumber: resumed.number });
-              if (localStorage.getItem(`bankai-cd-verify:${projectId}`) === "true") await submitVerificationReport(run.runId, resumed.buildUrl ?? run.buildUrl, run.commitSha);
-              } else if (resumed.state === "failure" || resumed.state === "aborted") {
-                await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: resumed.state === "aborted" ? "cancelled" : "failed",
-                  buildUrl: resumed.buildUrl, buildNumber: resumed.number });
-              }
-              return;
-            }
             const jobParameters = await desktop.getJenkinsJobParameters(targetDeploymentJobUrl);
             if (!jobParameters.supported) {
               await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "needs_review", error: jobParameters.reason ?? "The selected Jenkins deployment job is no longer available." });
               return;
             }
-            let values: Record<string, string> = {};
-            try { values = JSON.parse(localStorage.getItem(`bankai-cd-parameters:${projectId}:${deploymentJobUrl}`) || "{}"); } catch { /* use Jenkins defaults */ }
-            const verifyDeployment = localStorage.getItem(`bankai-cd-verify:${projectId}`) === "true";
-            const environment = localStorage.getItem(`bankai-cd-environment:${projectId}`) || "staging";
-            await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "running", jobUrl: targetDeploymentJobUrl,
-              ...(verifyDeployment ? { verificationEnvironment: environment } : {}) });
-            deploymentTrackingStarted = true;
+            const values: Record<string, string> = { ...deploymentConfiguration?.parameters };
+            const environment = deploymentConfiguration?.environment || "staging";
             try {
             if (!jobParameters.parameters.some((parameter) => parameter.name === "BANKAI_COMMIT_SHA")) throw new Error("The selected deployment job must accept BANKAI_COMMIT_SHA and check out that exact PR commit.");
+            if (!run.artifactDigest || !run.artifactUri) throw new Error("CI must archive bankai-artifact.json with its immutable image digest before deployment.");
+            for (const name of ["BANKAI_ARTIFACT_URI","BANKAI_ARTIFACT_DIGEST","BANKAI_RUN_ID","BANKAI_ENVIRONMENT"]) {
+              if (!jobParameters.parameters.some(parameter => parameter.name === name)) throw new Error(`The trusted deployment job must accept ${name}.`);
+            }
+            values.BANKAI_ARTIFACT_URI = run.artifactUri;
+            values.BANKAI_ARTIFACT_DIGEST = run.artifactDigest;
+            values.BANKAI_RUN_ID = run.runId;
+            values.BANKAI_ENVIRONMENT = environment;
             values.BANKAI_COMMIT_SHA = run.commitSha;
-            const deployment = await desktop.runJenkinsJob(targetDeploymentJobUrl, values);
-              if (deployment.state === "success" && (deployment.bankaiCommitSha?.toLowerCase() !== run.commitSha.toLowerCase() || deployment.commitSha?.toLowerCase() !== run.commitSha.toLowerCase())) {
-                await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "needs_review", buildUrl: deployment.buildUrl ?? undefined,
-                  buildNumber: deployment.number, error: `Jenkins deployed ${deployment.commitSha ?? "an unconfirmed checkout"} (BANKAI_COMMIT_SHA=${deployment.bankaiCommitSha ?? "missing"}); expected remediation commit ${run.commitSha}.` });
-                return;
+            await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "running", jobUrl: targetDeploymentJobUrl,
+              verificationEnvironment: environment });
+            deploymentTrackingStarted = true;
+
+            const deployment = await desktop.runJenkinsJob(targetDeploymentJobUrl, values, run.runId);
+              if (deployment.state === "success" && deployment.buildUrl) {
+                await submitVerificationReport(run.runId, deployment.buildUrl, run.commitSha, environment);
+              } else {
+                await reportJenkinsDeployment(projectId, run.runId, {deviceId:desktopId(),state:deployment.state === "aborted" ? "cancelled" : "failed",
+                  buildUrl:deployment.buildUrl,buildNumber:deployment.number,error:"Trusted deployment failed. Review its build output."});
               }
-              const deploymentState = deployment.state === "success" ? "passed" : deployment.state === "aborted" ? "cancelled" : "failed";
-              await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: deploymentState, buildUrl: deployment.buildUrl,
-                buildNumber: deployment.number, targetUrl: deployment.targetUrl, checkedOutCommitSha: deployment.commitSha,
-                error: deploymentState === "failed" ? "Jenkins deployment failed. Review its build output." : undefined });
-              if ((deploymentState === "passed" || deploymentState === "failed") && verifyDeployment && deployment.buildUrl) await submitVerificationReport(run.runId, deployment.buildUrl, run.commitSha, environment, deploymentState, new Date().toISOString());
             } catch (reason) {
               await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "needs_review",
                 error: recoveryMessage(reason) });
@@ -243,11 +248,15 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
         }
         // If Bankai itself is offline, the server's stale-run sweep marks the
         // lease for review after 30 minutes and avoids launching another build.
-      } finally { activeRun = null; activeRunJobUrl = null; activeDeploymentRunId = null; activeDeploymentJobUrl = null; working = false; }
+      } finally { leaseRunId = null; activeRun = null; activeRunJobUrl = null; activeDeploymentRunId = null; activeDeploymentJobUrl = null; working = false; }
     };
+    const heartbeatTimer = window.setInterval(() => {
+      if (leaseRunId && !stopped) void heartbeatJenkinsPipeline(projectId, leaseRunId, workerId)
+        .catch(() => { /* Reconciliation retains the existing Jenkins execution. */ });
+    }, 20_000);
     const schedule = () => { if (!stopped) timer = window.setTimeout(async () => { await poll(); schedule(); }, 12_000); };
     void poll().finally(schedule);
-    return () => { stopped = true; window.clearTimeout(timer); unsubscribe(); };
+    return () => { stopped = true; window.clearTimeout(timer); window.clearInterval(heartbeatTimer); unsubscribe(); };
   }, [projectId]);
   return null;
 }

@@ -26,7 +26,9 @@ test('keeps Jenkins context paths in the generated job URL', () => {
 
 test('discovers pull requests at their head revision for exact commit verification', () => {
   const xml = pipelineConfigXml('owner', 'repo');
-  assert.match(xml, /OriginPullRequestDiscoveryTrait><strategyId>2<\/strategyId>/);
+  assert.match(xml, /OriginPullRequestDiscoveryTrait><strategyId>1<\/strategyId>/);
+  assert.match(xml, /<credentialsId>bankai-repository-checkout<\/credentialsId>/);
+  assert.match(xml, /ForkPullRequestDiscoveryTrait><strategyId>0<\/strategyId>/);
   assert.match(xml, /<scriptPath>Jenkinsfile<\/scriptPath>/);
   assert.equal((xml.match(/<owner\b/g) || []).length, 3);
   assert.equal((xml.match(/<owner class="org\.jenkinsci\.plugins\.workflow\.multibranch\.WorkflowMultiBranchProject" reference="\.\.\/\.\."\/>/g) || []).length, 3);

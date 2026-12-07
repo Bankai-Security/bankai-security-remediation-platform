@@ -13,7 +13,7 @@ contextBridge.exposeInMainWorld('bankaiDesktop', Object.freeze({
   getJenkinsConnection: () => ipcRenderer.invoke('bankai:jenkins-get-connection'),
   connectJenkins: (input) => ipcRenderer.invoke('bankai:jenkins-connect', input),
   prepareDirectJob: (input) => ipcRenderer.invoke('bankai:jenkins-prepare-direct', input),
-  ensureJenkinsPipeline: (repo) => ipcRenderer.invoke('bankai:jenkins-ensure-pipeline', repo),
+  ensureJenkinsPipeline: (enrollment) => ipcRenderer.invoke('bankai:jenkins-ensure-pipeline', enrollment),
   scanJenkinsMultibranch: (jobUrl) => ipcRenderer.invoke('bankai:jenkins-scan-multibranch', jobUrl),
   getJenkinsMultibranchIndexingStatus: (jobUrl, scan, includeLog) => ipcRenderer.invoke('bankai:jenkins-indexing-status', jobUrl, scan, includeLog),
   listJenkinsJobs: (repo) => ipcRenderer.invoke('bankai:jenkins-list-jobs', repo),

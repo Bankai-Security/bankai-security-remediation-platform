@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { loadPipelineTicketStates } from "../lib/pipeline-ticket-state.js";
 import { recordActivity } from "../lib/activity.js";
 import { getPullRequest, GithubApiError } from "../lib/github.js";
 import { HttpError } from "../lib/http-error.js";
@@ -61,9 +62,11 @@ export async function listTickets(req: Request, res: Response): Promise<void> {
   }
 
   const tickets = data as TicketRow[];
+  const pipelineState = await loadPipelineTicketStates(req.project!.id);
 
   res.status(200).json({ tickets: tickets.map((ticket) => ({
     ...toPublicTicket(ticket),
+    pipeline: pipelineState(ticket),
   })) });
 }
 

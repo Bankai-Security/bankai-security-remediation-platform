@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { recordJenkinsAuditAction } from "../lib/api";
+import { getJenkinsDeploymentSettings, saveJenkinsDeploymentSettings, recordJenkinsAuditAction } from "../lib/api";
 
 type JenkinsJob = { name: string; url: string; color: string; supportsPullRequests?: boolean };
 type JenkinsParameter = { name: string; type: string; description: string; defaultValue: string; choices: string[] };
@@ -14,10 +14,11 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
   const inspectionId = useRef(0);
   const deployableJobs = jobs.filter((job) => !job.supportsPullRequests);
 
-  const inspectJob = async (url: string) => {
+  const inspectJob = async (url: string, persisted?: Record<string, string>) => {
     const requestId = ++inspectionId.current;
     const api = window.bankaiDesktop;
     if (!api || !url) { setDefinitions(null); setValues({}); setBusy(false); setError(null); return; }
@@ -28,7 +29,7 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
       setDefinitions(result);
       const key = `bankai-cd-parameters:${projectId}:${url}`;
       let saved: Record<string, string> = {};
-      try { saved = JSON.parse(localStorage.getItem(key) || "{}"); } catch { /* discard malformed local preference */ }
+      try { saved = persisted ?? JSON.parse(localStorage.getItem(key) || "{}"); } catch { /* discard malformed local preference */ }
       const defaults = Object.fromEntries(result.parameters.map((item) => [item.name, item.defaultValue]));
       setValues({ ...defaults, ...Object.fromEntries(Object.entries(saved).filter(([name, value]) => result.parameters.some((p) => p.name === name) && typeof value === "string")) });
     } catch (reason) {
@@ -39,6 +40,19 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
   };
 
   useEffect(() => {
+    let active = true;
+    setSaved(false);
+    void getJenkinsDeploymentSettings(projectId).then(({configuration}) => {
+      if (!active) return;
+      if (configuration) {
+        setEnabled(configuration.enabled); setVerifyAfterDeploy(configuration.verificationEnabled);
+        setEnvironment(configuration.environment); setJobUrl(configuration.jobUrl); setValues(configuration.parameters);
+        setSaved(true);
+        void inspectJob(configuration.jobUrl, configuration.parameters);
+      } else {
+        setError("Review and save deployment settings to make them available across Desktop sessions.");
+      }
+    }).catch(reason => { if (active) setError(reason instanceof Error ? reason.message : "Could not load saved deployment settings."); });
     setEnabled(localStorage.getItem(`bankai-cd-enabled:${projectId}`) === "true");
     setVerifyAfterDeploy(localStorage.getItem(`bankai-cd-verify:${projectId}`) === "true");
     setEnvironment(localStorage.getItem(`bankai-cd-environment:${projectId}`) || "staging");
@@ -48,7 +62,18 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
       void inspectJob(saved);
     }
   // Job discovery is refreshed on page open; the selected job value is loaded once for this project.
-  }, [projectId, jobs]);
+    return () => { active = false; };
+  }, [projectId]);
+
+  const saveConfiguration = async () => {
+    setBusy(true); setError(null); setSaved(false);
+    try {
+      await saveJenkinsDeploymentSettings(projectId, {enabled, verificationEnabled: verifyAfterDeploy,
+        environment: environment.trim() || "staging", jobUrl, parameters: values});
+      setSaved(true);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not save deployment settings."); }
+    finally { setBusy(false); }
+  };
 
   const setChoice = (next: boolean) => {
     setEnabled(next);
@@ -105,8 +130,11 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
         {error && <p className="jenkins-browser-error" role="alert">{error}</p>}
         {definitions?.supported && definitions.parameters.some((parameter) => parameter.name === "BANKAI_COMMIT_SHA") && <p className="jenkins-download-note">Bankai supplies the exact remediation PR commit to this parameter automatically. The Jenkins build must check out and deploy that SHA; a successful build on main is rejected.</p>}
         {enabled && !jobUrl && <p className="jenkins-download-note">CD is not configured yet. Select a deployment job to enable it.</p>}
-        {enabled && jobUrl && definitions?.supported && <p className="jenkins-download-note">Parameter values are saved on this computer only. Do not enter secrets here; store deployment credentials in Jenkins.</p>}
+        {enabled && jobUrl && definitions?.supported && <p className="jenkins-download-note">Save these settings for all Desktop sessions. Store deployment credentials in Jenkins.</p>}
       </div>}
+      <button type="button" className="ws-btn ws-btn-secondary" disabled={busy} onClick={() => void saveConfiguration()}>Save deployment settings</button>
+      {saved && <p role="status">Deployment settings saved to this project.</p>}
+      {!enabled && error && <p role="alert">{error}</p>}
     </section>
   );
 }

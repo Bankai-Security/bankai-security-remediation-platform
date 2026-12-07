@@ -1,0 +1,42 @@
+import { z } from "zod";
+import { HttpError } from "./http-error.js";
+import type { GithubCredentials } from "./github.js";
+import { getPullRequest } from "./github.js";
+import { createSign } from "node:crypto";
+import { env } from "../env.js";
+
+async function request(path: string, token: string, init: RequestInit = {}) {
+  return fetch(`https://api.github.com${path}`, { ...init, redirect: "error", signal: AbortSignal.timeout(15000),
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "Content-Type": "application/json" } });
+}
+
+export async function issueRepositoryAppToken(creds: GithubCredentials, permissions: Record<string, "read" | "write">, expectedRepositoryId?: number, pullRequestNumber?: number) {
+  const response = await request(`/repos/${creds.repo}`, creds.token);
+  if ([401, 403, 404].includes(response.status)) throw new HttpError(409, "Reconnect GitHub and authorize this repository for Bankai.");
+  if (!response.ok) throw new HttpError(503, "GitHub repository access is temporarily unavailable.");
+  const repository = z.object({id:z.number().int().positive(), full_name:z.string(), default_branch:z.string()}).parse(await response.json());
+  if(expectedRepositoryId!==undefined && repository.id!==expectedRepositoryId) throw new HttpError(403,"This GitHub connection now points to a different repository. Reconnect Jenkins for the selected repository.");
+  if(pullRequestNumber!==undefined) {
+    const pr=await getPullRequest(creds,pullRequestNumber);
+    if(!pr || pr.state!=="open")throw new HttpError(409,"The remediation pull request is no longer open.");
+  }
+  const appId=env.BANKAI_GITHUB_APP_ID;
+  if(!appId || !env.BANKAI_GITHUB_APP_PRIVATE_KEY) throw new HttpError(503,"Configure the Bankai GitHub App ID and private key on the backend.");
+  const now=Math.floor(Date.now()/1000),encode=(value:object)=>Buffer.from(JSON.stringify(value)).toString("base64url");
+  const numericId=Number(appId);
+  const issuer=Number.isSafeInteger(numericId)&&numericId>0?numericId:appId;
+  const unsigned=`${encode({alg:"RS256",typ:"JWT"})}.${encode({iss:issuer,iat:now-60,exp:now+540})}`;
+  let jwt:string;
+  try { jwt=`${unsigned}.${createSign("RSA-SHA256").update(unsigned).sign(env.BANKAI_GITHUB_APP_PRIVATE_KEY.replaceAll("\\n","\n"),"base64url")}`; }
+  catch { throw new HttpError(503,"The configured Bankai GitHub App private key is invalid."); }
+  const permissionResponse=await request(`/repos/${repository.full_name}/installation`,jwt);
+  if(permissionResponse.status===404)throw new HttpError(409,"Install the configured Bankai GitHub App on this repository.");
+  if(!permissionResponse.ok)throw new HttpError(503,"GitHub could not verify the Bankai App installation.");
+  const installation=z.object({id:z.number().int().positive()}).parse(await permissionResponse.json());
+  const issued=await request(`/app/installations/${installation.id}/access_tokens`,jwt,
+    {method:"POST",body:JSON.stringify({repository_ids:[repository.id],permissions})});
+  if(issued.status===403)throw new HttpError(409,"The GitHub installation lacks permissions required for Jenkins checkout and check results.");
+  if(!issued.ok)throw new HttpError(503,"GitHub could not issue a repository access token.");
+  const result=z.object({token:z.string().min(1),expires_at:z.string().datetime()}).parse(await issued.json());
+  return {repository,token:result.token,expiresAt:result.expires_at};
+}

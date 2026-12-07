@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { parsePipelineArtifact } from "../lib/pipeline-artifact.js";
 import { HttpError } from "../lib/http-error.js";
 import { recordActivity } from "../lib/activity.js";
 import { requireRole } from "../lib/roles.js";
@@ -9,7 +10,21 @@ import { getBranchHeadSha, getPullRequest, GithubApiError } from "../lib/github.
 import { loadGithubCreds } from "../lib/ticketing.js";
 
 const MAX_RETRIES = 2;
-const JENKINS_RUN_STALE_MS = 75 * 60_000;
+const JENKINS_RUN_STALE_MS = 2 * 60_000;
+
+export async function heartbeatJenkinsRun(req: Request, res: Response): Promise<void> {
+  requireRole(req.project!.myRole, ["owner", "admin", "editor"]);
+  const deviceId = req.body?.deviceId;
+  if (typeof deviceId !== "string" || !/^[\w.-]{8,100}$/.test(deviceId)) throw new HttpError(400, "A worker identity is required.");
+  const now = new Date().toISOString();
+  const { data, error } = await supabaseAdmin.from("pipeline_runs")
+    .update({ claimed_at: now, followup_claimed_at: now, updated_at: now })
+    .eq("id", req.params.runId).eq("project_id", req.project!.id).eq("claimed_by", deviceId)
+    .in("status", ["in_progress", "completed"]).select("id").maybeSingle();
+  if (error) throw new HttpError(500, "Could not renew the workflow lease.");
+  if (!data) throw new HttpError(409, "This worker no longer owns the execution.");
+  res.json({ accepted: true });
+}
 const JENKINS_AUDIT_ACTIONS = {
   connected: "connected Jenkins credentials on Bankai Desktop",
   disconnected: "disconnected Jenkins from Bankai Desktop",
@@ -44,7 +59,7 @@ export async function reportJenkinsSetupFailure(req: Request, res: Response): Pr
 
   const now = new Date().toISOString();
   const { data: runs, error: runError } = await supabaseAdmin.from("pipeline_runs").update({ status: "needs_review", conclusion: "needs_review",
-    failure_summary: safeMessage, completed_at: now, updated_at: now })
+    failure_summary: safeMessage, completed_at: now, updated_at: now, setup_blocked: true })
     .eq("project_id", req.project!.id).eq("status", "queued").select("id,ticket_id,pull_request_number");
   if (runError) throw new HttpError(500, "Could not mark queued Jenkins runs for review.");
 
@@ -141,36 +156,59 @@ export async function claimJenkinsRun(req: Request, res: Response): Promise<void
     .select("verification_provider").eq("id", req.project!.id).maybeSingle();
   if (settingsError) throw new HttpError(500, "Could not load the selected CI provider.");
   if (verificationSettings?.verification_provider !== "jenkins") { res.status(204).end(); return; }
+  const { data: followups, error: followupError } = await supabaseAdmin.rpc("claim_jenkins_followup", {
+    p_project: req.project!.id, p_device: deviceId,
+  });
+  if (followupError) throw new HttpError(500, "Could not recover deployment or verification work.");
+  const followup = followups?.[0];
+  if (followup) {
+    res.json({ runId: followup.id, ticketId: followup.ticket_id, commitSha: followup.commit_sha,
+      branch: followup.head_branch, pullRequestNumber: followup.pull_request_number,
+      retryCount: followup.retry_count, jobUrl: followup.jenkins_job_url, resume: true, ciPassed: true,
+      buildUrl: followup.jenkins_build_url ?? followup.html_url, buildNumber: followup.jenkins_build_number,
+      deploymentStatus: followup.deployment_status, deploymentBuildUrl: followup.deployment_build_url,
+      deploymentSearchSince: followup.deployment_started_at,
+      deploymentJobUrl: followup.deployment_job_url, verificationStatus: followup.verification_status,
+      deploymentConfiguration: followup.workflow_configuration, artifactDigest: followup.artifact_digest, artifactUri: followup.artifact_uri });
+    return;
+  }
+  // The caller checks repository readiness before claiming. Resume only runs
+  // blocked before submission; never resubmit an ambiguous Jenkins execution.
+  const { data: setupRuns, error: setupRecoveryError } = await supabaseAdmin.from("pipeline_runs")
+    .select("id,ticket_id,commit_sha").eq("project_id", req.project!.id)
+    .eq("setup_blocked", true).eq("status", "needs_review");
+  if (setupRecoveryError) throw new HttpError(500, "Could not recover Jenkins setup waits.");
+  for (const blocked of setupRuns ?? []) {
+    const { data: ticket, error: ticketError } = await supabaseAdmin.from("tickets")
+      .select("github_fix_commit_sha,github_pr_state").eq("id", blocked.ticket_id)
+      .eq("project_id", req.project!.id).maybeSingle();
+    if (ticketError) throw new HttpError(500, "Could not verify the waiting ticket.");
+    if (!ticket || ticket.github_pr_state !== "open" || ticket.github_fix_commit_sha !== blocked.commit_sha) continue;
+    const { data: recovered, error } = await supabaseAdmin.from("pipeline_runs")
+      .update({ status: "queued", conclusion: null, setup_blocked: false, failure_summary: null,
+        completed_at: null, updated_at: new Date().toISOString() })
+      .eq("id", blocked.id).eq("setup_blocked", true).eq("status", "needs_review").select("id").maybeSingle();
+    if (error) throw new HttpError(500, "Could not resume the waiting Jenkins run.");
+    if (recovered) {
+      const { error: updateError } = await supabaseAdmin.from("tickets").update({ ci_status: "queued", ci_error: null })
+        .eq("id", blocked.ticket_id).eq("project_id", req.project!.id)
+        .eq("github_fix_commit_sha", blocked.commit_sha).eq("github_pr_state", "open");
+      if (updateError) throw new HttpError(500, "Could not update the resumed ticket.");
+    }
+  }
   const staleBefore = new Date(Date.now() - JENKINS_RUN_STALE_MS).toISOString();
-  const { data: staleRuns, error: staleRunsError } = await supabaseAdmin.from("pipeline_runs").update({ status: "needs_review", conclusion: "desktop_disconnected",
-    failure_summary: "Bankai Desktop stopped reporting before this build finished. Check Jenkins before retrying.", completed_at: new Date().toISOString() })
-    .eq("project_id", req.project!.id).eq("status", "in_progress").lt("claimed_at", staleBefore).select("ticket_id,commit_sha");
-  if (staleRunsError) throw new HttpError(500, "Could not recover stale Jenkins runs.");
-  for (const stale of staleRuns ?? []) {
-    let ticketUpdate = supabaseAdmin.from("tickets").update({ ci_status: "needs_review", ci_error: "Bankai Desktop stopped reporting before this build finished. Check Jenkins before retrying." })
-      .eq("id", stale.ticket_id).eq("project_id", req.project!.id).eq("ci_status", "running");
-    if (stale.commit_sha) ticketUpdate = ticketUpdate.eq("github_fix_commit_sha", stale.commit_sha);
-    const { error: ticketError } = await ticketUpdate;
-    if (ticketError) throw new HttpError(500, "Could not update a stale Jenkins ticket.");
-    await recordActivity(supabaseAdmin, { projectId: req.project!.id, actorId: null, actorLabel: "Bankai Desktop recovery", eventType: "pipeline",
-      summary: "marked a stale Jenkins build for review on", linkTo: "tickets" });
+  // Reclaim the observation lease; preserve queue/build identity and never
+  // convert a disconnected observer into permission to submit another build.
+  const { data: abandoned, error: abandonedError } = await supabaseAdmin.from("pipeline_runs")
+    .select("id").eq("project_id", req.project!.id).eq("status", "in_progress")
+    .lt("claimed_at", staleBefore).order("created_at").limit(1).maybeSingle();
+  if (abandonedError) throw new HttpError(500, "Could not inspect disconnected workflow workers.");
+  if (abandoned) {
+    const { error } = await supabaseAdmin.from("pipeline_runs")
+      .update({ claimed_by: deviceId, claimed_at: new Date().toISOString() })
+      .eq("id", abandoned.id).eq("status", "in_progress").lt("claimed_at", staleBefore);
+    if (error) throw new HttpError(500, "Could not recover the workflow observer.");
   }
-  for (const ticketId of new Set((staleRuns ?? []).map((run) => run.ticket_id))) await publishJenkinsEvidence(req.project!.id, ticketId);
-  const deploymentStaleBefore = new Date(Date.now() - 30 * 60_000).toISOString();
-  const { data: staleDeployments, error: staleDeploymentsError } = await supabaseAdmin.from("pipeline_runs").update({ deployment_status: "needs_review",
-    deployment_error: "Bankai Desktop stopped reporting before the deployment finished. Check Jenkins before retrying.", deployment_completed_at: new Date().toISOString() })
-    .eq("project_id", req.project!.id).eq("deployment_status", "running").lt("deployment_started_at", deploymentStaleBefore).select("ticket_id,commit_sha");
-  if (staleDeploymentsError) throw new HttpError(500, "Could not recover stale Jenkins deployments.");
-  for (const stale of staleDeployments ?? []) {
-    let ticketUpdate = supabaseAdmin.from("tickets").update({ cd_status: "needs_review", cd_error: "Bankai Desktop stopped reporting before the deployment finished. Check Jenkins before retrying." })
-      .eq("id", stale.ticket_id).eq("project_id", req.project!.id).eq("ci_status", "passed").eq("cd_status", "running");
-    if (stale.commit_sha) ticketUpdate = ticketUpdate.eq("github_fix_commit_sha", stale.commit_sha);
-    const { error: ticketError } = await ticketUpdate;
-    if (ticketError) throw new HttpError(500, "Could not update a stale Jenkins deployment ticket.");
-    await recordActivity(supabaseAdmin, { projectId: req.project!.id, actorId: null, actorLabel: "Bankai Desktop recovery", eventType: "pipeline",
-      summary: "marked a stale Jenkins deployment for review on", linkTo: "tickets" });
-  }
-  for (const ticketId of new Set((staleDeployments ?? []).map((run) => run.ticket_id))) await publishJenkinsEvidence(req.project!.id, ticketId);
   const { data: activeRun, error: activeError } = await supabaseAdmin.from("pipeline_runs").select("*")
     .eq("project_id", req.project!.id).eq("status", "in_progress").eq("claimed_by", deviceId)
     .order("created_at", { ascending: true }).limit(1).maybeSingle();
@@ -204,7 +242,7 @@ export async function claimJenkinsRun(req: Request, res: Response): Promise<void
   }
   const { data: claimed, error: claimError } = await supabaseAdmin.from("pipeline_runs").update({
     status: "in_progress", claimed_by: deviceId, claimed_at: new Date().toISOString(), started_at: new Date().toISOString(),
-    jenkins_job_url: selectedJobUrl, updated_at: new Date().toISOString(), manual_retry_requested: false,
+    jenkins_job_url: selectedJobUrl, updated_at: new Date().toISOString(), manual_retry_requested: false, automation_version: 1,
   }).eq("id", queued.id).eq("status", "queued").select("*").maybeSingle();
   if (claimError) throw new HttpError(500, "Could not claim Jenkins work.");
   if (!claimed) { res.status(204).end(); return; }
@@ -238,6 +276,11 @@ export async function finishJenkinsRun(req: Request, res: Response): Promise<voi
   const { data: run, error: loadError } = await supabaseAdmin.from("pipeline_runs").select("*").eq("id", runId)
     .eq("project_id", req.project!.id).eq("claimed_by", deviceId).maybeSingle();
   if (loadError || !run) throw new HttpError(409, "This Jenkins run is no longer claimed by this desktop.");
+  let artifact: ReturnType<typeof parsePipelineArtifact> | null = null;
+  if (req.body?.artifact != null) {
+    try { artifact = parsePipelineArtifact(req.body.artifact, run.commit_sha ?? ""); }
+    catch { throw new HttpError(400, "CI artifact must identify the exact PR revision and an immutable image digest."); }
+  }
   if (run.status !== "in_progress") {
     if ((run.status === "completed" && run.conclusion === state && (!buildUrl || run.html_url === buildUrl))
       || (run.status === "needs_review" && state === "needs_review")) {
@@ -290,7 +333,8 @@ export async function finishJenkinsRun(req: Request, res: Response): Promise<voi
   const summary = state === "failed" ? (log.split(/\r?\n/).filter(Boolean).slice(-8).join("\n").slice(0, 1500) || "Jenkins reported a failed build.") : null;
   const now = new Date().toISOString();
   const { data: savedRun, error } = await supabaseAdmin.from("pipeline_runs").update({ status: "completed", conclusion: state, html_url: validBuildUrl, jenkins_job_url: safeJobUrl,
-    jenkins_build_number: Number.isInteger(buildNumber) ? buildNumber : null, completed_at: now, updated_at: now, failure_summary: summary })
+    jenkins_build_number: Number.isInteger(buildNumber) ? buildNumber : null, completed_at: now, updated_at: now, failure_summary: summary,
+    artifact_digest: artifact?.digest, artifact_uri: artifact?.uri })
     .eq("id", run.id).eq("status", "in_progress").select("id").maybeSingle();
   if (error) throw new HttpError(500, "Could not save the Jenkins result.");
   if (!savedRun) throw new HttpError(409, "A duplicate Jenkins result was already processed for this run.");
@@ -604,14 +648,14 @@ export async function reportJenkinsProgress(req: Request, res: Response): Promis
 
 export async function reportJenkinsDeployment(req: Request, res: Response): Promise<void> {
   requireRole(req.project!.myRole, ["owner", "admin", "editor"]);
-  const { deviceId, state, jobUrl, buildUrl, buildNumber, targetUrl, error: suppliedError, verificationEnvironment, checkedOutCommitSha } = req.body ?? {};
+  const { deviceId, state, jobUrl, buildUrl, buildNumber, targetUrl, error: suppliedError, verificationEnvironment, checkedOutCommitSha, observedArtifactDigest } = req.body ?? {};
   if (typeof deviceId !== "string" || !/^[\w.-]{8,100}$/.test(deviceId)
     || !["running", "passed", "failed", "needs_review", "cancelled"].includes(state)
     || (checkedOutCommitSha != null && (typeof checkedOutCommitSha !== "string" || !/^[a-f0-9]{40}$/i.test(checkedOutCommitSha)))
     || (verificationEnvironment != null && (typeof verificationEnvironment !== "string" || !verificationEnvironment.trim() || verificationEnvironment.length > 100))) {
     throw new HttpError(400, "The Jenkins deployment update is invalid.");
   }
-  const { data: run, error: loadError } = await supabaseAdmin.from("pipeline_runs").select("id,ticket_id,commit_sha,conclusion,claimed_by,jenkins_job_url,deployment_job_url,deployment_build_url,deployment_status,pull_request_number,verification_expected_environment")
+  const { data: run, error: loadError } = await supabaseAdmin.from("pipeline_runs").select("id,ticket_id,commit_sha,artifact_digest,artifact_uri,automation_version,workflow_configuration,conclusion,claimed_by,jenkins_job_url,deployment_job_url,deployment_build_url,deployment_status,pull_request_number,verification_expected_environment")
     .eq("id", req.params.runId).eq("project_id", req.project!.id).eq("claimed_by", deviceId).maybeSingle();
   if (loadError || !run || run.conclusion !== "passed" || !run.commit_sha) throw new HttpError(409, "Deployment is only available after the matching Jenkins build passes.");
   const { data: ticket, error: ticketLoadError } = await supabaseAdmin.from("tickets").select("github_pr_state,github_pr_number,github_fix_commit_sha").eq("id", run.ticket_id).eq("project_id", req.project!.id).maybeSingle();
@@ -621,6 +665,9 @@ export async function reportJenkinsDeployment(req: Request, res: Response): Prom
   }
   if (state === "passed" && checkedOutCommitSha?.toLowerCase() !== run.commit_sha.toLowerCase()) {
     throw new HttpError(409, "Jenkins did not confirm that the deployment build checked out the exact remediation PR commit. Configure the job to check out BANKAI_COMMIT_SHA instead of its default branch.");
+  }
+  if (state === "passed" && run.automation_version === 1 && (!run.artifact_digest || observedArtifactDigest !== run.artifact_digest)) {
+    throw new HttpError(409, "The trusted deployment did not confirm the exact CI artifact digest.");
   }
   const verifiedRolloutCorrection = run.deployment_status === "failed" && state === "passed" && !!run.verification_expected_environment
     && typeof buildUrl === "string" && run.deployment_build_url === buildUrl;
@@ -632,6 +679,21 @@ export async function reportJenkinsDeployment(req: Request, res: Response): Prom
     throw new HttpError(400, "A completed Jenkins deployment must include its build URL.");
   }
   if (state === "running" && jobUrl) {
+    if (run.automation_version === 1) {
+      if (!run.artifact_digest || !run.artifact_uri) throw new HttpError(409, "CI must publish its immutable artifact before deployment can start.");
+      const configuration = run.workflow_configuration;
+      if (!configuration?.enabled || !configuration?.verificationEnabled || !configuration.jobUrl
+        || validateJenkinsJobUrl(configuration.jobUrl) !== validateJenkinsJobUrl(jobUrl)
+        || configuration.environment !== verificationEnvironment) {
+        throw new HttpError(409, "Deployment must use the saved trusted job and verification environment for this execution.");
+      }
+    }
+    const github = await loadGithubCreds(supabaseAdmin, req.project!.id);
+    if (!github) throw new HttpError(409, "Reconnect GitHub before deployment.");
+    const livePr = await getPullRequest(github.creds, run.pull_request_number);
+    if (!livePr || livePr.state !== "open" || livePr.headSha?.toLowerCase() !== run.commit_sha.toLowerCase()) {
+      throw new HttpError(409, "The pull request closed or changed before deployment. Wait for verification of its current commit.");
+    }
     const selectedJob = validateJenkinsJobUrl(jobUrl);
     try {
       const ciJob = new URL(run.jenkins_job_url);
@@ -687,7 +749,8 @@ export async function reportJenkinsDeployment(req: Request, res: Response): Prom
     .eq("id", run.id);
   if (updateError) throw new HttpError(500, "Could not save the deployment result.");
   const { error: ticketError } = await supabaseAdmin.from("tickets").update({ cd_status: finalState,
-    cd_run_url: safeBuildUrl ?? (state === "running" ? safeDeploymentJobUrl ?? run.deployment_job_url : undefined), cd_error: finalError, cd_target_url: safeTargetUrl }).eq("id", run.ticket_id).eq("project_id", req.project!.id);
+    cd_run_url: safeBuildUrl ?? (state === "running" ? safeDeploymentJobUrl ?? run.deployment_job_url : undefined), cd_error: finalError, cd_target_url: safeTargetUrl }).eq("id", run.ticket_id).eq("project_id", req.project!.id)
+    .eq("github_fix_commit_sha", run.commit_sha).eq("github_pr_state", "open");
   if (ticketError) throw new HttpError(500, "Could not update the ticket deployment status.");
   if (finished) await recordActivity(supabaseAdmin, { projectId: req.project!.id, actorId: req.user!.id, actorLabel: "Bankai Desktop", eventType: "pipeline",
     summary: `${finalState === "passed" ? "completed" : finalState === "failed" ? "failed" : finalState === "cancelled" ? "cancelled" : "could not confirm"} Jenkins deployment for`,
@@ -698,11 +761,12 @@ export async function reportJenkinsDeployment(req: Request, res: Response): Prom
 
 export async function reportJenkinsDeploymentVerification(req: Request, res: Response): Promise<void> {
   requireRole(req.project!.myRole, ["owner", "admin", "editor"]);
-  const { deviceId, state, environment, observedCommitSha, deploymentOutcome, deploymentCompletedAt, checks, verificationError } = req.body ?? {};
+  const { deviceId, state, environment, observedCommitSha, observedArtifactDigest, deploymentOutcome, deploymentCompletedAt, checks, verificationError } = req.body ?? {};
   if (typeof deviceId !== "string" || !/^[\w.-]{8,100}$/.test(deviceId)
     || !["running", "passed", "failed", "needs_review"].includes(state)
     || typeof environment !== "string" || !environment.trim() || environment.length > 100
     || (observedCommitSha != null && (typeof observedCommitSha !== "string" || !/^[a-f0-9]{40}$/i.test(observedCommitSha)))
+    || (observedArtifactDigest != null && (typeof observedArtifactDigest !== "string" || !/^sha256:[a-f0-9]{64}$/.test(observedArtifactDigest)))
     || (deploymentOutcome != null && !["passed", "failed"].includes(deploymentOutcome))
     || (deploymentCompletedAt != null && (typeof deploymentCompletedAt !== "string" || Number.isNaN(Date.parse(deploymentCompletedAt))))
     || (verificationError != null && (typeof verificationError !== "string" || verificationError.length > 500))
@@ -712,10 +776,10 @@ export async function reportJenkinsDeploymentVerification(req: Request, res: Res
     throw new HttpError(400, "The Jenkins deployment verification report is invalid.");
   }
   const { data: run, error } = await supabaseAdmin.from("pipeline_runs")
-    .select("id,ticket_id,commit_sha,claimed_by,deployment_status,deployment_build_url,verification_status,verification_report,verification_expected_environment,verification_build_url,verification_device_id")
+    .select("id,ticket_id,commit_sha,artifact_digest,automation_version,claimed_by,deployment_status,deployment_build_url,verification_status,verification_report,verification_expected_environment,verification_build_url,verification_device_id")
     .eq("id", req.params.runId).eq("project_id", req.project!.id).maybeSingle();
   if (error || !run || !run.commit_sha || !["passed", "failed"].includes(run.deployment_status ?? "")) throw new HttpError(409, "Verification requires a completed deployment for this pipeline run.");
-  const report = { environment: environment.trim(), observedCommitSha: observedCommitSha?.toLowerCase() ?? null,
+  const report = { observedArtifactDigest: observedArtifactDigest ?? null, environment: environment.trim(), observedCommitSha: observedCommitSha?.toLowerCase() ?? null,
     deploymentOutcome: deploymentOutcome === "failed" ? "failed" : "passed",
     deploymentCompletedAt: typeof deploymentCompletedAt === "string" ? new Date(deploymentCompletedAt).toISOString() : null,
     checks: checks.map((check: any) => ({ name: check.name.trim(), passed: check.passed, ...(typeof check.detail === "string" ? { detail: redact(check.detail).slice(0, 500) } : {}) })) };
@@ -736,6 +800,7 @@ export async function reportJenkinsDeploymentVerification(req: Request, res: Res
   const result = report.deploymentOutcome === "failed" ? "failed"
     : state === "failed" || report.checks.some((check: any) => !check.passed) ? "failed"
     : state === "passed" && report.observedCommitSha?.toLowerCase() === run.commit_sha.toLowerCase()
+    && (run.automation_version !== 1 || (!!run.artifact_digest && report.observedArtifactDigest === run.artifact_digest))
     && report.checks.length > 0 && report.checks.every((check: any) => check.passed) ? "passed"
     : state === "running" ? "running" : "needs_review";
   const ticketResult = result;
@@ -756,6 +821,7 @@ export async function reportJenkinsDeploymentVerification(req: Request, res: Res
   const now = new Date().toISOString();
   let saveQuery = supabaseAdmin.from("pipeline_runs").update({
     verification_status: result, verification_environment: report.environment, verification_commit_sha: report.observedCommitSha,
+    verification_artifact_digest: report.observedArtifactDigest,
     verification_report: report, verification_build_url: requestedBuildUrl, verification_started_at: run.verification_status ? undefined : now,
     verification_completed_at: result === "running" ? null : now,
   }).eq("id", run.id).eq("claimed_by", deviceId);

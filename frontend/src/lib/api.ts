@@ -315,6 +315,11 @@ export function getJenkinsCheckoutSetup(projectId:string):Promise<JenkinsCheckou
   return apiFetch(`/projects/${projectId}/github/jenkins-setup`,{method:"GET"});
 }
 
+/** Verify the open PR still targets the default branch and uses the reviewed Jenkinsfile. */
+export async function validateJenkinsPullRequest(projectId:string, pr:number, sha:string):Promise<void> {
+  await apiFetch(`/projects/${projectId}/github/jenkins-checkout`,{method:"POST",body:JSON.stringify({pr,sha})});
+}
+
 
 export function getGithubConnection(projectId: string): Promise<GithubConnection> {
   return apiFetch(`/projects/${projectId}/github`, { method: "GET" });
@@ -565,6 +570,9 @@ export function reassignFindingService(projectId: string, findingId: string, ser
 // ---------------------------------------------------------------------
 
 export interface Ticket {
+  pipeline?: {ready:boolean;reason:string;commitSha:string|null;deploymentConfigured:boolean;
+    evidence:Array<{destination:string;status:string;url:string|null;error:string|null}>;
+    history:Array<{runId:string;commitSha:string|null;ci:string|null;deployment:string|null;verification:string|null;artifactDigest:string|null;buildUrl:string|null;superseded:boolean}>};
   id: string;
   key: string;
   title: string;
@@ -600,17 +608,32 @@ export interface Ticket {
 }
 
 export interface JenkinsPipelineClaim {
+  artifactDigest?: string | null; artifactUri?: string | null;
+  ciPassed?: boolean; deploymentConfiguration?: JenkinsDeploymentConfiguration; deploymentSearchSince?: string | null;
   runId: string; ticketId: string; commitSha: string | null; branch: string; pullRequestNumber: number;
   retryCount: number; jobUrl: string; resume?: boolean; manualRetry?: boolean; buildUrl?: string | null; buildNumber?: number | null; buildSearchSince?: string | null;
   deploymentStatus?: string | null; deploymentBuildUrl?: string | null; deploymentJobUrl?: string | null; verificationStatus?: string | null;
 }
+export interface JenkinsDeploymentConfiguration {
+  enabled: boolean; verificationEnabled: boolean; environment: string; jobUrl: string; parameters: Record<string, string>;
+}
+export function getJenkinsDeploymentSettings(projectId: string): Promise<{configuration: JenkinsDeploymentConfiguration | null}> {
+  return apiFetch(`/projects/${projectId}/pipeline/deployment-settings`);
+}
+export function saveJenkinsDeploymentSettings(projectId: string, configuration: JenkinsDeploymentConfiguration): Promise<{configuration: JenkinsDeploymentConfiguration}> {
+  return apiFetch(`/projects/${projectId}/pipeline/deployment-settings`, {method: "PUT", body: JSON.stringify(configuration)});
+}
 export function claimJenkinsPipeline(projectId: string, input: { deviceId: string; jobUrl: string }): Promise<JenkinsPipelineClaim | undefined> {
   return apiFetch(`/projects/${projectId}/pipeline/claim`, { method: "POST", body: JSON.stringify(input) });
+}
+export function heartbeatJenkinsPipeline(projectId: string, runId: string, deviceId: string): Promise<{accepted: boolean}> {
+  return apiFetch(`/projects/${projectId}/pipeline/runs/${runId}/heartbeat`, {method: "POST", body: JSON.stringify({deviceId})});
 }
 export function reportJenkinsSetupFailure(projectId: string, error: string): Promise<{ updatedRuns: number }> {
   return apiFetch(`/projects/${projectId}/pipeline/setup-failure`, { method: "POST", body: JSON.stringify({ error }) });
 }
 export function finishJenkinsPipeline(projectId: string, runId: string, input: {
+  artifact?: {commitSha:string;digest:string;uri:string};
   deviceId: string; state: "passed" | "failed" | "cancelled" | "needs_review"; jobUrl?: string; buildUrl?: string; buildNumber?: number | null;
   commitSha?: string | null; failureLog?: string;
 }): Promise<{ ciStatus: string; retrying: boolean }> {
@@ -621,13 +644,13 @@ export function reportJenkinsPipelineProgress(projectId: string, runId: string, 
 }
 export function reportJenkinsDeployment(projectId: string, runId: string, input: {
   deviceId: string; state: "running" | "passed" | "failed" | "needs_review" | "cancelled";
-  jobUrl?: string; buildUrl?: string; buildNumber?: number | null; targetUrl?: string | null; error?: string; verificationEnvironment?: string; checkedOutCommitSha?: string | null;
+  observedArtifactDigest?: string; jobUrl?: string; buildUrl?: string; buildNumber?: number | null; targetUrl?: string | null; error?: string; verificationEnvironment?: string; checkedOutCommitSha?: string | null;
 }): Promise<{ cdStatus: string }> {
   return apiFetch(`/projects/${projectId}/pipeline/runs/${runId}/deployment`, { method: "POST", body: JSON.stringify(input) });
 }
 export function reportJenkinsDeploymentVerification(projectId: string, runId: string, input: {
   deviceId: string; state: "running" | "passed" | "failed" | "needs_review";
-  environment: string; buildUrl: string; observedCommitSha?: string; deploymentOutcome?: "passed" | "failed"; deploymentCompletedAt?: string;
+  environment: string; buildUrl: string; observedArtifactDigest?: string; observedCommitSha?: string; deploymentOutcome?: "passed" | "failed"; deploymentCompletedAt?: string;
   checks?: Array<{ name: string; passed: boolean; detail?: string }>; verificationError?: string;
 }): Promise<{ verificationStatus: string }> {
   return apiFetch(`/projects/${projectId}/pipeline/runs/${runId}/verification`, { method: "POST", body: JSON.stringify(input) });
@@ -1115,4 +1138,13 @@ export function acceptTeamInvite(token: string): Promise<{ teamId: string; orgId
 
 export function declineTeamInvite(token: string): Promise<void> {
   return apiFetch(`/team-invites/${token}/decline`, { method: "POST" });
+}
+
+export interface JenkinsRepositoryEnrollment {
+  grantId: string; secret: string; repositoryId: number; repo: string; brokerUrl: string; controllerUrl:string;
+}
+export async function authorizeJenkinsRepository(projectId: string, controllerUrl: string): Promise<JenkinsRepositoryEnrollment> {
+  const grant = await apiFetch<Omit<JenkinsRepositoryEnrollment, "brokerUrl">>(`/projects/${projectId}/pipeline/repository-grant`,
+    {method: "POST", body: JSON.stringify({controllerUrl})});
+  return {...grant, brokerUrl: `${API_BASE_URL}/api/jenkins/repository-token`};
 }

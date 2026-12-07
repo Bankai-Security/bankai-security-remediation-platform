@@ -1,4 +1,5 @@
 import { Worker } from "bullmq";
+import { deliverNextPipelineEvidence } from "./lib/jenkins-evidence-delivery.js";
 import { processFixPrJob } from "./jobs/fix-pr.job.js";
 import { processRepoScanJob } from "./jobs/repo-scan.job.js";
 import { processJenkinsRetryJob } from "./jobs/jenkins-retry.job.js";
@@ -37,3 +38,14 @@ const sampleQueueDepth = async () => {
 };
 void sampleQueueDepth();
 setInterval(() => { void sampleQueueDepth(); }, 60_000).unref();
+
+let deliveringEvidence = false;
+const drainEvidence = async () => {
+  if (deliveringEvidence) return;
+  deliveringEvidence = true;
+  try { for (let count=0;count<20;count++) if (!await deliverNextPipelineEvidence()) break; }
+  catch (error) { logger.warn({err:error}, "Evidence delivery worker will retry"); }
+  finally { deliveringEvidence = false; }
+};
+void drainEvidence();
+setInterval(() => { void drainEvidence(); }, 15_000).unref();

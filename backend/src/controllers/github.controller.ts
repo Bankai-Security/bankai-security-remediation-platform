@@ -12,7 +12,7 @@ import { logger } from "../lib/logger.js";
 import { enqueueRepoScan } from "../lib/queue.js";
 import { requireRole } from "../lib/roles.js";
 import { SCAN_SELECT, toPublicScan, type ScanRow } from "../lib/scans.js";
-import { createUserScopedSupabaseClient } from "../lib/supabase.js";
+import { createUserScopedSupabaseClient, supabaseAdmin } from "../lib/supabase.js";
 import { loadGithubCreds } from "../lib/ticketing.js";
 import { displayNameFromUser } from "../lib/user-display.js";
 import type { ConnectGithubFromAccountInput, ConnectGithubInput } from "../schemas/github.schema.js";
@@ -457,6 +457,10 @@ export async function disconnectGithub(req: Request, res: Response): Promise<voi
   requireRole(project.myRole, ["owner", "admin"]);
   const supabase = userScopedClient(req);
 
+  const { error: revokeGrantError } = await supabaseAdmin.from("jenkins_repository_grants")
+    .update({ revoked_at: new Date().toISOString() }).eq("project_id", project.id).is("revoked_at", null);
+  if (revokeGrantError) throw new HttpError(500, "Could not revoke Jenkins repository access.");
+
   const { data: existing } = await supabase
     .from("projects")
     .select("github_repo, github_token_enc, github_webhook_id")
@@ -491,6 +495,7 @@ export async function disconnectGithub(req: Request, res: Response): Promise<voi
   if (error || !data) {
     throw new HttpError(500, "Could not disconnect GitHub.");
   }
+
 
   await recordActivity(supabase, {
     projectId: project.id,

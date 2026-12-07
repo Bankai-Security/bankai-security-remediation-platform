@@ -130,6 +130,22 @@ function PipelineStatus({ ticket, onCancel, onRetry, retrying = false, compact =
     </div>
     {reviewHint && <span className="tickets-pipeline-review-hint">{reviewHint}</span>}
     <StatusDetails message={ticket.ciError} compact={compact} />
+    {ticket.pipeline && <div className="tickets-pipeline-review-hint">
+      <strong>{ticket.pipeline.reason}</strong>
+      {ticket.pipeline.commitSha && <span> · {ticket.pipeline.commitSha.slice(0,12)}</span>}
+      {ticket.pipeline.evidence.map(item => <div key={item.destination}>
+        {item.url ? <a href={item.url} target="_blank" rel="noreferrer">{item.destination} evidence: {item.status}</a> : <span>{item.destination} evidence: {item.status}</span>}
+        {item.error && <span role="status"> · {item.error}</span>}
+      </div>)}
+      {ticket.pipeline.history.length > 0 && <details><summary>Execution history</summary>
+        {ticket.pipeline.history.map(run => <div key={run.runId}>
+          {run.commitSha?.slice(0,12)}{run.superseded ? ' · Superseded' : ' · Current'}
+          {' · CI '}{run.ci}{' · Deployment '}{run.deployment || 'pending'}{' · Verification '}{run.verification || 'pending'}
+          {run.buildUrl && <> · <a href={run.buildUrl} target="_blank" rel="noreferrer">Jenkins build</a></>}
+        </div>)}
+      </details>}
+    </div>}
+
   </div>;
 }
 
@@ -153,21 +169,9 @@ function DeploymentStatus({ ticket, projectId, onCancel, onRetry, retrying = fal
   ticket: Ticket; projectId: string; onCancel?: () => void; onRetry?: () => void; retrying?: boolean; compact?: boolean;
 }) {
   if (ticket.cdStatus === 'not_configured') {
-    let cdEnabled = false;
-    let deploymentJob = '';
-    try {
-      cdEnabled = localStorage.getItem(`bankai-cd-enabled:${projectId}`) === 'true';
-      deploymentJob = localStorage.getItem(`bankai-cd-job:${projectId}`) || '';
-    } catch { /* Treat unavailable local settings as not configured. */ }
-    if (cdEnabled && deploymentJob) {
-      const waitingForCi = ticket.ciStatus !== 'passed';
-      return <span className="tickets-pipeline-status">
-        CD configured · {waitingForCi ? 'waiting for CI to pass' : 'starts after CI passes'}
-        {ticket.cdVerificationStatus !== 'not_configured' && ` · verification ${ticket.cdVerificationStatus}`}
-        {' · '}<Link to={`/workspace/${projectId}/jenkins`}>CD settings</Link>
-      </span>;
-    }
-    if (cdEnabled) return <span className="tickets-pipeline-status"><Link to={`/workspace/${projectId}/jenkins`}>CD setup incomplete · choose a deployment job</Link></span>;
+    if (ticket.pipeline?.deploymentConfigured) return <span className="tickets-pipeline-status">
+      {ticket.ciStatus === 'passed' ? 'Deployment pending - waiting for Bankai Desktop' : 'Deployment waiting for CI'}
+    </span>;
     return <span className="tickets-pipeline-status"><Link to={`/workspace/${projectId}/jenkins`}>CD not configured · Set up</Link></span>;
   }
   const verificationFailureAfterDeploy = ticket.cdStatus === 'passed' && ticket.cdVerificationStatus === 'failed';

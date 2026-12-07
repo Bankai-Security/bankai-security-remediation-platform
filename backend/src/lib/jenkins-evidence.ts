@@ -1,7 +1,5 @@
-import { upsertJenkinsEvidenceComment } from "./github.js";
+import { createHash } from "node:crypto";
 import { logger } from "./logger.js";
-import { recordActivity } from "./activity.js";
-import { loadGithubCreds } from "./ticketing.js";
 import { supabaseAdmin } from "./supabase.js";
 
 const safeText = (value: unknown): string => String(value ?? "—")
@@ -39,20 +37,18 @@ function stateLabel(value: unknown): string {
 /** Publish one short, secret-free evidence comment and keep it current across retries and CD updates. */
 export async function publishJenkinsEvidence(projectId: string, ticketId: string): Promise<void> {
   try {
-    const [{ data: ticket, error: ticketError }, github] = await Promise.all([
-      supabaseAdmin.from("tickets")
-        .select("key,title,severity,github_pr_number,github_pr_state,ci_status")
-        .eq("id", ticketId).eq("project_id", projectId).maybeSingle(),
-      loadGithubCreds(supabaseAdmin, projectId),
-    ]);
+    const {data:ticket,error:ticketError} = await supabaseAdmin.from("tickets")
+      .select("key,title,severity,github_pr_number,github_pr_state,github_fix_commit_sha,ci_status,jira_issue_key")
+      .eq("id",ticketId).eq("project_id",projectId).maybeSingle();
     if (ticketError) throw ticketError;
-    if (!ticket || !github || !ticket.github_pr_number || ticket.github_pr_state !== "open") return;
+    if (!ticket || !ticket.github_pr_number || ticket.github_pr_state !== "open") return;
 
     const { data: runs, error: runsError } = await supabaseAdmin.from("pipeline_runs")
-      .select("created_at,started_at,completed_at,commit_sha,conclusion,jenkins_build_url,html_url,jenkins_build_number,retry_count,deployment_status,deployment_job_url,deployment_build_url,deployment_build_number,deployment_target_url,deployment_started_at,deployment_completed_at,verification_status,verification_environment,verification_commit_sha,verification_build_url,verification_report")
+      .select("id,artifact_digest,artifact_uri,verification_artifact_digest,created_at,started_at,completed_at,commit_sha,conclusion,jenkins_build_url,html_url,jenkins_build_number,retry_count,deployment_status,deployment_job_url,deployment_build_url,deployment_build_number,deployment_target_url,deployment_started_at,deployment_completed_at,verification_status,verification_environment,verification_commit_sha,verification_build_url,verification_report")
       .eq("ticket_id", ticketId).eq("project_id", projectId).order("created_at", { ascending: false }).limit(10);
     if (runsError) throw runsError;
-    const latest = runs?.[0];
+    // Evidence for an earlier revision cannot make the current ticket ready.
+    const latest = runs?.find((run) => run.commit_sha === ticket.github_fix_commit_sha);
     if (!latest || !["passed", "failed", "cancelled", "needs_review"].includes(ticket.ci_status ?? "")) return;
 
     const ciStatus = stateLabel(ticket.ci_status);
@@ -71,13 +67,21 @@ export async function publishJenkinsEvidence(projectId: string, ticketId: string
         ? "Wait for deployment to finish, then review the pull request."
         : latest.deployment_status === "failed" || latest.deployment_status === "needs_review" || latest.verification_status === "failed" || latest.verification_status === "needs_review"
           ? "Review the deployment result and pull request changes; resolve any issue before merging."
-          : "Review the pull request diff and checks, then merge manually if satisfied.";
+          : latest.deployment_status !== "passed" || latest.verification_status !== "passed"
+            ? "Complete deployment and verification for this commit before merging."
+            : latest.verification_commit_sha !== latest.commit_sha
+              ? "The deployed revision does not match this commit. Resolve verification before merging."
+              : !latest.artifact_digest || latest.verification_artifact_digest !== latest.artifact_digest
+                ? "Confirm the deployed artifact digest before merging."
+                : "Review the pull request diff and checks, then merge manually if satisfied.";
 
     const lines = [
       "## Bankai CI/CD evidence",
       "",
       `- **Ticket:** ${safeText(ticket.key)} · ${safeText(ticket.severity)} · ${safeText(ticket.title)}`,
       `- **Commit:** \`${safeText(latest.commit_sha)}\``,
+      `- **Artifact digest:** \`${safeText(latest.artifact_digest)}\``,
+      `- **Observed deployed digest:** \`${safeText(latest.verification_artifact_digest)}\``,
       `- **Jenkins build:** ${ciStatus}${ciLink ? ` · ${ciLink}` : ""}`,
       `- **Build started:** ${formatDate(latest.started_at)}`,
       `- **Build completed:** ${formatDate(latest.completed_at)}`,
@@ -92,9 +96,16 @@ export async function publishJenkinsEvidence(projectId: string, ticketId: string
       "",
       "Bankai does not merge pull requests. Review and merge remain under your control.",
     ];
-    await upsertJenkinsEvidenceComment(github.creds, ticket.github_pr_number, lines.join("\n"));
-    await recordActivity(supabaseAdmin, { projectId, actorId: null, actorLabel: "Bankai GitHub integration", eventType: "pipeline",
-      summary: "updated CI/CD evidence on", linkLabel: `PR #${ticket.github_pr_number}`, linkTo: "tickets" });
+    const states = [latest.conclusion,latest.deployment_status,latest.verification_status];
+    const verified = states.every(state => state === "passed") && !!latest.artifact_digest
+      && latest.verification_artifact_digest === latest.artifact_digest && latest.verification_commit_sha === latest.commit_sha;
+    const conclusion = states.includes("failed") ? "failure" : states.includes("needs_review") ? "action_required" : verified ? "success" : "pending";
+    const payload = {ticketId,pr:ticket.github_pr_number,sha:latest.commit_sha,markdown:lines.join("\n"),conclusion,issueKey:ticket.jira_issue_key};
+    const hash = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+    for (const destination of ticket.jira_issue_key ? ["github","jira"] : ["github"]) {
+      const {error} = await supabaseAdmin.rpc("enqueue_pipeline_evidence", {p_run:latest.id,p_project:projectId,p_destination:destination,p_payload:payload,p_hash:hash});
+      if (error) throw error;
+    }
   } catch (error) {
     logger.warn({ err: error, projectId, ticketId }, "Could not publish Jenkins evidence to the pull request");
   }

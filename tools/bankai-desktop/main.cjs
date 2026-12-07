@@ -1,4 +1,6 @@
-const { ensureFolder, prepareJob } = require('./jenkins-direct.cjs');
+const { ensureManagedRepository } = require('./jenkins-managed.cjs');
+const { getJenkinsBuildCommit } = require('./jenkins-revision.cjs');
+const { prepareJob } = require('./jenkins-direct.cjs');
 const { app, BrowserWindow, WebContentsView, Menu, shell, ipcMain, safeStorage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
@@ -141,7 +143,7 @@ async function getJenkinsJobParameters(credentials, jobUrl) {
 }
 async function getJenkinsArtifact(credentials, buildUrl, artifactPath) {
   const build = validateJenkinsResourceUrl(credentials, buildUrl);
-  if (!/^(?:artifacts\/[A-Za-z0-9._/-]{1,180}|bankai-verification\.json)$/.test(artifactPath) || artifactPath.includes('..')) throw new Error('Choose a valid archived Jenkins artifact.');
+  if (!/^(?:artifacts\/[A-Za-z0-9._/-]{1,180}|bankai-(?:verification|artifact)\.json)$/.test(artifactPath) || artifactPath.includes('..')) throw new Error('Choose a valid archived Jenkins artifact.');
   const artifactUrl = `${build.toString().replace(/\/$/, '')}/artifact/${artifactPath.split('/').map(encodeURIComponent).join('/')}`;
   const response = await jenkinsFetch(credentials, artifactUrl, { headers: { Accept: 'application/octet-stream' } });
   if (response.status === 404) return null;
@@ -281,9 +283,13 @@ async function getJenkinsMultibranchIndexingStatus(credentials, jobUrl, scan = {
   }
   return status;
 }
-async function setupRepositoryPullRequestPipeline(credentials, repo) {
-  const pipeline = await ensureFolder(credentials, repo, jenkinsFetch);
-  const jobs = [...await listJenkinsJobs(credentials, repo), { ...pipeline, supportsPullRequests: true, directPullRequest: true, color: '' }];
+async function setupRepositoryPullRequestPipeline(credentials, enrollment) {
+  const pipeline = await ensureManagedRepository(credentials, enrollment, jenkinsFetch);
+  const indexing = await scanJenkinsMultibranchPipeline(credentials, pipeline.url);
+  const all = await listJenkinsJobs(credentials);
+  const jobs = all.filter(job => job.url.startsWith(pipeline.url) && job.url !== pipeline.url);
+  jobs.push({ ...pipeline, supportsPullRequests: true, directPullRequest: false, color: '' });
+  pipeline.indexing = indexing;
   return { pipeline, jobs };
 }
 async function getJenkinsCheckedOutCommit(credentials, buildUrl) {
@@ -308,25 +314,6 @@ async function getJenkinsCheckedOutCommit(credentials, buildUrl) {
   const revisions = new Set([...output.matchAll(/Checking out Revision\s+([0-9a-f]{40})\b/gi)].map((match) => match[1].toLowerCase()));
   // If a pipeline checks out multiple different revisions, do not guess which one was tested.
   return revisions.size === 1 ? [...revisions][0] : null;
-}
-function getJenkinsBuildCommit(build) {
-  const actions = Array.isArray(build?.actions) ? build.actions : [];
-  // GitHub Branch Source can build a synthetic merge commit for a PR. The
-  // SCMRevisionAction retains the PR's actual source SHA as pullHash; that is
-  // the revision Bankai tracks on the remediation branch. Prefer it over the
-  // checked-out merge SHA and changelog entries (which may be older commits).
-  for (const action of actions) {
-    const revision = action?.revision;
-    const pullHash = revision?.pullHash;
-    if (typeof pullHash === 'string' && /^[0-9a-f]{40}$/i.test(pullHash)) return pullHash.toLowerCase();
-  }
-
-  // For ordinary branch jobs, Jenkins' Git plugin records the exact revision
-  // checked out for the build. Changelog commits are not a substitute: their
-  // first entry can predate the revision the build actually tested.
-  const checkedOut = actions.map((action) => action?.lastBuiltRevision?.SHA1).find((sha) => typeof sha === 'string' && /^[0-9a-f]{40}$/i.test(sha));
-  if (checkedOut) return checkedOut.toLowerCase();
-  return null;
 }
 function getJenkinsBuildParameter(build, name) {
   const actions = Array.isArray(build?.actions) ? build.actions : [];
@@ -410,10 +397,6 @@ async function runJenkinsJob(event, jobUrl, parameters = {}, correlationId) {
       let commitSha = getJenkinsBuildCommit(current);
       if (!commitSha) {
         try { commitSha = await getJenkinsCheckedOutCommit(credentials, current.url || build.url); } catch { /* keep the build result; Bankai will request review if the SHA remains unknown */ }
-      }
-      if (!commitSha) {
-        const changedCommits = [...new Set((current.changeSet?.items || []).map((item) => item.commitId).filter((sha) => typeof sha === 'string' && /^[0-9a-f]{40}$/i.test(sha)).map((sha) => sha.toLowerCase()))];
-        if (changedCommits.length === 1) commitSha = changedCommits[0];
       }
       const targetParameter = current.actions?.flatMap((action) => action.parameters || []).find((item) => /^(deployment_?url|deploy_?url|target_?url)$/i.test(String(item.name || '')) && typeof item.value === 'string');
       let targetUrl = null;
@@ -701,7 +684,7 @@ ipcMain.handle('bankai:jenkins-connect', async (event, input) => {
   const response = await jenkinsFetch(credentials, jenkinsApiUrl(credentials.url, 'api/json?tree=mode,nodeDescription'));
   if (!response.ok) throw new Error(response.status === 401 || response.status === 403 ? 'Jenkins rejected those credentials. Use your username and Jenkins API token.' : `Jenkins connection failed (HTTP ${response.status}).`);
   try { await response.json(); } catch { throw new Error('That address did not return the Jenkins API. Check the server address.'); }
-  const { pipeline, jobs } = await setupRepositoryPullRequestPipeline(credentials, input.repo);
+  const { pipeline, jobs } = await setupRepositoryPullRequestPipeline(credentials, input.enrollment);
   // Persist the connection only after setup succeeds. Otherwise Jenkins can
   // appear connected while the required repository pipeline was never made,
   // and the UI hides the connect form needed to retry setup.
@@ -714,11 +697,11 @@ ipcMain.handle('bankai:jenkins-prepare-direct', async (event, input) => {
   if (!credentials) throw new Error('Connect Jenkins before starting checks.');
   return prepareJob(credentials, input, jenkinsFetch);
 });
-ipcMain.handle('bankai:jenkins-ensure-pipeline', async (event, repo) => {
+ipcMain.handle('bankai:jenkins-ensure-pipeline', async (event, enrollment) => {
   assertBankaiSender(event);
   const credentials = await readJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins first.');
-  const { pipeline, jobs } = await setupRepositoryPullRequestPipeline(credentials, repo);
+  const { pipeline, jobs } = await setupRepositoryPullRequestPipeline(credentials, enrollment);
   return { pipeline, jobs };
 });
 ipcMain.handle('bankai:jenkins-scan-multibranch', async (event, jobUrl) => {

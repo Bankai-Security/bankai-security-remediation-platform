@@ -58,6 +58,7 @@ export interface TicketRow {
   github_pr_number: number | null;
   github_pr_url: string | null;
   github_pr_state: string | null;
+  github_fix_commit_sha?: string | null;
   github_pr_error: string | null;
   github_pr_low_confidence?: boolean;
   ci_status?: string | null;
@@ -116,7 +117,7 @@ export function toPublicTicket(row: TicketRow) {
 }
 
 export const SELECT_TICKET =
-  "id, key, title, service, severity, status, due_date, finding_id, created_at, jira_issue_key, jira_issue_url, jira_sync_error, github_branch_name, github_branch_url, github_branch_error, github_pr_number, github_pr_url, github_pr_state, github_pr_error, github_pr_low_confidence, ci_status, ci_run_url, ci_error, cd_status, cd_run_url, cd_error, cd_target_url, cd_verification_status, cd_verification_environment, cd_verification_error, findings ( external_id )";
+  "id, key, title, service, severity, status, due_date, finding_id, created_at, jira_issue_key, jira_issue_url, jira_sync_error, github_branch_name, github_branch_url, github_branch_error, github_pr_number, github_pr_url, github_pr_state, github_fix_commit_sha, github_pr_error, github_pr_low_confidence, ci_status, ci_run_url, ci_error, cd_status, cd_run_url, cd_error, cd_target_url, cd_verification_status, cd_verification_environment, cd_verification_error, findings ( external_id )";
 
 // Repairs legacy or racing writes that marked a ticket Done before its PR merged.
 export async function repairPrematureDoneTickets(supabase: SupabaseClient, projectId: string): Promise<number> {
