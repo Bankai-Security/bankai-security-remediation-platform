@@ -3,7 +3,6 @@ package security.bankai.jenkins;
 import com.cloudbees.plugins.credentials.CredentialsScope;
 import com.cloudbees.plugins.credentials.common.StandardUsernamePasswordCredentials;
 import com.cloudbees.plugins.credentials.impl.BaseStandardCredentials;
-import com.cloudbees.plugins.credentials.impl.BaseStandardCredentialsDescriptor;
 import hudson.Extension;
 import hudson.util.Secret;
 import java.net.URI;
@@ -89,7 +88,7 @@ public final class RepositoryCredentials extends BaseStandardCredentials impleme
         }
     }
 
-    @Extension public static final class DescriptorImpl extends BaseStandardCredentialsDescriptor {
+    @Extension public static final class DescriptorImpl extends BaseStandardCredentials.BaseStandardCredentialsDescriptor {
         @Override public String getId() { return "bankai-credentials"; }
         @Override public String getDisplayName() { return "Bankai repository access"; }
     }
