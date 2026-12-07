@@ -47,7 +47,7 @@ public final class RepositoryCredentials extends BaseStandardCredentials impleme
 
     public String getBrokerUrl() { return brokerUrl; }
     public String getControllerUrl() { return controllerUrl; }
-    public Secret getEnrollmentSecret() { return null; }
+    public synchronized Secret getEnrollmentSecret() { return null; }
     public synchronized boolean isEnrollmentSecretConfigured() { return enrollmentSecret != null && !enrollmentSecret.getPlainText().isBlank(); }
     public synchronized void setEnrollmentSecret(String value) {
         if (value != null && !value.isBlank()) enrollmentSecret = Secret.fromString(value);
