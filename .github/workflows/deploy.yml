@@ -9,6 +9,8 @@ on:
 jobs:
   jenkins-credentials:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: tools/jenkins-bankai-credentials
@@ -21,6 +23,20 @@ jobs:
           cache: maven
       - run: mvn -version
       - run: mvn -B -ntp verify
+      - name: Publish the installable Bankai Jenkins plugin
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum target/bankai-credentials.hpi > target/bankai-credentials.hpi.sha256
+          if ! gh release view bankai-credentials --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create bankai-credentials --repo "$GITHUB_REPOSITORY" \
+              --title "Bankai Jenkins credentials plugin" \
+              --notes "Automatically maintained installer used by Bankai Desktop when connecting Jenkins." \
+              --prerelease --target "$GITHUB_SHA"
+          fi
+          gh release upload bankai-credentials target/bankai-credentials.hpi target/bankai-credentials.hpi.sha256 \
+            --repo "$GITHUB_REPOSITORY" --clobber
 
   frontend:
     runs-on: ubuntu-latest
@@ -70,3 +86,35 @@ jobs:
         with:
           node-version: 22
       - run: npm test
+
+  desktop-installer:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [jenkins-credentials, desktop]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: tools/bankai-desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tools/bankai-desktop/package-lock.json
+      - run: npm ci
+      - run: npm run package:win
+      - name: Publish updated Bankai Desktop installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if ! gh release view bankai-desktop-v0.1.10 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create bankai-desktop-v0.1.10 --repo "$GITHUB_REPOSITORY" \
+              --title "Bankai Desktop 0.1.10" \
+              --notes "Bankai Desktop with automatic Jenkins credentials plugin installation." \
+              --prerelease --target "$GITHUB_SHA"
+          fi
+          gh release upload bankai-desktop-v0.1.10 ../../release/bankai-desktop/*.exe \
+            --repo "$GITHUB_REPOSITORY" --clobber

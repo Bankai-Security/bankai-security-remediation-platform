@@ -1,0 +1,45 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { ensureBankaiCredentialsPlugin } = require('./jenkins-managed.cjs');
+
+const credentials = {url:'https://jenkins.example',username:'bankai',apiToken:'secret'};
+const response = (status, body = {}) => new Response(JSON.stringify(body), {status,headers:{'Content-Type':'application/json'}});
+
+test('skips download and installation when the Bankai plugin is already active', async () => {
+  let downloads = 0;
+  const fetchJenkins = async (_credentials, url) => response(200, {plugins:url.includes('pluginManager')
+    ? [{shortName:'bankai-credentials',active:true}] : []});
+  await ensureBankaiCredentialsPlugin(credentials, fetchJenkins, async () => { downloads += 1; return Buffer.from(''); });
+  assert.equal(downloads, 0);
+});
+
+test('downloads and dynamically installs the Bankai plugin when Jenkins lacks it', async () => {
+  let active = false;
+  let uploaded;
+  let downloads = 0;
+  const fetchJenkins = async (_credentials, url, options = {}) => {
+    if (url.includes('pluginManager/api')) return response(200, {plugins:active?[{shortName:'bankai-credentials',active:true}]:[]});
+    if (url.endsWith('/crumbIssuer/api/json')) return response(200, {crumbRequestField:'Jenkins-Crumb',crumb:'crumb'});
+    if (url.includes('/uploadPlugin?dynamicLoad=true')) {
+      uploaded = options.body;
+      active = true;
+      return new Response('', {status:200});
+    }
+    throw new Error(`Unexpected Jenkins request ${url}`);
+  };
+  await ensureBankaiCredentialsPlugin(credentials, fetchJenkins, async () => { downloads += 1; return Buffer.from('PK\x03\x04test'); });
+  assert.equal(downloads, 1);
+  assert.ok(uploaded instanceof FormData);
+  assert.equal(uploaded.get('file').name, 'bankai-credentials.hpi');
+});
+
+test('explains the Jenkins administrator permission needed for plugin installation', async () => {
+  const fetchJenkins = async (_credentials, url) => {
+    if (url.includes('pluginManager/api')) return response(200, {plugins:[]});
+    if (url.endsWith('/crumbIssuer/api/json')) return response(200, {crumbRequestField:'Jenkins-Crumb',crumb:'crumb'});
+    if (url.includes('/uploadPlugin?')) return response(403, {});
+    throw new Error(`Unexpected Jenkins request ${url}`);
+  };
+  await assert.rejects(ensureBankaiCredentialsPlugin(credentials, fetchJenkins, async () => Buffer.from('PK\x03\x04test')),
+    /requires Jenkins administrator permission \(Overall\/Administer\)/);
+});
