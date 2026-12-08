@@ -36,13 +36,9 @@ export async function issueRepositoryAppToken(creds: GithubCredentials, permissi
   catch { throw new HttpError(503,"The configured Bankai GitHub App private key is invalid."); }
   const permissionResponse=await request(`/repos/${repository.full_name}/installation`,jwt);
   if(permissionResponse.status===404) {
-    let installUrl:string|null=null;
-    if(env.BANKAI_GITHUB_APP_SLUG) {
-      const url=new URL(`https://github.com/apps/${encodeURIComponent(env.BANKAI_GITHUB_APP_SLUG)}/installations/new/permissions`);
-      url.searchParams.set("suggested_target_id",String(repository.owner.id));
-      url.searchParams.append("repository_ids[]",String(repository.id));
-      installUrl=url.toString();
-    }
+    const installUrl=env.BANKAI_GITHUB_APP_SLUG
+      ? `https://github.com/apps/${encodeURIComponent(env.BANKAI_GITHUB_APP_SLUG)}/installations/new`
+      : null;
     throw new HttpError(409,"GitHub approval is required to let Bankai access this repository.",{
       code:"GITHUB_APP_INSTALLATION_REQUIRED",installUrl,repository:repository.full_name,accountLogin:repository.owner.login,
     });

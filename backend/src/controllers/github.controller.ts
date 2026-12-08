@@ -207,14 +207,12 @@ interface GithubConnectionRow {
   github_webhook_workflow_run_enabled?: boolean;
 }
 
-function checkoutInstallationUrl(_repo: string, repositoryId?: number, accountId?: number): string | null {
+function checkoutInstallationUrl(_repo: string, _repositoryId?: number, _accountId?: number): string | null {
   if (!env.BANKAI_GITHUB_APP_SLUG) return null;
-  const base = `https://github.com/apps/${encodeURIComponent(env.BANKAI_GITHUB_APP_SLUG)}/installations/new`;
-  if (!repositoryId || !accountId) return base;
-  const url = new URL(`${base}/permissions`);
-  url.searchParams.set("suggested_target_id", String(accountId));
-  url.searchParams.append("repository_ids[]", String(repositoryId));
-  return url.toString();
+  // Use GitHub's canonical install route. The optional /permissions deep link
+  // can hard-404 when the browser's active account differs from the target
+  // account, preventing GitHub from presenting its account chooser.
+  return `https://github.com/apps/${encodeURIComponent(env.BANKAI_GITHUB_APP_SLUG)}/installations/new`;
 }
 
 async function checkoutInstallationUrlForRepo(creds: GithubCredentials): Promise<string | null> {
