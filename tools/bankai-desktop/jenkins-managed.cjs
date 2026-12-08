@@ -114,6 +114,12 @@ async function ensureBankaiCredentialsPlugin(credentials, fetchJenkins, getPlugi
   catch (error) { throw error instanceof Error ? error : new Error('Could not download the Bankai Jenkins plugin.'); }
   const form = new FormData();
   form.append('file', new Blob([archive], {type:'application/octet-stream'}), 'bankai-credentials.hpi');
+  // Jenkins 2.580.x parses uploadPlugin's multipart request as an ordered list
+  // and unconditionally reads item 1 as the optional URL field. If only the
+  // file part is sent, Jenkins throws IndexOutOfBoundsException and returns
+  // HTTP 500 before writing the HPI. Keep the empty URL field second, matching
+  // the Advanced > Deploy Plugin form (file first, URL second).
+  form.append('url', '');
   const base = credentials.url.replace(/\/$/,'');
   let crumbs = {};
   const crumbResponse = await fetchJenkins(credentials, `${base}/crumbIssuer/api/json`);

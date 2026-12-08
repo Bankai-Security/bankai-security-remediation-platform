@@ -110,11 +110,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          if ! gh release view bankai-desktop-v0.1.10 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create bankai-desktop-v0.1.10 --repo "$GITHUB_REPOSITORY" \
-              --title "Bankai Desktop 0.1.10" \
+          if ! gh release view bankai-desktop-v0.1.11 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create bankai-desktop-v0.1.11 --repo "$GITHUB_REPOSITORY" \
+              --title "Bankai Desktop 0.1.11" \
               --notes "Bankai Desktop with automatic Jenkins credentials plugin installation." \
               --prerelease --target "$GITHUB_SHA"
           fi
-          gh release upload bankai-desktop-v0.1.10 ../../release/bankai-desktop/*.exe \
+          gh release upload bankai-desktop-v0.1.11 ../../release/bankai-desktop/*.exe \
             --repo "$GITHUB_REPOSITORY" --clobber

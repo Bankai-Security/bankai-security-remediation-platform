@@ -31,6 +31,8 @@ test('uploads the Bankai plugin without dynamic loading and activates it after a
   assert.equal(downloads, 1);
   assert.ok(uploaded instanceof FormData);
   assert.equal(uploaded.get('file').name, 'bankai-credentials.hpi');
+  assert.deepEqual([...uploaded.keys()], ['file', 'url']);
+  assert.equal(uploaded.get('url'), '');
 });
 
 test('explains the Jenkins administrator permission needed for plugin installation', async () => {
