@@ -198,7 +198,11 @@ async function ensureManagedRepository(credentials, input, fetchJenkins, getPlug
   const {owner, repository} = repositoryName(input.repo);
   const xml = pipelineConfigXml(owner, repository)
     .replace(/<description>.*?<\/description>/, `<description>${marker}</description>`)
-    .replace(/<id>bankai-.*?<\/id>/, `<id>${name}</id>`).replace('<repository>'+repository+'</repository>', '<repository>'+repository+'</repository><credentialsId>'+id+'</credentialsId>')
+    .replace(/<id>bankai-.*?<\/id>/, `<id>${name}</id>`)
+    // Bind the branch source to the folder-scoped renewable credential. Do not
+    // append a second credentialsId: Jenkins reads the first one and would
+    // otherwise index anonymously using the template placeholder.
+    .replace('<credentialsId>bankai-repository-checkout</credentialsId>', `<credentialsId>${id}</credentialsId>`)
     // Only same-repository PR heads are eligible remediation inputs.
     .replace(/<org\.jenkinsci\.plugins\.github__branch__source\.ForkPullRequestDiscoveryTrait>.*?<\/org\.jenkinsci\.plugins\.github__branch__source\.ForkPullRequestDiscoveryTrait>/, '');
   const existing = await fetchJenkins(credentials, url + 'config.xml');

@@ -15,7 +15,7 @@ const payloadSchema = z.object({
 async function githubCheck(projectId: string, runId: string, payload: z.infer<typeof payloadSchema>) {
   const github = await loadGithubCreds(supabaseAdmin, projectId);
   if (!github) throw new Error("Reconnect GitHub to publish remediation evidence.");
-  const access = await issueRepositoryAppToken(github.creds, {checks:"write",contents:"read",pull_requests:"read"},undefined,payload.pr);
+  const access = await issueRepositoryAppToken(github.creds, {checks:"write",contents:"read",issues:"write",pull_requests:"read"},undefined,payload.pr);
   const request = async (path: string, init: RequestInit = {}) => {
     const response = await fetch(`https://api.github.com/repos/${access.repository.full_name}${path}`, {
       ...init, redirect:"error",signal:AbortSignal.timeout(15000),
