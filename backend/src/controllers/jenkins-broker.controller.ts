@@ -8,9 +8,9 @@ import { issueRepositoryAppToken } from '../lib/github-app-token.js';
 import { requireRole } from '../lib/roles.js';
 import { HttpError } from '../lib/http-error.js';
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
-// Jenkins Branch Source publishes native commit statuses while indexing and
-// building. Bankai separately publishes detailed Checks API evidence.
-const permissions={contents:'read',pull_requests:'read',checks:'write',statuses:'write'} as const;
+// Bankai publishes the authoritative PR check through Checks API. Jenkins'
+// native Commit Status notifications are disabled on managed sources.
+const permissions={contents:'read',pull_requests:'read',checks:'write'} as const;
 export async function createJenkinsRepositoryGrant(req:Request,res:Response) {
   requireRole(req.project!.myRole,['owner','admin','editor']);
   const parsed=z.object({controllerUrl:z.string().url().max(2048)}).safeParse(req.body);

@@ -61,8 +61,8 @@ deployment credential, or invoke CDK deployment.
 ## GitHub and Datadog activation
 
 Before deployment, create a least-privilege GitHub App with repository metadata
-and contents read access, pull-request read access, commit-status/checks write,
-and Issues write access for evidence comments, and webhook events for pull requests and pushes. Install it only on the
+and contents read access, pull-request read access, Checks write, and Issues
+write access for evidence comments, and webhook events for pull requests and pushes. Install it only on the
 Bankai and Quincy repositories and store the credential as
 `jenkins-github-app`.
 

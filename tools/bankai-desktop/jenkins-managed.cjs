@@ -183,6 +183,70 @@ async function ensureBankaiCredentialsPlugin(credentials, fetchJenkins, getPlugi
   throw new Error('The Bankai plugin was uploaded, but Jenkins has not finished restarting with it active. Keep this page open and retry Jenkins setup shortly.');
 }
 
+async function ensureGitHubChecksPlugin(credentials, fetchJenkins) {
+  const base = credentials.url.replace(/\/$/,'');
+  let plugins = await pluginInventory(credentials, fetchJenkins);
+  if (plugins.some(plugin => plugin.shortName === 'github-checks' && plugin.active)) return;
+
+  if (!plugins.some(plugin => plugin.shortName === 'github-checks')) {
+    const crumbResponse = await fetchJenkins(credentials, `${base}/crumbIssuer/api/json`);
+    const headers = {'Content-Type':'text/xml'};
+    if (crumbResponse.ok) {
+      const crumb = await crumbResponse.json();
+      if (crumb.crumbRequestField && crumb.crumb) headers[crumb.crumbRequestField] = crumb.crumb;
+    } else if (crumbResponse.status !== 404) {
+      throw new Error('Could not prepare GitHub status-notification setup in Jenkins.');
+    }
+    let install;
+    try {
+      install = await fetchJenkins(credentials, `${base}/pluginManager/installNecessaryPlugins`, {
+        method:'POST',headers,body:'<jenkins><install plugin="github-checks" /></jenkins>',
+      });
+    } catch (error) {
+      throw new Error(`Could not ask Jenkins to install the GitHub Checks plugin from its update center: ${error.message}`);
+    }
+    if (!install.ok && ![302,303].includes(install.status)) {
+      throw new Error(`Jenkins returned HTTP ${install.status} while installing the GitHub Checks plugin. Check Jenkins administrator permission and update-center connectivity.`);
+    }
+
+    const installDeadline = Date.now() + 60000;
+    while (Date.now() < installDeadline) {
+      await new Promise(resolve => setTimeout(resolve, 2500));
+      try {
+        plugins = await pluginInventory(credentials, fetchJenkins, {waitMs:5000});
+        if (plugins.some(plugin => plugin.shortName === 'github-checks')) break;
+      } catch (error) {
+        if (!/Jenkins is still restarting or recovering/i.test(error.message)) throw error;
+      }
+    }
+    if (!plugins.some(plugin => plugin.shortName === 'github-checks')) {
+      throw new Error('Jenkins did not install the GitHub Checks plugin. Check Manage Jenkins → Plugins and the configured update center, then retry.');
+    }
+    if (plugins.some(plugin => plugin.shortName === 'github-checks' && plugin.active)) return;
+  }
+
+  // Plugin files can be installed but remain inactive until Jenkins restarts.
+  const crumbResponse = await fetchJenkins(credentials, `${base}/crumbIssuer/api/json`).catch(() => null);
+  const headers = {};
+  if (crumbResponse?.ok) {
+    const crumb = await crumbResponse.json().catch(() => ({}));
+    if (crumb.crumbRequestField && crumb.crumb) headers[crumb.crumbRequestField] = crumb.crumb;
+  }
+  const restart = await fetchJenkins(credentials, `${base}/safeRestart`, {method:'POST',headers});
+  if (!restart.ok && ![302,303,503].includes(restart.status)) {
+    throw new Error(`Jenkins returned HTTP ${restart.status} while restarting to activate GitHub Checks.`);
+  }
+  const deadline = Date.now() + 180000;
+  while (Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 2500));
+    try {
+      plugins = await pluginInventory(credentials, fetchJenkins, {waitMs:5000});
+      if (plugins.some(plugin => plugin.shortName === 'github-checks' && plugin.active)) return;
+    } catch { /* Jenkins is restarting. */ }
+  }
+  throw new Error('GitHub Checks was installed, but Jenkins has not activated it after restart. Wait for Jenkins to finish restarting, then retry setup.');
+}
+
 /** No Script Console access or global credential is needed. Reconciliation only touches our marker. */
 async function ensureManagedRepository(credentials, input, fetchJenkins, getPlugin) {
   validateEnrollment(input);
@@ -191,6 +255,7 @@ async function ensureManagedRepository(credentials, input, fetchJenkins, getPlug
   const installed = new Set(plugins.filter(p => p.active).map(p => p.shortName));
   const missing = ['github-branch-source','workflow-multibranch','cloudbees-folder'].filter(p => !installed.has(p));
   if (missing.length) throw new Error('Jenkins setup requires plugins: ' + missing.join(', ') + '.');
+  await ensureGitHubChecksPlugin(credentials, fetchJenkins);
   const name = `bankai-repository-${input.repositoryId}`;
   const url = pipelineUrl(credentials.url, name);
   const marker = `Bankai managed repository ID ${input.repositoryId}`;
@@ -235,4 +300,4 @@ async function ensureManagedRepository(credentials, input, fetchJenkins, getPlug
   if (!configured.ok) throw new Error('Could not configure authenticated repository discovery.');
   return {name,url,created:!existing.ok};
 }
-module.exports = { ensureManagedRepository, ensureBankaiCredentialsPlugin, downloadBankaiCredentialsPlugin, validateEnrollment };
+module.exports = { ensureManagedRepository, ensureBankaiCredentialsPlugin, ensureGitHubChecksPlugin, downloadBankaiCredentialsPlugin, validateEnrollment };
