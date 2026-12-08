@@ -1,7 +1,7 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
   <parent><groupId>org.jenkins-ci.plugins</groupId><artifactId>plugin</artifactId><version>6.2250.va_d01d559a_209</version><relativePath/></parent>
-  <groupId>security.bankai</groupId><artifactId>bankai-credentials</artifactId><version>0.1.0</version>
+  <groupId>security.bankai</groupId><artifactId>bankai-credentials</artifactId><version>0.1.1</version>
   <packaging>hpi</packaging><name>Bankai repository credentials</name>
   <url>https://github.com/anubhavgpta/bankai-security-remediation-platform</url>
   <licenses><license><name>MIT</name><url>https://opensource.org/licenses/MIT</url></license></licenses>
@@ -9,5 +9,8 @@
   <repositories><repository><id>repo.jenkins-ci.org</id><url>https://repo.jenkins-ci.org/public/</url></repository></repositories>
   <pluginRepositories><pluginRepository><id>repo.jenkins-ci.org</id><url>https://repo.jenkins-ci.org/public/</url></pluginRepository></pluginRepositories>
   <dependencyManagement><dependencies><dependency><groupId>io.jenkins.tools.bom</groupId><artifactId>bom-2.479.x</artifactId><version>4488.v7fe26526366e</version><type>pom</type><scope>import</scope></dependency></dependencies></dependencyManagement>
-  <dependencies><dependency><groupId>org.jenkins-ci.plugins</groupId><artifactId>credentials</artifactId></dependency></dependencies>
+  <dependencies>
+    <dependency><groupId>org.jenkins-ci.plugins</groupId><artifactId>credentials</artifactId></dependency>
+    <dependency><groupId>org.jenkins-ci.plugins</groupId><artifactId>github-branch-source</artifactId></dependency>
+  </dependencies>
 </project>

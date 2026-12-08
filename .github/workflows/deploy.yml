@@ -110,11 +110,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          if ! gh release view bankai-desktop-v0.1.14 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create bankai-desktop-v0.1.14 --repo "$GITHUB_REPOSITORY" \
-              --title "Bankai Desktop 0.1.14" \
-              --notes "Disable duplicate Jenkins GitHub commit-status writes and use Bankai Check Runs for remediation results." \
+          if ! gh release view bankai-desktop-v0.1.15 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create bankai-desktop-v0.1.15 --repo "$GITHUB_REPOSITORY" \
+              --title "Bankai Desktop 0.1.15" \
+              --notes "Use the Bankai Jenkins plugin to suppress duplicate GitHub commit statuses without requiring Jenkins update-center plugin installation." \
               --prerelease --target "$GITHUB_SHA"
           fi
-          gh release upload bankai-desktop-v0.1.14 ../../release/bankai-desktop/*.exe \
+          gh release upload bankai-desktop-v0.1.15 ../../release/bankai-desktop/*.exe \
             --repo "$GITHUB_REPOSITORY" --clobber
