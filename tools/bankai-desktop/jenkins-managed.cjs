@@ -146,11 +146,15 @@ async function ensureBankaiCredentialsPlugin(credentials, fetchJenkins, getPlugi
     // Jenkins may not expose inventory until its plugin manager finishes booting.
   }
   if (state?.active) return;
-  if (!state && uploadError) {
+  if (uploadError) {
     if (/rejected the saved credentials|permission|HTTP 403/i.test(uploadError.message))
       throw new Error('Installing the Bankai Jenkins plugin requires Jenkins administrator permission (Overall/Administer). Connect with an administrator API token.');
-    if (!/HTTP 500/i.test(uploadError.message))
-      throw new Error(`Jenkins could not install the Bankai credentials plugin. ${uploadError.message}`);
+    const loggingId = uploadError.message.match(/Logging ID\s*=\s*([A-Za-z0-9-]+)/i)?.[1];
+    const detail = uploadError.message.slice(0, 900);
+    // A failed upload is not proof that an HPI was installed. Restarting in
+    // this state bounced Jenkins on every retry even when no plugin was written.
+    // Only request a restart after Jenkins has accepted the upload.
+    throw new Error(`Jenkins did not accept the Bankai plugin upload${loggingId ? ` (Logging ID ${loggingId})` : ''}. No restart was requested. ${detail}`);
   }
 
   // Some Jenkins controllers cannot dynamically load plugins. The uploaded
@@ -175,10 +179,6 @@ async function ensureBankaiCredentialsPlugin(credentials, fetchJenkins, getPlugi
       state = await installed();
       if (state?.active) return;
     } catch { /* Jenkins is restarting. */ }
-  }
-  if (uploadError && /HTTP 500/i.test(uploadError.message)) {
-    const loggingId = uploadError.message.match(/Logging ID\s*=\s*([A-Za-z0-9-]+)/i)?.[1];
-    throw new Error(`Jenkins returned HTTP 500 while installing the Bankai plugin and it is still not active after a safe restart. Check Manage Jenkins → System Log for the upload failure${loggingId ? ` (Logging ID ${loggingId})` : ''}, then retry. Check administrator permission and plugin compatibility.`);
   }
   throw new Error('The Bankai plugin was uploaded, but Jenkins has not finished restarting with it active. Keep this page open and retry Jenkins setup shortly.');
 }

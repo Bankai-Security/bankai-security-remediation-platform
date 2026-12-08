@@ -45,3 +45,17 @@ test('explains the Jenkins administrator permission needed for plugin installati
   await assert.rejects(ensureBankaiCredentialsPlugin(credentials, fetchJenkins, async () => Buffer.from('PK\x03\x04test')),
     /requires Jenkins administrator permission \(Overall\/Administer\)/);
 });
+
+test('does not restart Jenkins after a rejected plugin upload and preserves the server detail', async () => {
+  let restartRequested = false;
+  const fetchJenkins = async (_credentials, url) => {
+    if (url.includes('pluginManager/api')) return response(200, {plugins:[]});
+    if (url.endsWith('/crumbIssuer/api/json')) return response(200, {crumbRequestField:'Jenkins-Crumb',crumb:'crumb'});
+    if (url.includes('/uploadPlugin?')) throw new Error('Jenkins returned HTTP 500 for POST /pluginManager/uploadPlugin. Plugin archive rejected. Logging ID = abc-123');
+    if (url.endsWith('/safeRestart')) { restartRequested = true; return new Response('', {status:302}); }
+    throw new Error(`Unexpected Jenkins request ${url}`);
+  };
+  await assert.rejects(ensureBankaiCredentialsPlugin(credentials, fetchJenkins, async () => Buffer.from('PK\x03\x04test')),
+    /did not accept the Bankai plugin upload \(Logging ID abc-123\).*Plugin archive rejected/);
+  assert.equal(restartRequested, false);
+});
