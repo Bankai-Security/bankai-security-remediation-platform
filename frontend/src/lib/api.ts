@@ -1146,5 +1146,9 @@ export interface JenkinsRepositoryEnrollment {
 export async function authorizeJenkinsRepository(projectId: string, controllerUrl: string): Promise<JenkinsRepositoryEnrollment> {
   const grant = await apiFetch<Omit<JenkinsRepositoryEnrollment, "brokerUrl">>(`/projects/${projectId}/pipeline/repository-grant`,
     {method: "POST", body: JSON.stringify({controllerUrl})});
-  return {...grant, brokerUrl: `${API_BASE_URL}/api/jenkins/repository-token`};
+  // The Jenkins plugin runs outside the browser and needs an absolute URL.
+  // Production uses a relative /api path because the frontend proxies it to
+  // the backend; resolve that path against the frontend origin for Desktop.
+  const brokerUrl = new URL("/api/jenkins/repository-token", API_BASE_URL || window.location.origin).toString();
+  return {...grant, brokerUrl};
 }
