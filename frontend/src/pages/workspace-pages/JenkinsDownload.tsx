@@ -242,7 +242,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
               api,
               projectId,
               saved.url!,
-              () => { if (active) setMessage('Waiting for GitHub to approve Bankai repository access. Bankai will continue Jenkins setup automatically after approval.'); },
+              (repo) => { if (active) setMessage(`Waiting for GitHub to approve Bankai access to ${repo}. Bankai will continue Jenkins setup automatically after approval.`); },
               () => active,
             ));
             discovered = setup.jobs;
@@ -307,7 +307,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
         api,
         projectId,
         url,
-        () => setMessage('GitHub approval is required once for this repository. The GitHub approval page has opened; Bankai will continue Jenkins setup automatically when you approve it.'),
+        (repo) => setMessage(`GitHub approval is required once for ${repo}. The approval page for that repository's owner has opened; Bankai will continue Jenkins setup automatically when you approve it.`),
       );
       const result = await api.connectJenkins({ url, username, apiToken, repo: github.repo, enrollment });
       const setup = await getJenkinsCheckoutSetup(projectId);
@@ -505,19 +505,19 @@ async function authorizeRepositoryWithApproval(
   api: NonNullable<Window['bankaiDesktop']>,
   projectId: string,
   controllerUrl: string,
-  onWaiting: () => void,
+  onWaiting: (repository: string) => void,
   isActive: () => boolean = () => true,
 ): Promise<JenkinsRepositoryEnrollment> {
   try {
     return await authorizeJenkinsRepository(projectId, controllerUrl);
   } catch (error) {
-    const details = error instanceof ApiError ? error.details as { code?: string; installUrl?: string | null } | undefined : undefined;
+    const details = error instanceof ApiError ? error.details as { code?: string; installUrl?: string | null; repository?: string } | undefined : undefined;
     if (details?.code !== 'GITHUB_APP_INSTALLATION_REQUIRED') throw error;
     const github = await getGithubConnection(projectId);
     const installUrl = details.installUrl || github.checkoutAppUrl;
     if (!installUrl) throw new Error('Bankai needs GitHub App approval, but its app installation URL is not configured. Contact your Bankai administrator.');
 
-    onWaiting();
+    onWaiting(details.repository || github.repo || 'the connected repository');
     await api.openExternal(installUrl);
     const deadline = Date.now() + 10 * 60 * 1000;
     while (isActive() && Date.now() < deadline) {

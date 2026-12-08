@@ -193,7 +193,7 @@ export async function deleteWebhook(creds: GithubCredentials, hookId: string): P
 // "pull_request" to hooks that were registered back when registerWebhook
 // only requested "push"). Best-effort, same contract as registerWebhook.
 
-export async function verifyConnection(creds: GithubCredentials): Promise<{ defaultBranch: string }> {
+export async function verifyConnection(creds: GithubCredentials): Promise<{ defaultBranch: string; repositoryId?: number; ownerId?: number }> {
   let res: Response;
   try {
     res = await githubFetch(creds, `/repos/${creds.repo}`);
@@ -204,9 +204,13 @@ export async function verifyConnection(creds: GithubCredentials): Promise<{ defa
   if (res.status === 404) throw new GithubApiError(`Repository "${creds.repo}" was not found, or the token lacks access.`, 404);
   if (!res.ok) throw new GithubApiError(`Could not reach GitHub (status ${res.status}).`, res.status);
 
-  const body = (await res.json()) as { default_branch?: string };
+  const body = (await res.json()) as { id?: number; owner?: { id?: number }; default_branch?: string };
   if (!body.default_branch) throw new GithubApiError("Could not determine the repository's default branch.");
-  return { defaultBranch: body.default_branch };
+  return {
+    defaultBranch: body.default_branch,
+    ...(body.id !== undefined ? { repositoryId: body.id } : {}),
+    ...(body.owner?.id !== undefined ? { ownerId: body.owner.id } : {}),
+  };
 }
 
 // Slugifies a finding title into a short, branch-name-safe segment.

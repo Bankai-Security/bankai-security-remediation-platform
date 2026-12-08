@@ -207,19 +207,30 @@ interface GithubConnectionRow {
   github_webhook_workflow_run_enabled?: boolean;
 }
 
-function checkoutInstallationUrl(_repo: string): string | null {
+function checkoutInstallationUrl(_repo: string, repositoryId?: number, accountId?: number): string | null {
   if (!env.BANKAI_GITHUB_APP_SLUG) return null;
-  // Let GitHub's installation UI select the account and repository. The
-  // target_id parameter must be a numeric GitHub account ID, not the owner
-  // login; guessing it from owner/repo produced broken install links.
-  return `https://github.com/apps/${encodeURIComponent(env.BANKAI_GITHUB_APP_SLUG)}/installations/new`;
+  const base = `https://github.com/apps/${encodeURIComponent(env.BANKAI_GITHUB_APP_SLUG)}/installations/new`;
+  if (!repositoryId || !accountId) return base;
+  const url = new URL(`${base}/permissions`);
+  url.searchParams.set("suggested_target_id", String(accountId));
+  url.searchParams.append("repository_ids[]", String(repositoryId));
+  return url.toString();
 }
 
-function toPublicConnection(row: GithubConnectionRow, projectId: string) {
+async function checkoutInstallationUrlForRepo(creds: GithubCredentials): Promise<string | null> {
+  try {
+    const verified = await verifyConnection(creds);
+    return checkoutInstallationUrl(creds.repo, verified.repositoryId, verified.ownerId);
+  } catch {
+    return checkoutInstallationUrl(creds.repo);
+  }
+}
+
+function toPublicConnection(row: GithubConnectionRow, projectId: string, installUrl = row.github_repo ? checkoutInstallationUrl(row.github_repo) : null) {
   return {
     connected: row.github_connected_at !== null,
     repo: row.github_repo,
-    checkoutAppUrl: row.github_repo ? checkoutInstallationUrl(row.github_repo) : null,
+    checkoutAppUrl: installUrl,
     defaultBranch: row.github_default_branch,
     connectedAt: row.github_connected_at,
     webhookRegistered: row.github_webhook_registered_at !== null,
@@ -246,7 +257,9 @@ export async function getGithubStatus(req: Request, res: Response): Promise<void
     throw new HttpError(500, "Could not load this project's GitHub connection.");
   }
 
-  res.status(200).json(toPublicConnection(data as GithubConnectionRow, req.project!.id));
+  const github = data.github_repo ? await loadGithubCreds(supabase, req.project!.id) : null;
+  const installUrl = github ? await checkoutInstallationUrlForRepo(github.creds) : null;
+  res.status(200).json(toPublicConnection(data as GithubConnectionRow, req.project!.id, installUrl));
 }
 
 // The verify -> best-effort webhook register -> persist -> activity-log
@@ -268,9 +281,11 @@ async function persistGithubConnection(input: {
 
   let defaultBranch: string;
   let initialHeadSha: string;
+  let checkoutAppUrl: string | null = checkoutInstallationUrl(repo);
   try {
     const verified = await verifyConnection({ repo, token });
     defaultBranch = baseBranch || verified.defaultBranch;
+    checkoutAppUrl = checkoutInstallationUrl(repo, verified.repositoryId, verified.ownerId);
     initialHeadSha = await getBranchHeadSha({ repo, token }, defaultBranch);
   } catch (err) {
     if (err instanceof GithubApiError) {
@@ -383,7 +398,7 @@ async function persistGithubConnection(input: {
   });
 
   return {
-    connection: toPublicConnection(data as GithubConnectionRow, projectId),
+    connection: toPublicConnection(data as GithubConnectionRow, projectId, checkoutAppUrl),
     // Shown once, like the PAT itself — never re-displayed after this
     // response (github_webhook_secret_enc only ever leaves this process
     // encrypted from here on). Only relevant when auto-registration failed
@@ -591,8 +606,9 @@ export async function getJenkinsCheckoutSetupStatus(req: Request, res: Response)
   const github = await loadGithubCreds(userScopedClient(req), req.project!.id);
   if (!github) throw new HttpError(422, "Connect a GitHub repository before setting up Jenkins.");
   const pipeline = await inspectDefaultBranchJenkinsfile(github.creds, github.defaultBranch);
+  const checkoutAppUrl = await checkoutInstallationUrlForRepo(github.creds);
   res.set("Cache-Control", "no-store").json({repo:github.creds.repo,defaultBranch:github.defaultBranch,
-    checkoutAppUrl:checkoutInstallationUrl(github.creds.repo), appConfigured:Boolean(env.BANKAI_GITHUB_APP_ID&&env.BANKAI_GITHUB_APP_PRIVATE_KEY&&env.BANKAI_GITHUB_APP_SLUG),
+    checkoutAppUrl, appConfigured:Boolean(env.BANKAI_GITHUB_APP_ID&&env.BANKAI_GITHUB_APP_PRIVATE_KEY&&env.BANKAI_GITHUB_APP_SLUG),
     jenkinsfileReady:pipeline.ready,jenkinsfileMessage:pipeline.message});
 }
 

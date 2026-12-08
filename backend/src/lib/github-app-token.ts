@@ -14,7 +14,12 @@ export async function issueRepositoryAppToken(creds: GithubCredentials, permissi
   const response = await request(`/repos/${creds.repo}`, creds.token);
   if ([401, 403, 404].includes(response.status)) throw new HttpError(409, "Reconnect GitHub and authorize this repository for Bankai.");
   if (!response.ok) throw new HttpError(503, "GitHub repository access is temporarily unavailable.");
-  const repository = z.object({id:z.number().int().positive(), full_name:z.string(), default_branch:z.string()}).parse(await response.json());
+  const repository = z.object({
+    id:z.number().int().positive(),
+    full_name:z.string(),
+    default_branch:z.string(),
+    owner:z.object({id:z.number().int().positive(),login:z.string().min(1)}),
+  }).parse(await response.json());
   if(expectedRepositoryId!==undefined && repository.id!==expectedRepositoryId) throw new HttpError(403,"This GitHub connection now points to a different repository. Reconnect Jenkins for the selected repository.");
   if(pullRequestNumber!==undefined) {
     const pr=await getPullRequest(creds,pullRequestNumber);
@@ -31,11 +36,15 @@ export async function issueRepositoryAppToken(creds: GithubCredentials, permissi
   catch { throw new HttpError(503,"The configured Bankai GitHub App private key is invalid."); }
   const permissionResponse=await request(`/repos/${repository.full_name}/installation`,jwt);
   if(permissionResponse.status===404) {
-    const installUrl=env.BANKAI_GITHUB_APP_SLUG
-      ? `https://github.com/apps/${encodeURIComponent(env.BANKAI_GITHUB_APP_SLUG)}/installations/new`
-      : null;
+    let installUrl:string|null=null;
+    if(env.BANKAI_GITHUB_APP_SLUG) {
+      const url=new URL(`https://github.com/apps/${encodeURIComponent(env.BANKAI_GITHUB_APP_SLUG)}/installations/new/permissions`);
+      url.searchParams.set("suggested_target_id",String(repository.owner.id));
+      url.searchParams.append("repository_ids[]",String(repository.id));
+      installUrl=url.toString();
+    }
     throw new HttpError(409,"GitHub approval is required to let Bankai access this repository.",{
-      code:"GITHUB_APP_INSTALLATION_REQUIRED",installUrl,repository:repository.full_name,
+      code:"GITHUB_APP_INSTALLATION_REQUIRED",installUrl,repository:repository.full_name,accountLogin:repository.owner.login,
     });
   }
   if(!permissionResponse.ok)throw new HttpError(503,"GitHub could not verify the Bankai App installation.");
