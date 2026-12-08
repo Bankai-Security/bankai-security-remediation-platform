@@ -106,7 +106,7 @@ async function jenkinsFetch(credentials, url, options = {}) {
       } catch { /* Jenkins may not return a readable error body. */ }
       throw new Error(`Jenkins returned HTTP ${response.status} for ${method} ${target.pathname}.${detail ? ` ${detail}` : ' Check the Jenkins controller log for this request.'}`);
     }
-    if (response.status === 401 || response.status === 403) throw new Error('Jenkins rejected the saved credentials or permissions. Reconnect with a valid Jenkins API token.');
+    if (response.status === 401 || response.status === 403) throw new Error(`Jenkins rejected the saved credentials or permissions (HTTP ${response.status}). Reconnect with a valid Jenkins API token.`);
     return response;
   }
   throw new Error('Jenkins is temporarily unavailable. Check the server, then retry from Bankai.');

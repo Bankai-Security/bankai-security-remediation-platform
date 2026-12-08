@@ -38,11 +38,71 @@ async function downloadBankaiCredentialsPlugin() {
   return archive;
 }
 
-async function pluginInventory(credentials, fetchJenkins) {
-  const response = await fetchJenkins(credentials, credentials.url.replace(/\/$/,'') + '/pluginManager/api/json?tree=plugins[shortName,active,version]');
-  if (!response.ok) throw new Error('Jenkins must allow Bankai to inspect installed plugins.');
-  const body = await response.json();
-  return Array.isArray(body.plugins) ? body.plugins : [];
+async function pluginInventory(credentials, fetchJenkins, { waitMs = 180000 } = {}) {
+  const base = credentials.url.replace(/\/$/,'');
+  const inventoryUrl = base + '/pluginManager/api/json?tree=plugins[shortName,active,version]';
+  const deadline = Date.now() + waitMs;
+  let sawRestart = false;
+  let delayMs = 1500;
+  let lastError;
+
+  // A prior connection attempt may have already asked Jenkins to restart to
+  // activate the plugin. The controller returns 503 during shutdown/startup;
+  // wait for it to become healthy before interpreting later auth responses.
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetchJenkins(credentials, inventoryUrl);
+      if (response.ok) {
+        const body = await response.json();
+        return Array.isArray(body.plugins) ? body.plugins : [];
+      }
+      if ([502, 503, 504].includes(response.status)) {
+        sawRestart = true;
+        lastError = new Error(`Jenkins returned HTTP ${response.status} while restarting.`);
+      } else if ([401, 403].includes(response.status)) {
+        if (sawRestart) {
+          try {
+            const health = await fetchJenkins(credentials, base + '/api/json?tree=mode');
+            if (health.ok) throw new Error('Jenkins is online, but this account cannot inspect plugins. Connect Jenkins with an administrator API token that has Overall/Read and Overall/Administer permissions.');
+          } catch (healthError) {
+            if (/Overall\/(?:Read|Administer)/.test(healthError.message)) throw healthError;
+            if (!/(?:HTTP 502|HTTP 503|HTTP 504|unreachable|timed out|timeout|fetch failed)/i.test(healthError.message)) throw healthError;
+          }
+        } else {
+          throw new Error('Jenkins rejected the saved credentials or permissions while reading its plugins. Reconnect with a valid API token that can administer Jenkins.');
+        }
+        sawRestart = true;
+        lastError = new Error(`Jenkins returned HTTP ${response.status} while recovering from a restart.`);
+      } else {
+        throw new Error(`Jenkins must allow Bankai to inspect installed plugins (HTTP ${response.status}).`);
+      }
+    } catch (error) {
+      if (/Overall\/(?:Read|Administer)/.test(error.message)) throw error;
+      if (/(?:HTTP 401|HTTP 403)/i.test(error.message)) {
+        if (!sawRestart) throw error;
+        try {
+          const health = await fetchJenkins(credentials, base + '/api/json?tree=mode');
+          if (health.ok) throw new Error('Jenkins is online, but this account cannot inspect plugins. Connect Jenkins with an administrator API token that has Overall/Read and Overall/Administer permissions.');
+          lastError = new Error(`Jenkins returned HTTP ${health.status} while recovering from a restart.`);
+        } catch (healthError) {
+          if (/Overall\/(?:Read|Administer)/.test(healthError.message)) throw healthError;
+          if (!/(?:HTTP 500|HTTP 502|HTTP 503|HTTP 504|unreachable|timed out|timeout|ECONNRESET|fetch failed)/i.test(healthError.message)) throw healthError;
+          lastError = healthError;
+        }
+        sawRestart = true;
+        await new Promise(resolve => setTimeout(resolve, Math.min(delayMs, Math.max(0, deadline - Date.now()))));
+        delayMs = Math.min(delayMs + 1000, 5000);
+        continue;
+      }
+      if (!/(?:HTTP 500|HTTP 502|HTTP 503|HTTP 504|unreachable|timed out|timeout|ECONNRESET|fetch failed)/i.test(error.message)) throw error;
+      sawRestart = true;
+      lastError = error;
+    }
+    await new Promise(resolve => setTimeout(resolve, Math.min(delayMs, Math.max(0, deadline - Date.now()))));
+    delayMs = Math.min(delayMs + 1000, 5000);
+  }
+  if (sawRestart) throw new Error(`Jenkins is still restarting or recovering. Bankai waited ${waitMs >= 60000 ? 'up to 3 minutes' : 'briefly'}; no pipeline setup was run during the outage. Wait for the Jenkins login page to return, then retry setup.`);
+  throw lastError || new Error('Jenkins must allow Bankai to inspect installed plugins.');
 }
 
 async function ensureBankaiCredentialsPlugin(credentials, fetchJenkins, getPlugin = downloadBankaiCredentialsPlugin) {
@@ -72,10 +132,13 @@ async function ensureBankaiCredentialsPlugin(credentials, fetchJenkins, getPlugi
     if (!upload.ok && ![302,303].includes(upload.status)) throw new Error(`Jenkins returned HTTP ${upload.status} while installing the Bankai plugin.`);
   } catch (error) { uploadError = error; }
 
-  const installed = async () => (await pluginInventory(credentials, fetchJenkins))
+  const installed = async () => (await pluginInventory(credentials, fetchJenkins, {waitMs:5000}))
     .find(plugin => plugin.shortName === 'bankai-credentials');
   let state;
-  try { state = await installed(); } catch { /* A restart can briefly take Jenkins offline. */ }
+  try { state = await installed(); } catch (error) {
+    if (/Jenkins is still restarting or recovering/i.test(error.message)) throw error;
+    // Jenkins may not expose inventory until its plugin manager finishes booting.
+  }
   if (state?.active) return;
   if (!state && uploadError) {
     if (/rejected the saved credentials|permission|HTTP 403/i.test(uploadError.message))
