@@ -6,6 +6,7 @@ import { discoverRemediationJob } from "../lib/jenkins-pr-discovery";
 
 function recoveryMessage(reason: unknown): string {
   const message = reason instanceof Error ? reason.message : String(reason ?? "");
+  if (/still restarting or recovering|Jenkins is restarting|safe restart/i.test(message)) return "Jenkins is restarting. Wait for its login page to return; Bankai will retry pipeline setup automatically.";
   if (/404|not found|deleted/i.test(message)) return "The selected Jenkins job was not found. Refresh the job list on the Bankai Jenkins page, choose an available job, then review this pull request.";
   if (/401|403|credential|permission|authentication/i.test(message)) return "Jenkins rejected the saved credentials or permissions. Reconnect on the Bankai Jenkins page, then check the Jenkins build before retrying.";
   if (/429|rate.?limit/i.test(message)) return "Jenkins is rate limiting requests. Wait briefly, refresh the Jenkins connection, and check the job before retrying.";
@@ -87,7 +88,17 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
         const github = await getGithubConnection(projectId);
         if (!github.connected || !github.repo) return;
         if (!folder || folder.repo !== github.repo || folder.server !== connection.url) {
-          folder = {repo: github.repo, server: connection.url, url: (await desktop.ensureJenkinsPipeline(await authorizeJenkinsRepository(projectId, connection.url!))).pipeline.url};
+          try {
+            const enrollment = await authorizeJenkinsRepository(projectId, connection.url!);
+            const setup = await desktop.ensureJenkinsPipeline(enrollment);
+            folder = {repo: github.repo, server: connection.url, url: setup.pipeline.url};
+          } catch (reason) {
+            // Do not leave remediation executions looking queued when Jenkins
+            // has no managed pipeline yet. The backend marks them setup-blocked
+            // and automatically requeues them after a later successful setup.
+            if (!stopped) await reportJenkinsSetupFailure(projectId, recoveryMessage(reason)).catch(() => undefined);
+            return;
+          }
         }
         const scope = folder.url;
         deploymentConfiguration = (await getJenkinsDeploymentSettings(projectId)).configuration;
