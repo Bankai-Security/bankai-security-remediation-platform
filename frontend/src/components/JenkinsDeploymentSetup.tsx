@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { getJenkinsDeploymentSettings, saveJenkinsDeploymentSettings, recordJenkinsAuditAction } from "../lib/api";
+import { isJobNestedUnder } from "../lib/jenkins-job-matching";
 
-type JenkinsJob = { name: string; url: string; color: string; supportsPullRequests?: boolean };
+type JenkinsJob = { name: string; url: string; color: string; supportsPullRequests?: boolean; isMultibranch?: boolean };
 type JenkinsParameter = { name: string; type: string; description: string; defaultValue: string; choices: string[] };
 type JenkinsParametersResult = { supported: boolean; reason: string | null; parameters: JenkinsParameter[] };
 
@@ -16,15 +17,30 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const inspectionId = useRef(0);
-  const deployableJobs = jobs.filter((job) => !job.supportsPullRequests);
+  // A Bankai managed multibranch root is a valid selection: the worker resolves
+  // the exact remediation branch child before submitting the deployment.
+  const deployableJobs = jobs.filter((job) => job.isMultibranch || !job.supportsPullRequests);
+
+  const parameterInspectionUrl = (url: string) => {
+    const selected = jobs.find((job) => job.url === url);
+    if (!selected?.isMultibranch) return url;
+    const children = jobs.filter((job) => !job.isMultibranch && isJobNestedUnder(url, job.url));
+    return children.find((job) => !job.supportsPullRequests)?.url ?? children[0]?.url ?? null;
+  };
 
   const inspectJob = async (url: string, persisted?: Record<string, string>) => {
     const requestId = ++inspectionId.current;
     const api = window.bankaiDesktop;
     if (!api || !url) { setDefinitions(null); setValues({}); setBusy(false); setError(null); return; }
+    const inspectionUrl = parameterInspectionUrl(url);
+    if (!inspectionUrl) {
+      setDefinitions(null); setValues({}); setBusy(false);
+      setError("Jenkins has not indexed a branch yet. Scan the managed multibranch pipeline, then refresh this page.");
+      return;
+    }
     setBusy(true); setError(null);
     try {
-      const result = await api.getJenkinsJobParameters(url);
+      const result = await api.getJenkinsJobParameters(inspectionUrl);
       if (requestId !== inspectionId.current) return;
       setDefinitions(result);
       const key = `bankai-cd-parameters:${projectId}:${url}`;
@@ -63,9 +79,10 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
     }
   // Job discovery is refreshed on page open; the selected job value is loaded once for this project.
     return () => { active = false; };
-  }, [projectId]);
+  }, [projectId, jobs]);
 
   const saveConfiguration = async () => {
+    if (enabled && !jobUrl) { setError("Choose a Jenkins deployment job or the managed multibranch pipeline before enabling deployment."); return; }
     setBusy(true); setError(null); setSaved(false);
     try {
       await saveJenkinsDeploymentSettings(projectId, {enabled, verificationEnabled: verifyAfterDeploy,
@@ -95,7 +112,7 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
   return (
     <section className="jenkinsfile-setup jenkins-deployment-setup" aria-label="Optional Jenkins deployment">
       <div className="jenkinsfile-setup-heading"><div><span className="jenkinsfile-setup-eyebrow">Optional CD</span><h2>Deployment job</h2></div></div>
-      <p className="jenkins-download-note">Choose a Jenkins deployment job or a representative branch job from its multibranch pipeline. For each remediation, Bankai automatically selects the job for that remediation branch and passes its exact commit in <code>BANKAI_COMMIT_SHA</code>. Configure the Jenkinsfile to check out and deploy that commit. Bankai starts deployment only after the PR build passes. Keep Bankai Desktop open.</p>
+      <p className="jenkins-download-note">Choose a deployment job or the Bankai managed multibranch pipeline. Bankai resolves the remediation branch child and starts it only after CI passes, passing the exact commit and immutable artifact. The branch Jenkinsfile must declare Bankai deployment parameters and deploy that artifact. Keep Bankai Desktop open.</p>
       <label className="jenkins-deployment-enable"><input type="checkbox" checked={enabled} onChange={(event) => setChoice(event.target.checked)} /> Enable automatic deployment after passing checks</label>
       {enabled && <div className="jenkins-deployment-options">
         <label className="jenkins-deployment-enable"><input type="checkbox" checked={verifyAfterDeploy} onChange={(event) => {
@@ -112,7 +129,7 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
           {deployableJobs.map((job) => <option key={job.url} value={job.url}>{job.name}</option>)}
         </select></div>
         {busy && <p className="jenkins-download-note">Checking the job’s parameters…</p>}
-        {definitions?.supported && !definitions.parameters.some((parameter) => parameter.name === "BANKAI_COMMIT_SHA") && <p className="jenkins-browser-error" role="alert">This job cannot receive the remediation commit. Add a string parameter named BANKAI_COMMIT_SHA and configure the job to check out that SHA before enabling deployment.</p>}
+        {definitions?.supported && ["BANKAI_COMMIT_SHA", "BANKAI_ARTIFACT_URI", "BANKAI_ARTIFACT_DIGEST", "BANKAI_RUN_ID", "BANKAI_ENVIRONMENT"].filter((name) => !definitions.parameters.some((parameter) => parameter.name === name)).length > 0 && <p className="jenkins-browser-error" role="alert">The deployment branch Jenkinsfile must declare these string parameters before Bankai can use it: {["BANKAI_COMMIT_SHA", "BANKAI_ARTIFACT_URI", "BANKAI_ARTIFACT_DIGEST", "BANKAI_RUN_ID", "BANKAI_ENVIRONMENT"].filter((name) => !definitions.parameters.some((parameter) => parameter.name === name)).join(", ")}.</p>}
         {definitions?.supported && definitions.parameters.length === 0 && <p className="jenkins-download-note">No parameters are required. The deployment destination and credentials remain configured in Jenkins.</p>}
         {definitions?.supported && definitions.parameters.filter((parameter) => parameter.name !== "BANKAI_COMMIT_SHA").map((parameter) => (
           <div className="jenkins-deployment-parameter" key={parameter.name}>
@@ -128,7 +145,8 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
         ))}
         {definitions && !definitions.supported && <p className="jenkins-browser-error" role="alert">{definitions.reason}</p>}
         {error && <p className="jenkins-browser-error" role="alert">{error}</p>}
-        {definitions?.supported && definitions.parameters.some((parameter) => parameter.name === "BANKAI_COMMIT_SHA") && <p className="jenkins-download-note">Bankai supplies the exact remediation PR commit to this parameter automatically. The Jenkins build must check out and deploy that SHA; a successful build on main is rejected.</p>}
+        {definitions?.supported && ["BANKAI_COMMIT_SHA", "BANKAI_ARTIFACT_URI", "BANKAI_ARTIFACT_DIGEST", "BANKAI_RUN_ID", "BANKAI_ENVIRONMENT"].every((name) => definitions.parameters.some((parameter) => parameter.name === name)) && <p className="jenkins-download-note">Bankai supplies the exact PR commit, immutable artifact digest, execution ID, and environment. The Jenkinsfile must deploy the supplied artifact and archive <code>bankai-verification.json</code> when verification is enabled.</p>}
+        {enabled && <p className="jenkins-download-note">CI must archive <code>bankai-artifact.json</code> with the exact commit SHA and immutable OCI image digest/URI. A source-only build such as Maven tests does not create a deployable artifact; Jenkins must build and publish the image before CD can start.</p>}
         {enabled && !jobUrl && <p className="jenkins-download-note">CD is not configured yet. Select a deployment job to enable it.</p>}
         {enabled && jobUrl && definitions?.supported && <p className="jenkins-download-note">Save these settings for all Desktop sessions. Store deployment credentials in Jenkins.</p>}
       </div>}

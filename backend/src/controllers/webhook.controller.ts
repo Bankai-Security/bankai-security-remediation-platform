@@ -3,6 +3,7 @@ import type { Request, Response } from "express";
 import { decrypt } from "../lib/crypto.js";
 import { enqueueRepoScan } from "../lib/queue.js";
 import { getPullRequest, upsertHostedCiEvidenceComment } from "../lib/github.js";
+import { issueRepositoryAppCredentials } from "../lib/github-app-token.js";
 import { logger } from "../lib/logger.js";
 import { supabaseAdmin } from "../lib/supabase.js";
 import {
@@ -473,7 +474,10 @@ async function handleWorkflowRunEvent(projectId: string, project: WebhookProject
       "",
       "Review the result and pull request changes before merging. Bankai does not merge pull requests.",
     ].join("\n");
-    try { await upsertHostedCiEvidenceComment(github.creds, prNumber, markdown); }
+    try {
+      const appAccess = await issueRepositoryAppCredentials(github.creds, undefined, prNumber);
+      await upsertHostedCiEvidenceComment(appAccess.creds, prNumber, markdown, appAccess.authorLogin);
+    }
     catch (err) { logger.warn({ err, projectId, prNumber, githubRunId: run.id }, "Could not publish hosted CI evidence to the pull request"); }
   }
 

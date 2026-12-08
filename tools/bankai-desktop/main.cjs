@@ -288,7 +288,7 @@ async function setupRepositoryPullRequestPipeline(credentials, enrollment) {
   const indexing = await scanJenkinsMultibranchPipeline(credentials, pipeline.url);
   const all = await listJenkinsJobs(credentials);
   const jobs = all.filter(job => job.url.startsWith(pipeline.url) && job.url !== pipeline.url);
-  jobs.push({ ...pipeline, supportsPullRequests: true, directPullRequest: false, color: '' });
+  jobs.push({ ...pipeline, supportsPullRequests: true, isMultibranch: true, directPullRequest: false, color: '' });
   pipeline.indexing = indexing;
   return { pipeline, jobs };
 }
@@ -403,7 +403,7 @@ async function runJenkinsJob(event, jobUrl, parameters = {}, correlationId) {
       if (targetParameter) {
         try { const parsedTarget = new URL(targetParameter.value); if (parsedTarget.protocol === 'https:' && !parsedTarget.username && !parsedTarget.password) { parsedTarget.search = ''; parsedTarget.hash = ''; targetUrl = parsedTarget.toString(); } } catch { /* omit Jenkins values that are not safe public URLs */ }
       }
-      const result = { state, buildUrl: current.url || build.url, number: current.number, timestamp: current.timestamp || null, durationMs: current.duration || null, commitSha, bankaiCommitSha: getJenkinsBuildParameter(current, 'BANKAI_COMMIT_SHA'), targetUrl, jobUrl, correlationId: runCorrelationId };
+      const result = { state, buildUrl: current.url || build.url, number: current.number, timestamp: current.timestamp || null, durationMs: current.duration || null, commitSha, bankaiCommitSha: getJenkinsBuildParameter(current, 'BANKAI_COMMIT_SHA'), bankaiArtifactDigest: getJenkinsBuildParameter(current, 'BANKAI_ARTIFACT_DIGEST'), targetUrl, jobUrl, correlationId: runCorrelationId };
       progress(event, result);
       return result;
     }
@@ -446,7 +446,8 @@ async function resumeJenkinsJob(event, jobUrl, existingBuildUrl) {
         if (changedCommits.length === 1) commitSha = changedCommits[0];
       }
       const result = { state, buildUrl: current.url || build.url, number: current.number ?? build.number, timestamp: current.timestamp || null,
-        durationMs: current.duration || null, commitSha, bankaiCommitSha: getJenkinsBuildParameter(current, 'BANKAI_COMMIT_SHA'), jobUrl };
+        durationMs: current.duration || null, commitSha, bankaiCommitSha: getJenkinsBuildParameter(current, 'BANKAI_COMMIT_SHA'),
+        bankaiArtifactDigest: getJenkinsBuildParameter(current, 'BANKAI_ARTIFACT_DIGEST'), jobUrl };
       progress(event, result);
       return result;
     }

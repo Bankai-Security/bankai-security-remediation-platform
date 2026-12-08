@@ -47,11 +47,21 @@ export async function issueRepositoryAppToken(creds: GithubCredentials, permissi
   const installation=z.object({id:z.number().int().positive()}).parse(await permissionResponse.json());
   const issued=await request(`/app/installations/${installation.id}/access_tokens`,jwt,
     {method:"POST",body:JSON.stringify({repository_ids:[repository.id],permissions})});
-  if(issued.status===403||issued.status===422)throw new HttpError(409,
-    "The Bankai GitHub App installation is missing permissions required for Jenkins. Enable Contents: read, Pull requests: read, and Checks: write in the GitHub App settings, then approve the permission update for this repository and retry.");
+  if(issued.status===403||issued.status===422) {
+    const labels:Record<string,string>={contents:"Contents",pull_requests:"Pull requests",checks:"Checks",statuses:"Commit statuses",issues:"Issues"};
+    const requested=Object.entries(permissions).map(([key,value])=>`${labels[key]??key}: ${value}`).join(", ");
+    throw new HttpError(409,`The Bankai GitHub App installation does not grant the requested repository permissions (${requested}). Update the GitHub App settings, approve the permission update for this repository, then retry.`);
+  }
   if(issued.status===404)throw new HttpError(409,
     "GitHub found the Bankai App but could not access this repository through its installation. Update the installation to include this repository, then retry.");
   if(!issued.ok)throw new HttpError(503,"GitHub could not issue a repository access token.");
   const result=z.object({token:z.string().min(1),expires_at:z.string().datetime()}).parse(await issued.json());
   return {repository,token:result.token,expiresAt:result.expires_at};
+}
+
+/** Issue a repo-scoped App token for GitHub comments; OAuth tokens are not used for evidence writes. */
+export async function issueRepositoryAppCredentials(creds: GithubCredentials, expectedRepositoryId?: number, pullRequestNumber?: number) {
+  if(!env.BANKAI_GITHUB_APP_SLUG) throw new HttpError(503,"Configure BANKAI_GITHUB_APP_SLUG to reconcile Bankai evidence comments.");
+  const access=await issueRepositoryAppToken(creds,{contents:"read",issues:"write",pull_requests:"read"},expectedRepositoryId,pullRequestNumber);
+  return {repository:access.repository,creds:{repo:access.repository.full_name,token:access.token},authorLogin:`${env.BANKAI_GITHUB_APP_SLUG}[bot]`};
 }

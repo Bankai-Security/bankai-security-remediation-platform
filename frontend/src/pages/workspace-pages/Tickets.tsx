@@ -5,7 +5,7 @@ import GithubIcon from '../../components/GithubIcon';
 import JiraIcon from '../../components/JiraIcon';
 import RetryFixButton from '../../components/RetryFixButton';
 import MarkdownText from '../../components/MarkdownText';
-import { ApiError, cancelQueuedJenkinsPipeline, getVerificationSettings, listTickets, reconcileJenkinsDeployment, reportJenkinsDeployment, reportJenkinsDeploymentVerification, retryJenkinsDeployment, retryJenkinsDeploymentVerification, retryJenkinsVerification, retryTicketFix, syncTicketsToJira, updateTicketStatus, type Severity, type Ticket, type TicketStatus } from '../../lib/api';
+import { ApiError, cancelQueuedJenkinsPipeline, getJenkinsDeploymentSettings, getVerificationSettings, listTickets, reconcileJenkinsDeployment, reportJenkinsDeployment, reportJenkinsDeploymentVerification, retryJenkinsDeployment, retryJenkinsDeploymentVerification, retryJenkinsVerification, retryTicketFix, syncTicketsToJira, updateTicketStatus, type Severity, type Ticket, type TicketStatus } from '../../lib/api';
 import { canEdit } from '../../lib/roles';
 import { deploymentJobForBranch } from '../../lib/jenkins-job-matching';
 import { useProject } from '../../lib/project-context';
@@ -442,8 +442,9 @@ export default function Tickets() {
         || (!['failed', 'cancelled', 'needs_review'].includes(ticket.cdStatus) && !verificationNeedsReview)) {
         throw new Error('Retry requires a passing CI result for an open PR and a failed, cancelled, or review-needed deployment.');
       }
-      const enabled = localStorage.getItem(`bankai-cd-enabled:${project.id}`) === 'true';
-      const jobUrl = localStorage.getItem(`bankai-cd-job:${project.id}`) || '';
+      const { configuration } = await getJenkinsDeploymentSettings(project.id);
+      const enabled = configuration?.enabled === true;
+      const jobUrl = configuration?.jobUrl || '';
       if (!enabled || !jobUrl) throw new Error('Enable CD and select a Jenkins deployment job in CD settings before retrying.');
       if (ticket.cdStatus === 'needs_review') {
         if (!isJenkinsBuildUrl(ticket.cdRunUrl)) throw new Error('Bankai has no specific Jenkins build to reconcile. Review Jenkins before retrying.');
@@ -456,8 +457,8 @@ export default function Tickets() {
         if (!reconciliation.retryable) return;
       }
       const jobs = await desktop.listJenkinsJobs();
-      if (!jobs.some((job) => job.url === jobUrl && !job.supportsPullRequests)) {
-        throw new Error('The selected deployment job is unavailable or is a PR job. Refresh Jenkins settings and choose a deployment job.');
+      if (!jobs.some((job) => job.url === jobUrl && (job.isMultibranch || !job.supportsPullRequests))) {
+        throw new Error('The selected deployment job is unavailable. Refresh Jenkins settings and choose a deployment job or managed multibranch pipeline.');
       }
       if (!ticket.githubBranchName) throw new Error('Bankai could not identify the remediation branch for this retry. Refresh the ticket and try again.');
       const targetJobUrl = deploymentJobForBranch(jobs, jobUrl, ticket.githubBranchName);
@@ -465,22 +466,24 @@ export default function Tickets() {
       const parameterInfo = await desktop.getJenkinsJobParameters(targetJobUrl);
       if (!parameterInfo.supported) throw new Error(parameterInfo.reason ?? 'This Jenkins deployment job cannot be started safely.');
       const parameterNames = new Set(parameterInfo.parameters.map((parameter) => parameter.name));
-      if (!parameterNames.has('BANKAI_COMMIT_SHA')) throw new Error('The selected Jenkins job must accept BANKAI_COMMIT_SHA to deploy the verified PR commit.');
+      const requiredParameters = ['BANKAI_COMMIT_SHA', 'BANKAI_ARTIFACT_URI', 'BANKAI_ARTIFACT_DIGEST', 'BANKAI_RUN_ID', 'BANKAI_ENVIRONMENT'];
+      const missingParameters = requiredParameters.filter((name) => !parameterNames.has(name));
+      if (missingParameters.length) throw new Error(`The selected Jenkins job must accept these Bankai parameters: ${missingParameters.join(', ')}.`);
 
-      let savedValues: Record<string, unknown> = {};
-      try {
-        const parsed: unknown = JSON.parse(localStorage.getItem(`bankai-cd-parameters:${project.id}:${jobUrl}`) || '{}');
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) savedValues = parsed as Record<string, unknown>;
-      } catch { /* Ignore malformed local settings and use Jenkins defaults. */ }
-      const values = Object.fromEntries(Object.entries(savedValues)
+      const values = Object.fromEntries(Object.entries(configuration?.parameters ?? {})
         .filter(([name, value]) => parameterNames.has(name) && typeof value === 'string')) as Record<string, string>;
-      const verifyDeployment = localStorage.getItem(`bankai-cd-verify:${project.id}`) === 'true';
-      const environment = verifyDeployment ? (localStorage.getItem(`bankai-cd-environment:${project.id}`) || 'staging').trim() : null;
+      const verifyDeployment = configuration?.verificationEnabled === true;
+      const environment = verifyDeployment ? (configuration?.environment || 'staging').trim() : null;
       if (verifyDeployment && !environment) throw new Error('Enter a deployment environment in CD settings before retrying.');
 
       const retryRun = await retryJenkinsDeployment(project.id, ticketId, { deviceId, jobUrl, targetJobUrl, verificationEnvironment: environment });
       deploymentRetry = retryRun;
       values.BANKAI_COMMIT_SHA = retryRun.commitSha;
+      if (!retryRun.artifactDigest || !retryRun.artifactUri) throw new Error('The passing CI execution has no immutable deployable artifact. Rerun CI with bankai-artifact.json publishing enabled.');
+      values.BANKAI_ARTIFACT_URI = retryRun.artifactUri;
+      values.BANKAI_ARTIFACT_DIGEST = retryRun.artifactDigest;
+      values.BANKAI_RUN_ID = retryRun.runId;
+      values.BANKAI_ENVIRONMENT = environment ?? configuration?.environment ?? 'staging';
       const correlationId = crypto.randomUUID();
       unsubscribe = desktop.onJenkinsJobProgress((progress) => {
         if (progress.correlationId !== correlationId || progress.jobUrl !== retryRun.jobUrl || progress.state !== 'running' || !progress.buildUrl) return;
@@ -497,7 +500,7 @@ export default function Tickets() {
       }
       const state = result.state === 'success' ? 'passed' : result.state === 'aborted' ? 'cancelled' : 'failed';
       await reportJenkinsDeployment(project.id, retryRun.runId, { deviceId, state, buildUrl: result.buildUrl,
-        buildNumber: result.number, targetUrl: result.targetUrl, checkedOutCommitSha: result.commitSha, verificationEnvironment: retryRun.verificationEnvironment ?? undefined,
+        buildNumber: result.number, targetUrl: result.targetUrl, checkedOutCommitSha: result.commitSha, observedArtifactDigest: result.bankaiArtifactDigest ?? undefined, verificationEnvironment: retryRun.verificationEnvironment ?? undefined,
         error: state === 'failed' ? 'Jenkins deployment failed. Review its build output.' : undefined });
 
       if (retryRun.verificationEnvironment && (state === 'passed' || state === 'failed') && result.buildUrl) {

@@ -1,4 +1,5 @@
 import { upsertPullRequestScanEvidenceComment } from "./github.js";
+import { issueRepositoryAppCredentials } from "./github-app-token.js";
 import { logger } from "./logger.js";
 import { loadGithubCreds } from "./ticketing.js";
 import { supabaseAdmin } from "./supabase.js";
@@ -33,7 +34,8 @@ export async function publishPullRequestScanEvidence(projectId: string, scanId: 
       "",
       "Review the pull request and its checks before merging. Bankai does not merge pull requests.",
     ].join("\n");
-    await upsertPullRequestScanEvidenceComment(github.creds, scan.pull_request_number, markdown);
+    const appAccess = await issueRepositoryAppCredentials(github.creds, undefined, scan.pull_request_number);
+    await upsertPullRequestScanEvidenceComment(appAccess.creds, scan.pull_request_number, markdown, appAccess.authorLogin);
   } catch (error) {
     logger.warn({ err: error, projectId, scanId }, "Could not publish pull request scan evidence");
   }

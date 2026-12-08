@@ -23,7 +23,7 @@ async function listJenkinsJobs(credentials, fetchJobs, repo = null) {
       const isFolder = jobClass.includes('folder') || isMultibranch || jobClass.includes('computedfolder');
       if (isMultibranch && item.url) {
         const current = jobsByUrl.get(item.url) || {};
-        jobsByUrl.set(item.url, { ...current, name: item.name, url: item.url, color: item.color || '', description: item.description || '', supportsPullRequests: true });
+        jobsByUrl.set(item.url, { ...current, name: item.name, url: item.url, color: item.color || '', description: item.description || '', supportsPullRequests: true, isMultibranch: true });
       }
       // Multibranch jobs are computed folders too: recurse to enumerate PR jobs.
       if (isFolder && item.url) await visit(item.url, depth + 1, underMultibranch || isMultibranch);

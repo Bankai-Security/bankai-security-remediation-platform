@@ -22,7 +22,7 @@ export async function loadPipelineTicketStates(projectId: string) {
       observedDigest:current?.verification_artifact_digest??null,observedSha:current?.verification_commit_sha??null,
       githubEvidence:github?.status??null,jiraRequired,jiraEvidence:jira?.status??null});
     return { ...readiness, commitSha:ticket.github_fix_commit_sha??null,
-      deploymentConfigured:Boolean(project?.jenkins_deployment_config?.enabled && project.jenkins_deployment_config?.verificationEnabled && project.jenkins_deployment_config?.jobUrl),
+      deploymentConfigured:Boolean(project?.jenkins_deployment_config?.enabled && project.jenkins_deployment_config?.jobUrl),
       evidence:evidence.map(item=>({destination:item.destination,status:item.status,url:item.external_url,error:item.last_error})),
       history:history.slice(0,20).map(run=>({runId:run.id,commitSha:run.commit_sha,ci:run.conclusion??run.status,
         deployment:run.deployment_status,verification:run.verification_status,artifactDigest:run.artifact_digest,

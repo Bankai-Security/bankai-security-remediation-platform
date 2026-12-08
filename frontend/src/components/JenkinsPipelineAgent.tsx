@@ -176,7 +176,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
           if (run.deploymentStatus === "passed" && run.deploymentBuildUrl && run.deploymentJobUrl) {
             activeDeploymentRunId = run.runId;
             activeDeploymentJobUrl = run.deploymentJobUrl;
-            if (run.verificationStatus !== "passed") await submitVerificationReport(run.runId, run.deploymentBuildUrl, run.commitSha);
+            if (deploymentConfiguration.verificationEnabled && run.verificationStatus !== "passed") await submitVerificationReport(run.runId, run.deploymentBuildUrl, run.commitSha);
             return;
           }
           if (run.deploymentStatus === "running" && !run.deploymentBuildUrl) {
@@ -193,7 +193,10 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
             const resumedDeployment = await desktop.resumeJenkinsJob(run.deploymentJobUrl, run.deploymentBuildUrl);
             if (resumedDeployment.state === "success" || resumedDeployment.state === "running") {
               if (resumedDeployment.state === "running") return;
-              await submitVerificationReport(run.runId, run.deploymentBuildUrl, run.commitSha);
+              if (deploymentConfiguration.verificationEnabled) await submitVerificationReport(run.runId, run.deploymentBuildUrl, run.commitSha);
+              else await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "passed", buildUrl: run.deploymentBuildUrl,
+                buildNumber: resumedDeployment.number, checkedOutCommitSha: resumedDeployment.commitSha,
+                observedArtifactDigest: resumedDeployment.bankaiArtifactDigest ?? undefined });
             } else if (resumedDeployment.state === "failure" || resumedDeployment.state === "aborted") {
               await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: resumedDeployment.state === "aborted" ? "cancelled" : "failed",
                 buildUrl: run.deploymentBuildUrl, buildNumber: resumedDeployment.number });
@@ -233,12 +236,15 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
             values.BANKAI_ENVIRONMENT = environment;
             values.BANKAI_COMMIT_SHA = run.commitSha;
             await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "running", jobUrl: targetDeploymentJobUrl,
-              verificationEnvironment: environment });
+              verificationEnvironment: deploymentConfiguration?.verificationEnabled ? environment : undefined });
             deploymentTrackingStarted = true;
 
             const deployment = await desktop.runJenkinsJob(targetDeploymentJobUrl, values, run.runId);
               if (deployment.state === "success" && deployment.buildUrl) {
-                await submitVerificationReport(run.runId, deployment.buildUrl, run.commitSha, environment);
+                if (deploymentConfiguration?.verificationEnabled) await submitVerificationReport(run.runId, deployment.buildUrl, run.commitSha, environment);
+                else await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "passed", buildUrl: deployment.buildUrl,
+                  buildNumber: deployment.number, checkedOutCommitSha: deployment.commitSha,
+                  observedArtifactDigest: deployment.bankaiArtifactDigest ?? undefined, targetUrl: deployment.targetUrl });
               } else {
                 await reportJenkinsDeployment(projectId, run.runId, {deviceId:desktopId(),state:deployment.state === "aborted" ? "cancelled" : "failed",
                   buildUrl:deployment.buildUrl,buildNumber:deployment.number,error:"Trusted deployment failed. Review its build output."});

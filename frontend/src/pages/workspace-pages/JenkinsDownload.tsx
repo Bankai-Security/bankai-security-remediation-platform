@@ -9,9 +9,9 @@ import { canEdit } from '../../lib/roles';
 
 
 const downloadUrl = import.meta.env.VITE_BANKAI_DESKTOP_DOWNLOAD_URL;
-type JenkinsJob = { name: string; url: string; color: string; supportsPullRequests?: boolean; directPullRequest?: boolean };
+type JenkinsJob = { name: string; url: string; color: string; supportsPullRequests?: boolean; isMultibranch?: boolean; directPullRequest?: boolean };
 type JenkinsConnection = { connected: boolean; url?: string; username?: string };
-type JenkinsJobProgress = { state: 'queued' | 'running' | 'success' | 'failure' | 'aborted'; buildUrl?: string; number?: number; timestamp?: number | null; durationMs?: number | null; commitSha?: string | null; bankaiCommitSha?: string | null; targetUrl?: string | null; jobUrl?: string; correlationId?: string };
+type JenkinsJobProgress = { state: 'queued' | 'running' | 'success' | 'failure' | 'aborted'; buildUrl?: string; number?: number; timestamp?: number | null; durationMs?: number | null; commitSha?: string | null; bankaiCommitSha?: string | null; bankaiArtifactDigest?: string | null; targetUrl?: string | null; jobUrl?: string; correlationId?: string };
 type JenkinsParameterDefinition = { name: string; type: string; description: string; defaultValue: string; choices: string[] };
 type JenkinsBrowserBounds = { x: number; y: number; width: number; height: number };
 type JenkinsBrowserBoundsResult = { open: boolean; bounds?: JenkinsBrowserBounds };
@@ -257,7 +257,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
           if (choice === 'enabled' && !readinessState.jenkinsfileReady) setError(readinessState.jenkinsfileMessage);
         }
         const availableDeploymentJobs = github.connected && github.repo
-          ? discovered.filter((job) => !job.supportsPullRequests)
+          ? discovered.filter((job) => job.isMultibranch || !job.supportsPullRequests)
           : [];
         if (active) {
           setJobs(discovered);
@@ -316,7 +316,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
       setChoice('enabled');
       try { localStorage.setItem(`bankai-jenkins-choice:${projectId}`, 'enabled'); } catch { /* preference is optional */ }
       void recordJenkinsAuditAction(projectId, 'connected').catch(() => undefined);
-      setConnection(result); setJobs(result.jobs); setDeploymentJobs(result.jobs.filter((job) => !job.supportsPullRequests)); setApiToken('');
+      setConnection(result); setJobs(result.jobs); setDeploymentJobs(result.jobs.filter((job) => job.isMultibranch || !job.supportsPullRequests)); setApiToken('');
       let savedJob = '';
       try { savedJob = localStorage.getItem(`bankai-jenkins-job:${projectId}`) || ''; } catch { /* optional convenience */ }
       const validSavedJob = result.jobs.find((job) => job.url === result.pipeline.url) || result.jobs.find((job) => job.url === savedJob);

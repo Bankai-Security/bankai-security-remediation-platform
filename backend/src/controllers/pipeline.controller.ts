@@ -110,7 +110,16 @@ function jenkinsJobName(jobUrl: string): string | undefined {
   try {
     const pathname = new URL(jobUrl).pathname.replace(/\/+$/, "");
     const match = pathname.match(/\/job\/([^/]+)$/);
-    return match?.[1] ? decodeURIComponent(match[1]) : undefined;
+    if (!match?.[1]) return undefined;
+    let name = match[1];
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const decoded = decodeURIComponent(name);
+        if (decoded === name) break;
+        name = decoded;
+      } catch { break; }
+    }
+    return name;
   } catch { return undefined; }
 }
 
@@ -385,9 +394,17 @@ export async function retryJenkinsDeployment(req: Request, res: Response): Promi
   const requestedJob = validateJenkinsJobUrl(requestedJobUrl);
   const targetJob = validateJenkinsJobUrl(requestedTargetJobUrl);
   const { data: verificationSettings, error: settingsError } = await supabaseAdmin.from("projects")
-    .select("verification_provider").eq("id", req.project!.id).maybeSingle();
+    .select("verification_provider,jenkins_deployment_config").eq("id", req.project!.id).maybeSingle();
   if (settingsError) throw new HttpError(500, "Could not load the selected CI provider.");
   if (verificationSettings?.verification_provider !== "jenkins") throw new HttpError(409, "CD retries require Jenkins to be the selected verification provider.");
+  const deploymentConfig = verificationSettings.jenkins_deployment_config;
+  if (!deploymentConfig?.enabled || !deploymentConfig.jobUrl
+    || validateJenkinsJobUrl(deploymentConfig.jobUrl) !== requestedJob
+    || (deploymentConfig.verificationEnabled && (typeof verificationEnvironment !== "string"
+      || verificationEnvironment.trim().toLowerCase() !== String(deploymentConfig.environment ?? "").trim().toLowerCase()))
+    || (!deploymentConfig.verificationEnabled && verificationEnvironment != null)) {
+    throw new HttpError(409, "Retry settings must match the saved deployment and verification configuration.");
+  }
 
   const { data: ticket, error: ticketError } = await supabaseAdmin.from("tickets")
     .select("id,ci_status,cd_status,cd_verification_status,github_pr_number,github_pr_state,github_branch_name,github_fix_commit_sha")
@@ -425,7 +442,7 @@ export async function retryJenkinsDeployment(req: Request, res: Response): Promi
   }
 
   let runQuery = supabaseAdmin.from("pipeline_runs")
-    .select("id,commit_sha,conclusion,jenkins_job_url,deployment_job_url,deployment_status,pull_request_number,verification_expected_environment,verification_status")
+    .select("id,commit_sha,artifact_digest,artifact_uri,conclusion,jenkins_job_url,deployment_job_url,deployment_status,pull_request_number,verification_expected_environment,verification_status")
     .eq("ticket_id", ticketId).eq("project_id", req.project!.id).eq("commit_sha", expectedSha)
     .eq("conclusion", "passed").eq("pull_request_number", ticket.github_pr_number);
   runQuery = retryingUnconfirmedVerification
@@ -434,6 +451,7 @@ export async function retryJenkinsDeployment(req: Request, res: Response): Promi
   const { data: run, error: runError } = await runQuery.order("created_at", { ascending: false }).limit(1).maybeSingle();
   if (runError) throw new HttpError(500, "Could not load the failed Jenkins deployment.");
   if (!run || !run.deployment_job_url) throw new HttpError(409, "The previous Jenkins deployment job is unavailable. Reconfigure CD before retrying.");
+  if (!run.artifact_digest || !run.artifact_uri) throw new HttpError(409, "CI did not publish an immutable deployable artifact for this commit. Update the Jenkinsfile to publish bankai-artifact.json and rerun CI before retrying deployment.");
   const previousJobUrl = validateJenkinsJobUrl(run.deployment_job_url);
   if (!jobBelongsToSelection(requestedJob, previousJobUrl) || !jobBelongsToSelection(requestedJob, targetJob)) {
     throw new HttpError(409, "The configured deployment job changed or the remediation branch job is outside its Jenkins pipeline. Review CD settings and retry again.");
@@ -484,7 +502,8 @@ export async function retryJenkinsDeployment(req: Request, res: Response): Promi
   await recordActivity(supabaseAdmin, { projectId: req.project!.id, actorId: req.user!.id, actorLabel: req.user!.email ?? "Bankai user",
     eventType: "pipeline", summary: "started a Jenkins deployment retry for", linkLabel: `PR #${ticket.github_pr_number}`, linkTo: "tickets" });
   await publishJenkinsEvidence(req.project!.id, ticketId);
-  res.status(202).json({ runId: run.id, commitSha: expectedSha, jobUrl: targetJob, verificationEnvironment: expectedEnvironment });
+  res.status(202).json({ runId: run.id, commitSha: expectedSha, artifactDigest: run.artifact_digest, artifactUri: run.artifact_uri,
+    jobUrl: targetJob, verificationEnvironment: expectedEnvironment });
 }
 
 export async function retryJenkinsDeploymentVerification(req: Request, res: Response): Promise<void> {
@@ -658,7 +677,7 @@ export async function reportJenkinsDeployment(req: Request, res: Response): Prom
   const { data: run, error: loadError } = await supabaseAdmin.from("pipeline_runs").select("id,ticket_id,commit_sha,artifact_digest,artifact_uri,automation_version,workflow_configuration,conclusion,claimed_by,jenkins_job_url,deployment_job_url,deployment_build_url,deployment_status,pull_request_number,verification_expected_environment")
     .eq("id", req.params.runId).eq("project_id", req.project!.id).eq("claimed_by", deviceId).maybeSingle();
   if (loadError || !run || run.conclusion !== "passed" || !run.commit_sha) throw new HttpError(409, "Deployment is only available after the matching Jenkins build passes.");
-  const { data: ticket, error: ticketLoadError } = await supabaseAdmin.from("tickets").select("github_pr_state,github_pr_number,github_fix_commit_sha").eq("id", run.ticket_id).eq("project_id", req.project!.id).maybeSingle();
+  const { data: ticket, error: ticketLoadError } = await supabaseAdmin.from("tickets").select("github_pr_state,github_pr_number,github_branch_name,github_fix_commit_sha").eq("id", run.ticket_id).eq("project_id", req.project!.id).maybeSingle();
   if (ticketLoadError || ticket?.github_pr_state !== "open" || ticket.github_pr_number !== run.pull_request_number
     || !ticket.github_fix_commit_sha || ticket.github_fix_commit_sha.toLowerCase() !== run.commit_sha.toLowerCase()) {
     throw new HttpError(409, "Deployment is only available for the currently verified remediation pull request commit.");
@@ -669,6 +688,7 @@ export async function reportJenkinsDeployment(req: Request, res: Response): Prom
   if (state === "passed" && run.automation_version === 1 && (!run.artifact_digest || observedArtifactDigest !== run.artifact_digest)) {
     throw new HttpError(409, "The trusted deployment did not confirm the exact CI artifact digest.");
   }
+  const configuration = run.workflow_configuration;
   const verifiedRolloutCorrection = run.deployment_status === "failed" && state === "passed" && !!run.verification_expected_environment
     && typeof buildUrl === "string" && run.deployment_build_url === buildUrl;
   let safeDeploymentJobUrl: string | null = null;
@@ -681,11 +701,14 @@ export async function reportJenkinsDeployment(req: Request, res: Response): Prom
   if (state === "running" && jobUrl) {
     if (run.automation_version === 1) {
       if (!run.artifact_digest || !run.artifact_uri) throw new HttpError(409, "CI must publish its immutable artifact before deployment can start.");
-      const configuration = run.workflow_configuration;
-      if (!configuration?.enabled || !configuration?.verificationEnabled || !configuration.jobUrl
-        || validateJenkinsJobUrl(configuration.jobUrl) !== validateJenkinsJobUrl(jobUrl)
-        || configuration.environment !== verificationEnvironment) {
+      if (!configuration?.enabled || !configuration.jobUrl
+        || !jobBelongsToSelection(configuration.jobUrl, validateJenkinsJobUrl(jobUrl))
+        || (configuration.verificationEnabled && configuration.environment !== verificationEnvironment)) {
         throw new HttpError(409, "Deployment must use the saved trusted job and verification environment for this execution.");
+      }
+      if (validateJenkinsJobUrl(configuration.jobUrl) !== validateJenkinsJobUrl(jobUrl)
+        && jenkinsJobName(jobUrl)?.toLowerCase() !== ticket.github_branch_name?.toLowerCase()) {
+        throw new HttpError(409, "The selected deployment child job does not match the remediation branch.");
       }
     }
     const github = await loadGithubCreds(supabaseAdmin, req.project!.id);
@@ -704,8 +727,8 @@ export async function reportJenkinsDeployment(req: Request, res: Response): Prom
     if (run.deployment_status == null) {
       const { data: started, error } = await supabaseAdmin.from("pipeline_runs").update({ deployment_status: "running", deployment_job_url: selectedJob,
         deployment_started_at: new Date().toISOString(), deployment_error: null,
-        verification_expected_environment: typeof verificationEnvironment === "string" && verificationEnvironment.trim() ? verificationEnvironment.trim().slice(0, 100) : null,
-        verification_device_id: deviceId }).eq("id", run.id).eq("conclusion", "passed").is("deployment_status", null).select("id").maybeSingle();
+        verification_expected_environment: configuration?.verificationEnabled && typeof verificationEnvironment === "string" && verificationEnvironment.trim() ? verificationEnvironment.trim().slice(0, 100) : null,
+        verification_device_id: configuration?.verificationEnabled ? deviceId : null }).eq("id", run.id).eq("conclusion", "passed").is("deployment_status", null).select("id").maybeSingle();
       if (error) throw new HttpError(500, "Could not start deployment tracking.");
       if (!started) throw new HttpError(409, "A deployment was already started for this pull request commit.");
       await recordActivity(supabaseAdmin, { projectId: req.project!.id, actorId: req.user!.id, actorLabel: "Bankai Desktop", eventType: "pipeline",

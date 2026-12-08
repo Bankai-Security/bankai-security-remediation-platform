@@ -534,29 +534,33 @@ const PR_SCAN_EVIDENCE_MARKER = "<!-- bankai-pr-scan-evidence -->";
 const HOSTED_CI_EVIDENCE_MARKER = "<!-- bankai-hosted-ci-evidence -->";
 
 /** Keep one Bankai evidence comment per pull request and update it as CD progresses. */
-export async function upsertJenkinsEvidenceComment(creds: GithubCredentials, prNumber: number, markdown: string): Promise<string> {
-  return upsertBankaiComment(creds, prNumber, markdown, JENKINS_EVIDENCE_MARKER);
+export async function upsertJenkinsEvidenceComment(creds: GithubCredentials, prNumber: number, markdown: string, authorLogin?: string): Promise<string> {
+  return upsertBankaiComment(creds, prNumber, markdown, JENKINS_EVIDENCE_MARKER, authorLogin);
 }
 
-export async function upsertPullRequestScanEvidenceComment(creds: GithubCredentials, prNumber: number, markdown: string): Promise<string> {
-  return upsertBankaiComment(creds, prNumber, markdown, PR_SCAN_EVIDENCE_MARKER);
+export async function upsertPullRequestScanEvidenceComment(creds: GithubCredentials, prNumber: number, markdown: string, authorLogin?: string): Promise<string> {
+  return upsertBankaiComment(creds, prNumber, markdown, PR_SCAN_EVIDENCE_MARKER, authorLogin);
 }
 
-export async function upsertHostedCiEvidenceComment(creds: GithubCredentials, prNumber: number, markdown: string): Promise<string> {
-  return upsertBankaiComment(creds, prNumber, markdown, HOSTED_CI_EVIDENCE_MARKER);
+export async function upsertHostedCiEvidenceComment(creds: GithubCredentials, prNumber: number, markdown: string, authorLogin?: string): Promise<string> {
+  return upsertBankaiComment(creds, prNumber, markdown, HOSTED_CI_EVIDENCE_MARKER, authorLogin);
 }
 
-async function upsertBankaiComment(creds: GithubCredentials, prNumber: number, markdown: string, marker: string): Promise<string> {
-  const userResponse = await githubFetch(creds, "/user");
-  if (!userResponse.ok) throw new GithubApiError(`Could not identify the connected GitHub account (status ${userResponse.status}).`, userResponse.status);
-  const user = await userResponse.json() as { login?: string };
-  if (!user.login) throw new GithubApiError("GitHub did not return the connected account name.");
+async function upsertBankaiComment(creds: GithubCredentials, prNumber: number, markdown: string, marker: string, authorLogin?: string): Promise<string> {
+  let commentAuthor = authorLogin;
+  if (!commentAuthor) {
+    const userResponse = await githubFetch(creds, "/user");
+    if (!userResponse.ok) throw new GithubApiError(`Could not identify the connected GitHub account (status ${userResponse.status}).`, userResponse.status);
+    const user = await userResponse.json() as { login?: string };
+    if (!user.login) throw new GithubApiError("GitHub did not return the connected account name.");
+    commentAuthor = user.login;
+  }
 
   for (let page = 1; page <= 5; page += 1) {
     const response = await githubFetch(creds, `/repos/${creds.repo}/issues/${prNumber}/comments?per_page=100&page=${page}`);
     if (!response.ok) throw new GithubApiError(`Could not read pull request comments (status ${response.status}).`, response.status);
     const comments = await response.json() as Array<{ id: number; body?: string; user?: { login?: string } }>;
-    const existing = comments.find((comment) => comment.user?.login === user.login && comment.body?.includes(marker));
+    const existing = comments.find((comment) => comment.user?.login === commentAuthor && comment.body?.includes(marker));
     if (existing) {
       const update = await githubFetch(creds, `/repos/${creds.repo}/issues/comments/${existing.id}`, {
         method: "PATCH", body: JSON.stringify({ body: `${marker}\n${markdown}` }),
