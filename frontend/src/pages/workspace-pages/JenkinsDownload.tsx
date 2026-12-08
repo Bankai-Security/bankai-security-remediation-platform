@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { authorizeJenkinsRepository, type JenkinsRepositoryEnrollment, createJenkinsfilePullRequest, generateJenkinsfileProposal, getGithubConnection, getJenkinsCheckoutSetup, getVerificationSettings, inspectJenkinsfile, recordJenkinsAuditAction, reportJenkinsSetupFailure, setVerificationProvider, updateJenkinsfilePullRequest, type JenkinsCheckoutSetup, type JenkinsfileInspection, type JenkinsfileProposal, type JenkinsfilePullRequest } from '../../lib/api';
+import { ApiError, authorizeJenkinsRepository, type JenkinsRepositoryEnrollment, createJenkinsfilePullRequest, generateJenkinsfileProposal, getGithubConnection, getJenkinsCheckoutSetup, getVerificationSettings, inspectJenkinsfile, recordJenkinsAuditAction, reportJenkinsSetupFailure, setVerificationProvider, updateJenkinsfilePullRequest, type JenkinsCheckoutSetup, type JenkinsfileInspection, type JenkinsfileProposal, type JenkinsfilePullRequest } from '../../lib/api';
 import jenkinsLogo from '../../assets/jenkins.svg';
 import { useProject } from '../../lib/project-context';
 import WorkspaceBreadcrumb from '../../components/WorkspaceBreadcrumb';
@@ -238,7 +238,13 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
           if (choice === 'enabled') setError('Connect a GitHub repository to this project to show its Jenkins jobs.');
         } else if (choice === 'enabled') {
           setBusy(true);
-            const setup = await api.ensureJenkinsPipeline(await authorizeJenkinsRepository(projectId, saved.url!));
+            const setup = await api.ensureJenkinsPipeline(await authorizeRepositoryWithApproval(
+              api,
+              projectId,
+              saved.url!,
+              () => { if (active) setMessage('Waiting for GitHub to approve Bankai repository access. Bankai will continue Jenkins setup automatically after approval.'); },
+              () => active,
+            ));
             discovered = setup.jobs;
             pipelineUrl = setup.pipeline.url;
             if (active) setMessage(`${setup.pipeline.created ? 'Created' : 'Verified'} repository multibranch pipeline ${setup.pipeline.name} for ${github.repo}. Bankai starts checks for the exact PR commit.`);
@@ -297,7 +303,13 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
     try {
       const github = await getGithubConnection(projectId);
       if (!github.connected || !github.repo) throw new Error('Connect a GitHub repository in project settings before connecting Jenkins.');
-      const result = await api.connectJenkins({ url, username, apiToken, repo: github.repo, enrollment: await authorizeJenkinsRepository(projectId, url) });
+      const enrollment = await authorizeRepositoryWithApproval(
+        api,
+        projectId,
+        url,
+        () => setMessage('GitHub approval is required once for this repository. The GitHub approval page has opened; Bankai will continue Jenkins setup automatically when you approve it.'),
+      );
+      const result = await api.connectJenkins({ url, username, apiToken, repo: github.repo, enrollment });
       const setup = await getJenkinsCheckoutSetup(projectId);
       setReadiness(setup);
       await setVerificationProvider(projectId, 'jenkins');
@@ -488,6 +500,40 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
 }
 
 function errorMessage(error: unknown) { return error instanceof Error ? error.message : 'Something went wrong. Check the connection and try again.'; }
+
+async function authorizeRepositoryWithApproval(
+  api: NonNullable<Window['bankaiDesktop']>,
+  projectId: string,
+  controllerUrl: string,
+  onWaiting: () => void,
+  isActive: () => boolean = () => true,
+): Promise<JenkinsRepositoryEnrollment> {
+  try {
+    return await authorizeJenkinsRepository(projectId, controllerUrl);
+  } catch (error) {
+    const details = error instanceof ApiError ? error.details as { code?: string; installUrl?: string | null } | undefined : undefined;
+    if (details?.code !== 'GITHUB_APP_INSTALLATION_REQUIRED') throw error;
+    const github = await getGithubConnection(projectId);
+    const installUrl = details.installUrl || github.checkoutAppUrl;
+    if (!installUrl) throw new Error('Bankai needs GitHub App approval, but its app installation URL is not configured. Contact your Bankai administrator.');
+
+    onWaiting();
+    await api.openExternal(installUrl);
+    const deadline = Date.now() + 10 * 60 * 1000;
+    while (isActive() && Date.now() < deadline) {
+      await new Promise((resolve) => window.setTimeout(resolve, 4000));
+      if (!isActive()) break;
+      try {
+        return await authorizeJenkinsRepository(projectId, controllerUrl);
+      } catch (retryError) {
+        const retryDetails = retryError instanceof ApiError ? retryError.details as { code?: string } | undefined : undefined;
+        if (retryDetails?.code === 'GITHUB_APP_INSTALLATION_REQUIRED') continue;
+        throw retryError;
+      }
+    }
+    throw new Error('Bankai is still waiting for GitHub App approval. Approve access for this repository in GitHub, then reconnect Jenkins to continue.');
+  }
+}
 
 function JenkinsfileSetup({ projectId }: { projectId: string }) {
   const [checkoutAppUrl, setCheckoutAppUrl] = useState<string | null>(null);

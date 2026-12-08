@@ -30,7 +30,14 @@ export async function issueRepositoryAppToken(creds: GithubCredentials, permissi
   try { jwt=`${unsigned}.${createSign("RSA-SHA256").update(unsigned).sign(env.BANKAI_GITHUB_APP_PRIVATE_KEY.replaceAll("\\n","\n"),"base64url")}`; }
   catch { throw new HttpError(503,"The configured Bankai GitHub App private key is invalid."); }
   const permissionResponse=await request(`/repos/${repository.full_name}/installation`,jwt);
-  if(permissionResponse.status===404)throw new HttpError(409,"Install the configured Bankai GitHub App on this repository.");
+  if(permissionResponse.status===404) {
+    const installUrl=env.BANKAI_GITHUB_APP_SLUG
+      ? `https://github.com/apps/${encodeURIComponent(env.BANKAI_GITHUB_APP_SLUG)}/installations/new`
+      : null;
+    throw new HttpError(409,"GitHub approval is required to let Bankai access this repository.",{
+      code:"GITHUB_APP_INSTALLATION_REQUIRED",installUrl,repository:repository.full_name,
+    });
+  }
   if(!permissionResponse.ok)throw new HttpError(503,"GitHub could not verify the Bankai App installation.");
   const installation=z.object({id:z.number().int().positive()}).parse(await permissionResponse.json());
   const issued=await request(`/app/installations/${installation.id}/access_tokens`,jwt,

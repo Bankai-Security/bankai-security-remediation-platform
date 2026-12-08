@@ -207,13 +207,12 @@ interface GithubConnectionRow {
   github_webhook_workflow_run_enabled?: boolean;
 }
 
-function checkoutInstallationUrl(repo: string): string | null {
+function checkoutInstallationUrl(_repo: string): string | null {
   if (!env.BANKAI_GITHUB_APP_SLUG) return null;
-  const url = new URL(`https://github.com/apps/${encodeURIComponent(env.BANKAI_GITHUB_APP_SLUG)}/installations/new`);
-  const [owner, name] = repo.split("/");
-  url.searchParams.set("repository", name!);
-  url.searchParams.set("target_id", owner!);
-  return url.toString();
+  // Let GitHub's installation UI select the account and repository. The
+  // target_id parameter must be a numeric GitHub account ID, not the owner
+  // login; guessing it from owner/repo produced broken install links.
+  return `https://github.com/apps/${encodeURIComponent(env.BANKAI_GITHUB_APP_SLUG)}/installations/new`;
 }
 
 function toPublicConnection(row: GithubConnectionRow, projectId: string) {
