@@ -132,9 +132,11 @@ export default function JenkinsDeploymentSetup({ projectId, jobs }: { projectId:
         {enabled && !jobUrl && <p className="jenkins-download-note">CD is not configured yet. Select a deployment job to enable it.</p>}
         {enabled && jobUrl && definitions?.supported && <p className="jenkins-download-note">Save these settings for all Desktop sessions. Store deployment credentials in Jenkins.</p>}
       </div>}
-      <button type="button" className="ws-btn ws-btn-secondary" disabled={busy} onClick={() => void saveConfiguration()}>Save deployment settings</button>
-      {saved && <p role="status">Deployment settings saved to this project.</p>}
-      {!enabled && error && <p role="alert">{error}</p>}
+      <div className="jenkins-deployment-actions">
+        <button type="button" className="ws-btn ws-btn-secondary" disabled={busy} onClick={() => void saveConfiguration()}>{busy ? "Saving…" : "Save deployment settings"}</button>
+        {saved && <p className="jenkins-browser-status" role="status">Deployment settings saved to this project.</p>}
+      </div>
+      {!enabled && error && <p className="jenkins-browser-error" role="alert">{error}</p>}
     </section>
   );
 }

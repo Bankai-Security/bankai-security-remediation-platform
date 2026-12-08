@@ -117,7 +117,7 @@
   margin-top: 24px;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: 18px;
   text-align: left;
 }
 
@@ -151,7 +151,7 @@
 .jenkins-connected-row div { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .jenkins-connected-row strong { color: var(--color-text); font-size: 14px; }
 .jenkins-connected-row span { overflow: hidden; color: var(--color-text-faint); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.jenkins-connected-row .jenkins-connected-actions { flex-direction: row; align-items: center; gap: 4px; }
+.jenkins-connected-row .jenkins-connected-actions { flex-direction: row; align-items: center; justify-content: flex-end; gap: 14px; flex-wrap: wrap; }
 .jenkins-text-button { padding: 7px 9px; border: 0; background: transparent; color: var(--color-blue); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 .jenkins-text-button:disabled { opacity: .5; cursor: wait; }
 .jenkins-job-picker { position: relative; z-index: 2; width: 100%; margin-bottom: 14px; }
@@ -208,6 +208,8 @@
 .jenkins-deployment-setup input:not([type="checkbox"]), .jenkins-deployment-setup select, .jenkins-deployment-parameter input { width: 100%; min-height: 42px; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--color-border-strong); border-radius: 9px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 13px; transition: border-color .15s ease, box-shadow .15s ease; }
 .jenkins-deployment-setup input:not([type="checkbox"]):focus, .jenkins-deployment-setup select:focus, .jenkins-deployment-parameter input:focus { outline: none; border-color: var(--color-blue); box-shadow: 0 0 0 3px rgba(59, 130, 246, .14); }
 .jenkins-deployment-setup select:disabled { opacity: .65; cursor: not-allowed; }
+.jenkins-deployment-actions { margin-top: 18px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.jenkins-deployment-actions .jenkins-browser-status { margin: 0; }
 .jenkins-deployment-options .jenkins-download-note { max-width: 620px; margin-top: 9px; }
 .jenkins-deployment-parameter { margin-top: 13px; display: flex; flex-direction: column; gap: 6px; }
 .jenkins-deployment-parameter label { color: var(--color-text-subtle); font-size: 12px; font-weight: 600; }
@@ -235,8 +237,8 @@
 .jenkinsfile-created-pr a { color: var(--color-blue); font-weight: 600; }
 .jenkins-pr-progress { color: var(--color-blue); }
 .jenkins-download-cta:disabled { opacity: .5; cursor: not-allowed; transform: none; }
-.jenkins-browser-error { margin: 10px 0 0; color: var(--color-error); font-size: 12px; }
-.jenkins-browser-status { margin: 10px 0 0; color: var(--color-success); font-size: 12px; }
+.jenkins-browser-error { max-width: 100%; margin: 12px 0 0; color: var(--color-error); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.jenkins-browser-status { margin: 12px 0 0; color: var(--color-success); font-size: 12px; line-height: 1.5; }
 .jenkins-desktop-existing-link { color: var(--color-blue); font-size: 12px; font-weight: 600; text-decoration: none; }
 .jenkins-desktop-existing-link:hover { text-decoration: underline; }
 
@@ -248,4 +250,7 @@
   .jenkins-download-actions { flex-direction: column; gap: 13px; }
   .jenkinsfile-setup.jenkins-deployment-setup { padding: 18px 16px; }
   .jenkins-deployment-options { padding-right: 12px; padding-left: 12px; }
+  .jenkins-connected-row { align-items: flex-start; flex-direction: column; }
+  .jenkins-connected-row .jenkins-connected-actions { justify-content: flex-start; gap: 12px; }
+  .jenkins-deployment-actions { align-items: flex-start; flex-direction: column; }
 }

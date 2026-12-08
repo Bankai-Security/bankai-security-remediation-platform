@@ -13,18 +13,18 @@ test('skips download and installation when the Bankai plugin is already active',
   assert.equal(downloads, 0);
 });
 
-test('downloads and dynamically installs the Bankai plugin when Jenkins lacks it', async () => {
+test('uploads the Bankai plugin without dynamic loading and activates it after a safe restart', async () => {
   let active = false;
   let uploaded;
   let downloads = 0;
   const fetchJenkins = async (_credentials, url, options = {}) => {
     if (url.includes('pluginManager/api')) return response(200, {plugins:active?[{shortName:'bankai-credentials',active:true}]:[]});
     if (url.endsWith('/crumbIssuer/api/json')) return response(200, {crumbRequestField:'Jenkins-Crumb',crumb:'crumb'});
-    if (url.includes('/uploadPlugin?dynamicLoad=true')) {
+    if (url.includes('/uploadPlugin?dynamicLoad=false')) {
       uploaded = options.body;
-      active = true;
       return new Response('', {status:200});
     }
+    if (url.endsWith('/safeRestart')) { active = true; return new Response('', {status:302}); }
     throw new Error(`Unexpected Jenkins request ${url}`);
   };
   await ensureBankaiCredentialsPlugin(credentials, fetchJenkins, async () => { downloads += 1; return Buffer.from('PK\x03\x04test'); });

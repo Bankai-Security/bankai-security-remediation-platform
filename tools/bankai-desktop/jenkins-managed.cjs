@@ -64,7 +64,10 @@ async function ensureBankaiCredentialsPlugin(credentials, fetchJenkins, getPlugi
 
   let uploadError = null;
   try {
-    const upload = await fetchJenkins(credentials, `${base}/pluginManager/uploadPlugin?dynamicLoad=true`,
+    // Avoid Jenkins' dynamic plugin loader here. It can throw an HTTP 500 after
+    // writing the HPI (especially on newer controllers); a safe restart below
+    // activates it in a supported, deterministic way.
+    const upload = await fetchJenkins(credentials, `${base}/pluginManager/uploadPlugin?dynamicLoad=false`,
       {method:'POST',headers:crumbs,body:form});
     if (!upload.ok && ![302,303].includes(upload.status)) throw new Error(`Jenkins returned HTTP ${upload.status} while installing the Bankai plugin.`);
   } catch (error) { uploadError = error; }
@@ -77,7 +80,8 @@ async function ensureBankaiCredentialsPlugin(credentials, fetchJenkins, getPlugi
   if (!state && uploadError) {
     if (/rejected the saved credentials|permission|HTTP 403/i.test(uploadError.message))
       throw new Error('Installing the Bankai Jenkins plugin requires Jenkins administrator permission (Overall/Administer). Connect with an administrator API token.');
-    throw new Error(`Jenkins could not install the Bankai credentials plugin. ${uploadError.message}`);
+    if (!/HTTP 500/i.test(uploadError.message))
+      throw new Error(`Jenkins could not install the Bankai credentials plugin. ${uploadError.message}`);
   }
 
   // Some Jenkins controllers cannot dynamically load plugins. The uploaded
@@ -102,6 +106,10 @@ async function ensureBankaiCredentialsPlugin(credentials, fetchJenkins, getPlugi
       state = await installed();
       if (state?.active) return;
     } catch { /* Jenkins is restarting. */ }
+  }
+  if (uploadError && /HTTP 500/i.test(uploadError.message)) {
+    const loggingId = uploadError.message.match(/Logging ID\s*=\s*([A-Za-z0-9-]+)/i)?.[1];
+    throw new Error(`Jenkins returned HTTP 500 while installing the Bankai plugin and it is still not active after a safe restart. Check Manage Jenkins → System Log for the upload failure${loggingId ? ` (Logging ID ${loggingId})` : ''}, then retry. Check administrator permission and plugin compatibility.`);
   }
   throw new Error('The Bankai plugin was uploaded, but Jenkins has not finished restarting with it active. Keep this page open and retry Jenkins setup shortly.');
 }
