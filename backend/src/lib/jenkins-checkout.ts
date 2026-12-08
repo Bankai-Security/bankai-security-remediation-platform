@@ -2,6 +2,7 @@ import { z } from "zod";
 import { createSign } from "node:crypto";
 import type { GithubCredentials } from "./github.js";
 import { HttpError } from "./http-error.js";
+import { validateJenkinsfile } from "./jenkinsfile-generator.js";
 
 const api = "https://api.github.com";
 async function request(path: string, token: string, init: RequestInit = {}) {
@@ -34,8 +35,34 @@ export async function prepareCheckout(creds: GithubCredentials, pr: number, sha:
     const tree = z.object({tree:z.array(z.object({path:z.string(),mode:z.string(),sha:z.string()}))}).parse(await res.json());
     return tree.tree?.find((e: {path: string; mode: string}) => e.path === "Jenkinsfile" && ["100644", "100755"].includes(e.mode))?.sha;
   }
-  const [base, head] = await Promise.all([pipelineBlob(repo.default_branch), pipelineBlob(sha)]);
-  if (!base || head !== base) throw new HttpError(409, "Review and merge the Jenkinsfile on the default branch before running automatic checks.");
+  const base = await pipelineBlob(repo.default_branch);
+  if (!base) throw new HttpError(409, `Add and review a Jenkinsfile on ${repo.default_branch} before running automatic checks.`);
+  const baseContent = await request(root + "/git/blobs/" + base, creds.token);
+  if (!baseContent.ok) throw new HttpError(502, "GitHub could not verify the Jenkinsfile on the default branch.");
+  const blob = z.object({encoding:z.string(),content:z.string()}).parse(await baseContent.json());
+  let content: string;
+  try { content = Buffer.from(blob.content, blob.encoding as BufferEncoding).toString("utf8"); }
+  catch { throw new HttpError(502, "GitHub returned an unreadable Jenkinsfile from the default branch."); }
+  const pipelineError = validateJenkinsfile(content);
+  if (pipelineError) throw new HttpError(409, `The Jenkinsfile on ${repo.default_branch} needs review: ${pipelineError}`);
+
+  // Compare the PR's changed-file list, rather than blob IDs. Blob IDs differ
+  // when the default branch has advanced since the PR was opened, even when
+  // the PR never touched the pipeline. Jenkins builds the PR merged with the
+  // current base, so only an actual PR edit to the pipeline is unreviewed.
+  let pipelineChanged = false;
+  for (let page = 1; page <= 30; page++) {
+    const filesRes = await request(`${root}/pulls/${pr}/files?per_page=100&page=${page}`, creds.token);
+    if (!filesRes.ok) throw new HttpError(502, "GitHub could not verify which files the pull request changes.");
+    const files = z.array(z.object({filename:z.string(),previous_filename:z.string().optional()})).parse(await filesRes.json());
+    if (files.some(file => file.filename === "Jenkinsfile" || file.previous_filename === "Jenkinsfile")) {
+      pipelineChanged = true;
+      break;
+    }
+    if (files.length < 100) break;
+    if (page === 30) throw new HttpError(502, "This pull request changes too many files for Bankai to safely verify its Jenkinsfile.");
+  }
+  if (pipelineChanged) throw new HttpError(409, "This pull request changes Jenkinsfile. Review and merge the pipeline change on the default branch before automatic checks.");
   if (repo.visibility === "public") return { repo: creds.repo, token: null };
   if (!app.id || !app.key || !app.slug) throw new HttpError(503, "The Bankai operator must configure the GitHub App for private checkouts.");
   const appId = Number(app.id);

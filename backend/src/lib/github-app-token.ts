@@ -48,7 +48,7 @@ export async function issueRepositoryAppToken(creds: GithubCredentials, permissi
   const issued=await request(`/app/installations/${installation.id}/access_tokens`,jwt,
     {method:"POST",body:JSON.stringify({repository_ids:[repository.id],permissions})});
   if(issued.status===403||issued.status===422)throw new HttpError(409,
-    "The Bankai GitHub App installation is missing permissions required for Jenkins evidence. Enable Contents: read, Pull requests: read, Checks: write, and Issues: write in the GitHub App settings, then approve the permission update for this repository and retry.");
+    "The Bankai GitHub App installation is missing permissions required for Jenkins. Enable Contents: read, Pull requests: read, and Checks: write in the GitHub App settings, then approve the permission update for this repository and retry.");
   if(issued.status===404)throw new HttpError(409,
     "GitHub found the Bankai App but could not access this repository through its installation. Update the installation to include this repository, then retry.");
   if(!issued.ok)throw new HttpError(503,"GitHub could not issue a repository access token.");

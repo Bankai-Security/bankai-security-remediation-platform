@@ -14,7 +14,9 @@ function mock(visibility="public", changed=false) {
     else if (path.endsWith("/access_tokens")) {
       expect(JSON.parse(String(init.body))).toEqual({repository_ids:[7], permissions:{contents:"read"}});
       value = {token:"installation-token"};
-    } else if (path.includes("/git/trees/")) value = {tree:[{path:"Jenkinsfile", mode:"100644", sha:changed && path.endsWith(sha) ? "different":"trusted"}]};
+    } else if (path.includes("/git/trees/")) value = {tree:[{path:"Jenkinsfile", mode:"100644", sha:"trusted"}]};
+    else if (path.includes("/git/blobs/")) value = {encoding:"utf-8",content:"pipeline{}"};
+    else if (path.includes("/pulls/1/files")) value = changed ? [{filename:"Jenkinsfile",status:"modified"}] : [];
     else if (path.includes("/pulls/")) value = {state:"open",head:branch,base:branch};
     else value = {id:7,default_branch:"main",visibility};
     return Response.json(value);
@@ -26,11 +28,11 @@ afterEach(() => vi.unstubAllGlobals());
 it("public checkouts do not mint credentials", async () => {
   const fetcher = mock();
   expect(await prepareCheckout(creds,1,sha,{})).toEqual({repo:creds.repo,token:null});
-  expect(fetcher).toHaveBeenCalledTimes(4);
+  expect(fetcher).toHaveBeenCalledTimes(5);
 });
 it("rejects an unreviewed pipeline before issuing credentials", async () => {
   mock("private",true);
-  await expect(prepareCheckout(creds,1,sha,{})).rejects.toThrow("Review and merge");
+  await expect(prepareCheckout(creds,1,sha,{})).rejects.toThrow("This pull request changes Jenkinsfile");
 });
 it("binds the private token to one repository and read-only contents", async () => {
   mock("private");

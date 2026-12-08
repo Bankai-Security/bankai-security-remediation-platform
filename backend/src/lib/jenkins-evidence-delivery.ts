@@ -2,7 +2,7 @@ import { z } from "zod";
 import { supabaseAdmin } from "./supabase.js";
 import { loadGithubCreds, loadJiraCreds } from "./ticketing.js";
 import { issueRepositoryAppToken } from "./github-app-token.js";
-import { getPullRequest, type GithubCredentials } from "./github.js";
+import { getPullRequest } from "./github.js";
 import { upsertPipelineEvidenceComment } from "./jira.js";
 import { logger } from "./logger.js";
 
@@ -12,16 +12,28 @@ const payloadSchema = z.object({
   issueKey:z.string().nullable(),
 });
 
+async function githubFailure(response: Response, action: string, repository: string): Promise<Error> {
+  let detail = "";
+  try {
+    const body = z.object({message:z.string().optional()}).safeParse(await response.clone().json());
+    detail = body.success ? body.data.message?.slice(0, 240) ?? "" : "";
+  } catch { /* Keep the provider response body out of logs and user-facing errors. */ }
+  if (response.status === 403 && /resource not accessible by integration/i.test(detail)) {
+    return new Error(`GitHub denied ${action} for ${repository}: the Bankai GitHub App installation lacks access. Install/authorize Bankai on the account that owns this repository and approve Checks: write permission, then retry evidence delivery.`);
+  }
+  return new Error(`GitHub ${action} failed for ${repository} (HTTP ${response.status})${detail ? `: ${detail}` : "."}`);
+}
+
 async function githubCheck(projectId: string, runId: string, payload: z.infer<typeof payloadSchema>) {
   const github = await loadGithubCreds(supabaseAdmin, projectId);
   if (!github) throw new Error("Reconnect GitHub to publish remediation evidence.");
-  const access = await issueRepositoryAppToken(github.creds, {checks:"write",contents:"read",issues:"write",pull_requests:"read"},undefined,payload.pr);
+  const access = await issueRepositoryAppToken(github.creds, {checks:"write",contents:"read",pull_requests:"read"},undefined,payload.pr);
   const request = async (path: string, init: RequestInit = {}) => {
     const response = await fetch(`https://api.github.com/repos/${access.repository.full_name}${path}`, {
       ...init, redirect:"error",signal:AbortSignal.timeout(15000),
       headers:{Authorization:`Bearer ${access.token}`,Accept:"application/vnd.github+json","Content-Type":"application/json"},
     });
-    if (!response.ok) throw new Error(`GitHub evidence request failed (HTTP ${response.status}).`);
+    if (!response.ok) throw await githubFailure(response,"evidence check",access.repository.full_name);
     return response.json();
   };
   // Reconcile an accepted POST with a lost response before creating a check.
@@ -42,27 +54,7 @@ async function githubCheck(projectId: string, runId: string, payload: z.infer<ty
     output:{title:current ? "Remediation verification" : "Superseded remediation revision",summary:payload.markdown}};
   const result = z.object({id:z.number(),html_url:z.string()}).parse(await request(existing ? `/check-runs/${existing.id}` : "/check-runs",
     {method:existing ? "PATCH":"POST",body:JSON.stringify(body)}));
-  if (current) await upsertJenkinsEvidenceCommentWithToken(github.creds,payload.pr,payload.markdown,access.token);
   return {external_id:String(result.id),external_url:result.html_url};
-}
-
-async function upsertJenkinsEvidenceCommentWithToken(creds:GithubCredentials,pr:number,markdown:string,token:string) {
-  const root=`https://api.github.com/repos/${creds.repo}/issues/${pr}/comments`;
-  const request=async(url:string,init:RequestInit={})=>fetch(url,{...init,redirect:"error",signal:AbortSignal.timeout(15000),
-    headers:{Authorization:`Bearer ${token}`,Accept:"application/vnd.github+json","Content-Type":"application/json",...init.headers}});
-  let comment:{id:number;body:string;html_url:string}|undefined;
-  for(let page=1;page<=10;page++) {
-    const response=await request(`${root}?per_page=100&page=${page}`);
-    if(!response.ok)throw new Error(`GitHub evidence comment lookup failed (HTTP ${response.status}).`);
-    const rows=z.array(z.object({id:z.number(),body:z.string(),html_url:z.string()})).parse(await response.json());
-    comment=rows.find(row=>row.body.includes("<!-- bankai-jenkins-evidence -->"));
-    if(comment||rows.length<100)break;
-    if(page===10)throw new Error("GitHub comment history exceeds the safe reconciliation limit.");
-  }
-  const body=`<!-- bankai-jenkins-evidence -->\n${markdown}`;
-  const saved=await request(comment?`${root}/${comment.id}`:root,{method:comment?"PATCH":"POST",body:JSON.stringify({body})});
-  if(!saved.ok)throw new Error(`GitHub evidence comment could not be published (HTTP ${saved.status}).`);
-  return z.object({html_url:z.string()}).parse(await saved.json()).html_url;
 }
 
 /** Called by the existing worker. Provider failures retry only delivery. */
