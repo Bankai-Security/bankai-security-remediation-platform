@@ -1,6 +1,22 @@
 # Remediation verification state and wording contract
 
-This is the target contract. The current implementation still derives readiness from separate CI, deployment, verification and delivery fields. A run belongs to one ticket and full PR head SHA. A new head supersedes all earlier evidence for readiness. Historical results remain visible.
+## Implementation status (2026-12-09)
+
+Implemented in `backend/src/lib/remediation-verification-state.ts` (`deriveVerificationState`):
+- All 18 states below.
+- Per-state deadlines (`STATE_DEADLINE_MINUTES`), measured from the persisted timestamp that started each stage, so they survive a restart.
+- `ready` comes only from `pipelineReadiness`, using the PR head re-read at decision time.
+
+`loadPipelineTicketStates` stores `verification_state`, `verification_state_deadline_at` and `verification_state_reason` on `pipeline_runs` with a compare-and-set write (migration 20261209130000).
+
+Still target, not implemented:
+- No background reconciler acts on an expired deadline yet. The state is re-derived and stored as `timed_out` when the ticket is read.
+- Superseded Jenkins builds are not cancelled automatically.
+- Nothing writes `vulnerability_recheck` yet, so the re-check shows "untested".
+
+Restart reconciliation of Jenkins builds is done by Desktop (`findMatchingBuild` on run ID + SHA). Evidence publication keys are `(run_id, destination)`, and existing GitHub checks are reconciled by `external_id`.
+
+A run belongs to one ticket and full PR head SHA. A new head supersedes all earlier evidence for readiness. Historical results remain visible.
 
 | State | Ticket wording | Required observation or next action |
 |---|---|---|

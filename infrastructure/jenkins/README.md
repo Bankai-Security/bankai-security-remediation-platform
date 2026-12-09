@@ -88,3 +88,22 @@ agent. No pre-existing Kubernetes installation or cluster is required.
 Runtime verification reads the full revision from /version and expects the body ready at /ready and ok at /smoke. A missing health or smoke endpoint (HTTP 404) triggers a GET to / on the same port. A successful root response records limited verification and lists the missing paths. This result keeps merge readiness closed. Connection refusal, timeouts and HTTP 502/503 get up to four attempts with jittered delays capped at two seconds. A wrong revision is definitive.
 
 The verifier accepts HTTP for loopback Jenkins only when its trusted agent environment sets BANKAI_ALLOW_LOCAL_JENKINS_HTTP=1. For a folder or custom multibranch child name set BANKAI_CI_JOB_PATH on the agent, for example /job/services/job/api/job/change-{pr}. The path is relative to the controller context and must identify the PR.
+
+## Trusted verification agent image
+
+`agent/Dockerfile` builds a Jenkins inbound agent with python3, skopeo, docker CLI, kind v0.33.0 and kubectl v1.37.4. The kind and kubectl binaries are checksum-verified. Run it with the host Docker socket, connected to a node labelled `trusted-docker`:
+
+```
+docker run -d -v /var/run/docker.sock:/var/run/docker.sock bankai-verification-agent   -url https://jenkins.example -secret <node secret> -name trusted-docker-1 -workDir /home/jenkins/agent
+```
+
+The Docker socket gives this agent root on its host. Use a dedicated host or VM, and never label it for PR CI.
+
+Optional agent environment:
+- `REGISTRY_AUTH_FILE`: private registry pull credentials.
+- `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`: registry traffic goes through the proxy, and the verifier bypasses it for the local cluster.
+- `BANKAI_ALLOW_LOCAL_JENKINS_HTTP=1`: loopback plain-HTTP controllers only.
+- `BANKAI_CI_JOB_PATH`: folder or custom PR job names.
+- `BANKAI_ORPHAN_MAX_AGE_HOURS`: janitor age, default 2.
+
+`live/` holds the throwaway controller, test app and scripts used for docs/remediation-jenkins-live-matrix.md.
