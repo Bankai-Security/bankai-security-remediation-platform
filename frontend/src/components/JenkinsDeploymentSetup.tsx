@@ -8,6 +8,7 @@ export default function JenkinsDeploymentSetup({ projectId }: { projectId: strin
   const [environment, setEnvironment] = useState("staging");
   const [containerPort, setContainerPort] = useState("8080");
   const [executor, setExecutor] = useState("");
+  const [localController, setLocalController] = useState(false);
   const [savedSettings, setSavedSettings] = useState<SavedSettings | null>(null);
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState("");
@@ -15,6 +16,13 @@ export default function JenkinsDeploymentSetup({ projectId }: { projectId: strin
 
   useEffect(() => {
     let active = true;
+    void window.bankaiDesktop?.getJenkinsConnection().then(connection => {
+      if (!active || !connection.url) return;
+      try {
+        const hostname = new URL(connection.url).hostname.toLowerCase();
+        setLocalController(hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1");
+      } catch { setLocalController(false); }
+    }).catch(() => undefined);
     setBusy(true);
     setError("");
     setMessage("");
@@ -113,7 +121,10 @@ export default function JenkinsDeploymentSetup({ projectId }: { projectId: strin
       <div className="jenkins-deployment-requirements">
         <strong>Application checks</strong>
         <span>Serve HTTP on this port. <code>/version</code> must return the full commit SHA, <code>/ready</code> must return <code>ready</code>, and <code>/smoke</code> must return <code>ok</code>.</span>
-        <span>Bankai creates a temporary Kubernetes cluster on the trusted Jenkins agent for each run, then removes it after verification.</span>
+        <span>On Bankai-managed Jenkins, Bankai automatically starts a single-use trusted Docker worker when the run is queued. That worker creates the temporary Kubernetes cluster and is removed after verification; users do not install Kubernetes or add Jenkins nodes.</span>
+        {localController
+          ? <span role="alert">This project is connected to local Jenkins. It has no automatically provisioned trusted worker, so verification will queue until a trusted-docker cloud is configured. Bankai will not run it on the controller. Connect to Bankai-managed Jenkins to have workers provisioned automatically.</span>
+          : <span>Self-hosted Jenkins must provide a trusted-docker cloud capable of provisioning isolated workers. Bankai will not run this verification on the Jenkins controller or its built-in node.</span>}
       </div>
       {executor && <p className="jenkins-deployment-executor">Managed executor <code>{executor}</code></p>}
     </div>}
