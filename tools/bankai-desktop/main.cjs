@@ -1,5 +1,5 @@
 const { ensureManagedRepository } = require('./jenkins-managed.cjs');
-const { getJenkinsBuildCommit } = require('./jenkins-revision.cjs');
+const { getJenkinsBuildCommit, findMatchingBuild } = require('./jenkins-revision.cjs');
 const { prepareJob } = require('./jenkins-direct.cjs');
 const { app, BrowserWindow, WebContentsView, Menu, shell, ipcMain, safeStorage } = require('electron');
 const path = require('node:path');
@@ -463,11 +463,7 @@ async function resumeJenkinsJob(event, jobUrl, existingBuildUrl) {
     if (build.origin !== job.origin || !build.pathname.startsWith(`${job.pathname.replace(/\/$/, '')}/`)) throw new Error('The recorded build is outside the selected Jenkins job.');
     buildUrl = build.toString();
   } else {
-    const response = await jenkinsFetch(credentials, `${job.toString().replace(/\/$/, '')}/lastBuild/api/json`);
-    if (!response.ok) throw new Error(`Could not inspect the latest Jenkins build (HTTP ${response.status}).`);
-    const latest = await response.json();
-    if (!latest.url) throw new Error('Jenkins has no recorded build to reconcile. Check Jenkins before starting another build.');
-    buildUrl = latest.url;
+    throw new Error("A recorded or reconciled Jenkins build URL is required.");
   }
   const validatedBuild = validateJenkinsResourceUrl(credentials, buildUrl);
   if (validatedBuild.origin !== job.origin || !validatedBuild.pathname.startsWith(`${job.pathname.replace(/\/$/, '')}/`)) throw new Error('The recorded build is outside the selected Jenkins job.');
@@ -505,22 +501,20 @@ async function findRecentJenkinsBuild(jobUrl, since, expectedCommitSha, runId) {
   const threshold = Date.parse(since || '');
   if (!Number.isFinite(threshold)) return null;
   if (typeof expectedCommitSha !== 'string' || !/^[a-f0-9]{40}$/i.test(expectedCommitSha)) return null;
-  const response = await jenkinsFetch(credentials, `${job.toString().replace(/\/$/, '')}/api/json?tree=builds[number,url,timestamp,building,result,actions[parameters[name,value],revision[pullHash],lastBuiltRevision[SHA1]]]&{0,30}`);
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`Could not inspect recent Jenkins builds (HTTP ${response.status}).`);
-  const history = await response.json();
-  for (const build of history.builds || []) {
-    const timestamp = Number(build.timestamp);
-    const params = (build.actions ?? []).flatMap(action => action.parameters ?? []);
-    const matches = runId ? params.some(p => p.name === 'BANKAI_RUN_ID' && p.value === runId)
-      && params.some(p => p.name === 'BANKAI_COMMIT_SHA' && p.value === expectedCommitSha)
-      : getJenkinsBuildCommit(build) === expectedCommitSha.toLowerCase();
-    if (!build.url || !Number.isFinite(timestamp) || timestamp < threshold - 10_000 || !matches) continue;
-    const target = validateJenkinsResourceUrl(credentials, build.url);
-    if (target.origin !== job.origin || !target.pathname.startsWith(`${job.pathname.replace(/\/$/, '')}/`)) throw new Error('Jenkins returned a recent build outside the selected pull request job.');
-    return { url: target.toString(), timestamp, building: build.building === true };
-  }
-  return null;
+  const build = await findMatchingBuild(async (offset, size) => {
+    const url = new URL(job.toString().replace(/\/$/, "") + "/api/json");
+    url.searchParams.set("tree", `allBuilds[number,url,timestamp,building,actions[parameters[name,value],lastBuiltRevision[SHA1]]]{${offset},${offset + size}}`);
+    const response = await jenkinsFetch(credentials, url.toString());
+    if (response.status === 404) return [];
+    if (!response.ok) throw new Error(`Could not inspect Jenkins history (HTTP ${response.status}).`);
+    const history = await response.json();
+    if (!Array.isArray(history.allBuilds)) throw new Error("Jenkins did not return the requested build history.");
+    return history.allBuilds;
+  }, threshold, expectedCommitSha, runId);
+  if (!build) return null;
+  const target = validateJenkinsResourceUrl(credentials, build.url);
+  if (target.origin !== job.origin || !target.pathname.startsWith(job.pathname.replace(/\/$/, "") + "/")) throw new Error("Jenkins returned a build outside the selected job.");
+  return {url:target.toString(),timestamp:build.timestamp,building:build.building === true};
 }
 async function getJenkinsBuildLog(buildUrl) {
   const credentials = await readJenkinsCredentials();
