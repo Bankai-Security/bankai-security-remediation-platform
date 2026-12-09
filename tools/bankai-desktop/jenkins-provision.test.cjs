@@ -156,3 +156,22 @@ test('sets the Jenkins URL to the connected address when a fresh controller has 
   assert.deepEqual(posts, ['c1']);
   assert.deepEqual(await ensureRootUrl(local, fetchJenkins), {configured:false, url:'http://localhost:8080/'});
 });
+
+test('a retry ignores update-center failures left over from an earlier attempt', async () => {
+  const stale = [{id:26, name:'jjwt-api', status:{type:'Failure'}}, {id:88, name:'github-branch-source', status:{type:'Failure'}}];
+  let requested = false;
+  const active = new Set(REQUIRED_PLUGINS.filter(p => p !== 'github-branch-source'));
+  const fetchJenkins = async (_c, url) => {
+    if (url.endsWith('/crumbIssuer/api/json')) return crumb();
+    if (url.includes('pluginManager/api/json')) return Response.json({plugins:[...active].map(shortName => ({shortName, active:true}))});
+    if (url.endsWith('/installNecessaryPlugins')) { requested = true; return new Response('', {status:302}); }
+    if (url.includes('updateCenter/api/json')) {
+      if (!requested) return Response.json({restartRequiredForCompletion:false, jobs:stale});
+      active.add('github-branch-source');
+      return Response.json({restartRequiredForCompletion:false, jobs:[...stale, {id:6396, name:'jjwt-api', status:{type:'Success'}},
+        {id:6398, name:'github-branch-source', status:{type:'Success'}}]});
+    }
+    throw new Error('unexpected ' + url);
+  };
+  assert.deepEqual(await ensureRequiredPlugins(local, fetchJenkins, noWait), {installed:['github-branch-source'], restarted:false});
+});

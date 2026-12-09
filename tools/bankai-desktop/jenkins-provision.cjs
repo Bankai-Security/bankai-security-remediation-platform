@@ -21,6 +21,10 @@ async function ensureRequiredPlugins(credentials, fetchJenkins, {sleep = default
   const needed = REQUIRED_PLUGINS.filter(p => !active.has(p));
   if (!needed.length) return {installed:[]};
   const manual = `Install ${needed.join(', ')} in Manage Jenkins > Plugins, then reconnect.`;
+  const centerUrl = base + '/updateCenter/api/json?tree=restartRequiredForCompletion,jobs[id,name,status[success,type]]';
+  // Update-center jobs stay listed until Jenkins restarts, so a failure from an earlier attempt must not fail this one.
+  const before = await fetchJenkins(credentials, centerUrl).then(r => r.ok ? r.json() : {jobs:[]}).catch(() => ({jobs:[]}));
+  const lastJobId = Math.max(0, ...(before.jobs || []).map(job => Number(job.id) || 0));
   const post = withCrumbs(credentials, fetchJenkins);
   const requested = await post(credentials, base + '/pluginManager/installNecessaryPlugins', {method:'POST',
     headers:{'Content-Type':'text/xml'}, body:'<jenkins>' + needed.map(p => `<install plugin="${p}@latest"/>`).join('') + '</jenkins>'});
@@ -29,12 +33,12 @@ async function ensureRequiredPlugins(credentials, fetchJenkins, {sleep = default
   }
   let center;
   for (let i = 0; i < attempts; i++) {
-    const response = await fetchJenkins(credentials, base + '/updateCenter/api/json?tree=restartRequiredForCompletion,jobs[name,status[success,type]]');
+    const response = await fetchJenkins(credentials, centerUrl);
     if (response.ok) {
       center = await response.json();
       // Only terminal statuses count as finished: unknown or in-progress types (Pending, Installing, ...) keep waiting.
       const terminal = new Set(['Success', 'SuccessButRequiresRestart', 'Skipped', 'Failure']);
-      const jobs = (center.jobs || []).filter(job => job.status?.type);
+      const jobs = (center.jobs || []).filter(job => job.status?.type && !(Number(job.id) <= lastJobId));
       if (jobs.some(job => job.status.type === 'Failure')) throw new Error(`Jenkins could not download the required plugins from its update center. ${manual}`);
       const finished = name => jobs.some(job => job.name === name && terminal.has(job.status.type));
       if (jobs.every(job => terminal.has(job.status.type)) && needed.every(finished)) break;
