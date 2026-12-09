@@ -55,6 +55,27 @@ async function ensureRequiredPlugins(credentials, fetchJenkins, {sleep = default
   throw new Error(`Jenkins has not come back with the new plugins active. Wait for Jenkins to finish restarting, then reconnect. `
     + `If Jenkins runs in a container without a restart policy, start the container again first. If it persists, ${manual}`);
 }
+/**
+ * Builds only get JENKINS_URL once the controller's URL is configured, and a fresh controller has none until someone
+ * finishes the setup wizard. The verifier needs it to bind the CI build to this controller, so set it to the address
+ * the user connected with. A URL that is already set is never changed.
+ */
+async function ensureRootUrl(credentials, fetchJenkins) {
+  const base = credentials.url.replace(/\/$/, '');
+  const read = async () => {
+    const response = await fetchJenkins(credentials, base + '/api/json?tree=url');
+    return response.ok ? (await response.json()).url : null;
+  };
+  const current = await read();
+  if (current) return {configured:false, url:current};
+  const rootUrl = base + '/';
+  const post = withCrumbs(credentials, fetchJenkins);
+  const saved = await post(credentials, base + '/setupWizard/configureInstance', {method:'POST',
+    headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:new URLSearchParams({rootUrl}).toString()}).catch(() => null);
+  if (saved?.ok && await read() === rootUrl) return {configured:true, url:rootUrl};
+  throw new Error(`Set the Jenkins URL to ${rootUrl} in Manage Jenkins > System, then reconnect. Builds need it to identify this controller.`);
+}
+
 function isLoopback(url) {
   return ['localhost', '127.0.0.1', '[::1]', '::1'].includes(new URL(url).hostname);
 }
@@ -106,4 +127,4 @@ async function ensureLocalVerificationAgent(credentials, fetchJenkins, {docker, 
   return {provisioned:false, reason:`The verification agent container started but has not connected to Jenkins. Check "docker logs ${AGENT_CONTAINER}".`};
 }
 
-module.exports = {ensureRequiredPlugins, ensureLocalVerificationAgent, REQUIRED_PLUGINS, AGENT_NODE, AGENT_CONTAINER};
+module.exports = {ensureRequiredPlugins, ensureLocalVerificationAgent, ensureRootUrl, REQUIRED_PLUGINS, AGENT_NODE, AGENT_CONTAINER};

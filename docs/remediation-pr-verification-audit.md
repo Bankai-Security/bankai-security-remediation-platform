@@ -12,7 +12,7 @@ Started as a static review on 2026-12-09, then re-checked row by row against the
 
 | # | Area | Failure | Finding | Status | Commit | Test |
 |---|---|---|---|---|---|---|
-| A1 | Connect | Jenkinsfile.verification needs a `trusted-docker` agent with python3, kind, docker, skopeo, kubectl | Confirmed | Fixed (live): preflight reports every missing prerequisite at once, and `infrastructure/jenkins/agent` provides a ready agent image. Provisioning that agent is still a human step on self-hosted Jenkins | 454b8b6, be7432f, e1aae72 | jenkins-preflight.test.cjs (3 tests), live preflight |
+| A1 | Connect | Jenkinsfile.verification needs a `trusted-docker` agent with python3, kind, docker, skopeo, kubectl | Confirmed | Fixed (live): for a controller on the user's computer, connect installs the required plugins and starts the Docker agent. Remote controllers get every missing prerequisite reported at once | 454b8b6, be7432f, e1aae72 | jenkins-preflight.test.cjs (3 tests), live preflight |
 | A2 | Authorization | Checkout needs a reachable broker and valid enrollment | Confirmed (by design) | Open: connect does not test a broker checkout | — | — |
 | A3 | CSRF | Crumb failures not surfaced on every path | Confirmed on jenkins-managed.cjs and jenkins-direct.cjs (N1) | Fixed (unit) | be7432f | jenkins-crumb.test.cjs (3 tests) |
 | A4 | Queue | lastBuild hides earlier completions | Confirmed | Fixed (live): `findMatchingBuild` found run IDs across real out-of-order build history | 3fb2f6c | jenkins-reconciliation.test.cjs, live recovery |
@@ -57,7 +57,6 @@ The simulated tests passed while all of these were broken.
 | L4 | Concurrent verifications failed with URLError: port-forward reset or exited before the app listened | Fixed (live): TCP readiness probe, supervised port-forward, resets treated as transient | fb137e8 | `test_connection_reset_is_transient`, PortForward tests |
 | L5 | Behind a corporate proxy, kubectl sent kind API traffic to the proxy (denied) | Fixed (live) | 4655d56 | CorporateProxy tests |
 | L6 | Password Basic auth: the crumb is bound to a web session, so POSTs return 403 without the session cookie | Observed live with a password. Desktop asks for an API token, which works | Open: Desktop should say "use an API token" when this happens | — |
-
-## Not covered here
-
-Webhook replay relies on the unique `pipeline_runs(ticket_id, commit_sha)` index and the `(run_id, destination)` delivery key; it has not been replayed live. Plugin version variance is untested beyond Jenkins 2.580.3. Windows agents are unsupported: the pipeline uses `sh` and kind. Production deploys are not part of this flow.
+| L7 | A fresh controller has no Jenkins URL until the setup wizard is finished, so builds get no `JENKINS_URL` and verification fails | Fixed (live): connect sets the URL to the connected address, and only when none is set | this commit | `sets the Jenkins URL to the connected address when a fresh controller has none` |
+| L8 | Plugin auto-install treated unknown update-center statuses as finished and restarted Jenkins mid-download. The stock Jenkins image then exits and stays down without a restart policy | Fixed (live): waits for a terminal status on every requested plugin. A dynamic load needs no restart | edaf357 | `waits for every requested plugin to finish before checking or restarting` |
+| L9 | Docker 29 `docker push` uploads an OCI index with attestations. The verifier accepts only single-platform manifests | Open (minor): Bankai CI pushes with buildah (single manifest) | — | — |

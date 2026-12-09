@@ -138,3 +138,21 @@ test('waits for every requested plugin to finish before checking or restarting',
   assert.equal(result.restarted, false);
   assert.ok(poll >= 3);
 });
+
+test('sets the Jenkins URL to the connected address when a fresh controller has none', async () => {
+  const {ensureRootUrl} = require('./jenkins-provision.cjs');
+  let configured = null, posts = [];
+  const fetchJenkins = async (_c, url, options = {}) => {
+    if (url.endsWith('/crumbIssuer/api/json')) return crumb();
+    if (url.includes('/api/json?tree=url')) return Response.json({url:configured});
+    if (url.endsWith('/setupWizard/configureInstance')) {
+      posts.push(options.headers['Jenkins-Crumb']);
+      configured = new URLSearchParams(options.body).get('rootUrl');
+      return Response.json({status:'ok'});
+    }
+    throw new Error('unexpected ' + url);
+  };
+  assert.deepEqual(await ensureRootUrl(local, fetchJenkins), {configured:true, url:'http://localhost:8080/'});
+  assert.deepEqual(posts, ['c1']);
+  assert.deepEqual(await ensureRootUrl(local, fetchJenkins), {configured:false, url:'http://localhost:8080/'});
+});

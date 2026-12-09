@@ -1,5 +1,5 @@
 const {readCrumbs, controllerPreflight} = require('./jenkins-preflight.cjs');
-const {ensureRequiredPlugins, ensureLocalVerificationAgent} = require('./jenkins-provision.cjs');
+const {ensureRequiredPlugins, ensureLocalVerificationAgent, ensureRootUrl} = require('./jenkins-provision.cjs');
 const { ensureManagedRepository } = require('./jenkins-managed.cjs');
 const { getJenkinsBuildCommit, findMatchingBuild } = require('./jenkins-revision.cjs');
 const { prepareJob } = require('./jenkins-direct.cjs');
@@ -717,6 +717,7 @@ ipcMain.handle('bankai:jenkins-connect', async (event, input) => {
   if (!credentials.username || !credentials.apiToken) throw new Error('Enter your Jenkins username and API token.');
   // One-time provisioning: required plugins, then a local Docker verification agent when Jenkins runs on this computer.
   const plugins = await ensureRequiredPlugins(credentials, jenkinsFetch);
+  await ensureRootUrl(credentials, jenkinsFetch);
   const agent = await ensureLocalVerificationAgent(credentials, jenkinsFetch, {docker: runDocker, buildContext: verificationAgentContext()});
   let preflight;
   try { preflight = await controllerPreflight(credentials, jenkinsFetch); }

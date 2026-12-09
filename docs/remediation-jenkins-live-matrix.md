@@ -39,11 +39,19 @@ What was not run: the Bankai backend, GitHub, Jira, and the CI half of the pipel
 
 ## One-time connect claim
 
-The claim does not hold yet for a fresh controller. These steps still need a human:
-1. Install the GitHub Branch Source, Pipeline Multibranch, Pipeline Declarative and Folders plugins. Desktop installs only the Bankai plugin. Preflight names the missing ones.
-2. Provision a `trusted-docker` agent with the Docker socket, for example from `infrastructure/jenkins/agent`.
-3. Provision a `pr-container` CI agent.
-4. Create a Jenkins API token. A password fails POSTs with 403 (L6).
-5. On a plain-HTTP controller, set `BANKAI_ALLOW_LOCAL_JENKINS_HTTP=1` on the agent. For non-default job layouts, set `BANKAI_CI_JOB_PATH`. For a private registry, provide `REGISTRY_AUTH_FILE`. Behind a proxy, set `HTTP(S)_PROXY`. These are agent settings, not Bankai config.
+Re-run on 2026-12-09 against a stock `jenkins/jenkins:2.580.3-lts-jdk21` container. It started with no plugins, no agents and the setup wizard not completed, and ran with no restart policy. Desktop's connect provisioning (`tools/bankai-desktop/jenkins-provision.cjs`) was called directly. Executed:
 
-Once those are done, the verification job runs with no further steps for every case executed above.
+1. Required plugins: all four installed from the update center in 187 s. They loaded dynamically, so Jenkins did not restart.
+2. Jenkins URL: the controller had none (the wizard was never finished). Connect set it to the connected address. Without it, builds have no `JENKINS_URL`, and the verifier failed with `configuration/invalid_request` (executed, before the fix).
+3. Verification agent: Bankai created an EXCLUSIVE `trusted-docker` node and started the Docker agent over WebSocket. It was online in 8 s.
+4. Preflight passed, with one warning: no `pr-container` CI agent.
+5. A second connect changed nothing.
+6. A verification job on the auto-provisioned agent passed: SUCCESS, report archived, Desktop parse OK, cluster cleaned up.
+
+Steps that still need a human:
+- Create a Jenkins API token. The UI asks for it; a password fails POSTs (L6).
+- Provide a `pr-container` CI agent for container-image builds. Connect warns about it but does not block.
+- Remote controllers: Bankai never attaches the user's computer as an agent. Their trusted-docker agent and agent settings (private registry auth, proxy, job path) stay manual.
+- A controller whose update center is unreachable (air-gapped) gets the exact plugin list to install manually.
+
+Test-only setup in this run: the throwaway registry was plain HTTP, so the agent was told to treat it as insecure. Real registries use HTTPS.
