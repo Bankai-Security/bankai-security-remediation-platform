@@ -630,3 +630,8 @@
   .tcp-stage--active .tcp-bar::after { animation: none; width: 100%; opacity: .7; }
   .tcp-pulse::after { animation: none; display: none; }
 }
+
+/* Row values never break mid-word: the card's overflow-wrap: anywhere split "Passed" and "staging". */
+.tcp-rows dd, .tcp-chip, .tcp-value, .tcp-env { overflow-wrap: normal; white-space: nowrap; }
+.tcp-value, .tcp-env { flex: 0 0 auto; }
+.tcp-rows dd .tcp-truncate { flex: 0 1 auto; }
