@@ -327,7 +327,7 @@
 .tcp-headline { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .tcp-headline-row { display: flex; align-items: center; gap: 8px; min-height: 22px; }
 .tcp-headline-text { min-width: 0; color: var(--color-text); font-size: 12.5px; font-weight: 600; line-height: 1.35; }
-.tcp-headline-action { display: inline-flex; margin-left: auto; }
+.tcp-headline-action { display: inline-flex; flex-shrink: 0; margin-left: auto; }
 .tcp-icon { flex: 0 0 14px; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .tcp-headline--done .tcp-icon { color: var(--color-success); }
 .tcp-headline--error .tcp-icon { color: var(--color-error); }
@@ -342,7 +342,7 @@
 .tcp-headline-detail--clamp { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .tcp-headline-facts { margin: 0 0 0 22px; color: var(--color-text-faint); font-size: 10.5px; letter-spacing: .01em; }
 
-.tcp-retry { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-surface); color: var(--color-blue-text, var(--color-blue)); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
+.tcp-retry { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; white-space: nowrap; overflow-wrap: normal; padding: 3px 9px; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-surface); color: var(--color-blue-text, var(--color-blue)); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
 .tcp-retry:hover:not(:disabled) { border-color: var(--color-border-strong); background: var(--color-surface-alt); }
 .tcp-retry:disabled { opacity: .6; cursor: wait; }
 .tcp-retry:focus-visible, .tickets-card-details > summary:focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; }
