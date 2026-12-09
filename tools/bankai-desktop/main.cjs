@@ -10,6 +10,7 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const { buildEndpoint, resolveQueueUrl } = require('./jenkins-build-request.cjs');
 const { deploymentReportUrl, parseVerificationReport } = require('./jenkins-verification.cjs');
+const { waitForJobParameters } = require('./jenkins-parameters.cjs');
 const { repositoryName, pipelineUrl, pipelineConfigXml, jobsForRepository } = require('./jenkins-multibranch.cjs');
 const { listJenkinsJobs: collectJenkinsJobs } = require('./jenkins-job-listing.cjs');
 const { isCurrentIndexing, indexingFinished, summarizeIndexingLog, rateLimitDelayMs } = require('./jenkins-indexing.cjs');
@@ -360,8 +361,24 @@ async function runJenkinsJob(event, jobUrl, parameters = {}, correlationId) {
   if (parameters !== undefined) {
     const configuration = await getJenkinsJobParameters(credentials, jobUrl);
     if (!configuration.supported) throw new Error(configuration.reason || 'This Jenkins job cannot be started safely with parameters.');
-    if (configuration.parameters.length > 0) {
-      const definitions = new Map(configuration.parameters.map((item) => [item.name, item]));
+    let declared = configuration.parameters;
+    if (declared.length === 0 && entries.length) {
+      // A pull request job that branch indexing just created declares its parameters only after its first build.
+      declared = await waitForJobParameters({
+        readParameters: async () => {
+          const next = await getJenkinsJobParameters(credentials, jobUrl);
+          if (!next.supported) throw new Error(next.reason || 'This Jenkins job cannot be started safely with parameters.');
+          return next.parameters;
+        },
+        readJobState: async () => {
+          const response = await jenkinsFetch(credentials, `${target.toString().replace(/\/$/, '')}/api/json?tree=inQueue,lastBuild[building],lastCompletedBuild[number]`);
+          return response.ok ? response.json() : {};
+        },
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      });
+    }
+    if (declared.length > 0) {
+      const definitions = new Map(declared.map((item) => [item.name, item]));
       const form = new URLSearchParams();
       for (const [name, rawValue] of entries) {
         const definition = definitions.get(name);
@@ -371,7 +388,7 @@ async function runJenkinsJob(event, jobUrl, parameters = {}, correlationId) {
         if (definition.choices.length && !definition.choices.includes(rawValue)) throw new Error(`Choose a listed value for ${name}.`);
         form.set(name, rawValue);
       }
-      for (const definition of configuration.parameters) {
+      for (const definition of declared) {
         if ((!form.has(definition.name) || !form.get(definition.name)) && !definition.defaultValue) throw new Error(`Enter a value for ${definition.name} before deploying.`);
         if (definition.choices.length && form.has(definition.name) && !definition.choices.includes(form.get(definition.name))) throw new Error(`Choose a listed value for ${definition.name}.`);
       }
