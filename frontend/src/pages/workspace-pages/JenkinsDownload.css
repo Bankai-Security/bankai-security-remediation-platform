@@ -199,22 +199,32 @@
 .jenkins-run-status--failure { border-color: var(--color-error); color: var(--color-error); }
 .jenkinsfile-setup { width: 100%; margin-top: 28px; padding-top: 23px; border-top: 1px solid var(--color-divider); text-align: left; }
 .jenkinsfile-setup.jenkins-deployment-setup { margin-top: 25px; padding: 22px 24px 24px; border: 1px solid var(--color-border); border-radius: 14px; background: var(--color-surface-alt); }
-.jenkins-deployment-enable { margin-top: 14px; display: flex; align-items: flex-start; gap: 9px; color: var(--color-text-subtle); font-size: 13px; line-height: 1.5; cursor: pointer; }
-.jenkins-deployment-enable input { width: 15px; height: 15px; flex: 0 0 auto; margin: 2px 0 0; accent-color: var(--color-blue); }
-.jenkins-deployment-options { margin-top: 17px; padding: 2px 16px 16px; border: 1px solid var(--color-border); border-radius: 11px; background: var(--color-surface); }
-.jenkins-deployment-options > .jenkins-deployment-enable:first-child { margin-top: 13px; }
-.jenkins-deployment-field { margin-top: 16px; }
-.jenkins-deployment-field > label { display: block; margin-bottom: 7px; color: var(--color-text-subtle); font-size: 12px; font-weight: 650; }
-.jenkins-deployment-setup input:not([type="checkbox"]), .jenkins-deployment-setup select, .jenkins-deployment-parameter input { width: 100%; min-height: 42px; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--color-border-strong); border-radius: 9px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 13px; transition: border-color .15s ease, box-shadow .15s ease; }
-.jenkins-deployment-setup input:not([type="checkbox"]):focus, .jenkins-deployment-setup select:focus, .jenkins-deployment-parameter input:focus { outline: none; border-color: var(--color-blue); box-shadow: 0 0 0 3px rgba(59, 130, 246, .14); }
-.jenkins-deployment-setup select:disabled { opacity: .65; cursor: not-allowed; }
-.jenkins-deployment-actions { margin-top: 18px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-.jenkins-deployment-actions button.jenkins-download-cta { border: 0; font-family: inherit; cursor: pointer; }
-.jenkins-deployment-actions .jenkins-browser-status { margin: 0; }
-.jenkins-deployment-options .jenkins-download-note { max-width: 620px; margin-top: 9px; }
-.jenkins-deployment-parameter { margin-top: 13px; display: flex; flex-direction: column; gap: 6px; }
-.jenkins-deployment-parameter label { color: var(--color-text-subtle); font-size: 12px; font-weight: 600; }
-.jenkins-deployment-parameter label span, .jenkins-deployment-param-help { color: var(--color-text-faint); font-size: 11px; font-weight: 400; line-height: 1.5; }
+.jenkins-deployment-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
+.jenkins-deployment-heading h2 { margin: 0; color: var(--color-text); font-size: 18px; }
+.jenkins-deployment-heading p { margin: 6px 0 0; color: var(--color-text-muted); font-size: 12px; line-height: 1.5; }
+.jenkins-deployment-state { flex: 0 0 auto; padding: 5px 9px; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-surface); color: var(--color-text-muted); font-size: 11px; font-weight: 650; }
+.jenkins-deployment-state--enabled { border-color: color-mix(in srgb, var(--color-success) 35%, transparent); color: var(--color-success); }
+.jenkins-deployment-enable { margin-top: 18px; padding: 13px 14px; display: flex; align-items: flex-start; gap: 11px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface); color: var(--color-text); cursor: pointer; }
+.jenkins-deployment-enable input { width: 16px; height: 16px; flex: 0 0 auto; margin: 2px 0 0; accent-color: var(--color-blue); }
+.jenkins-deployment-enable > span { display: flex; flex-direction: column; gap: 3px; font-size: 13px; line-height: 1.45; }
+.jenkins-deployment-enable strong { font-weight: 650; }
+.jenkins-deployment-enable small { color: var(--color-text-muted); font-size: 11px; }
+.jenkins-deployment-fields { margin-top: 16px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.jenkins-deployment-field { min-width: 0; display: flex; flex-direction: column; gap: 7px; color: var(--color-text-subtle); font-size: 12px; font-weight: 650; }
+.jenkins-deployment-field input { width: 100%; min-height: 42px; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--color-border-strong); border-radius: 9px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 13px; font-weight: 400; transition: border-color .15s ease, box-shadow .15s ease; }
+.jenkins-deployment-field input:focus { outline: none; border-color: var(--color-blue); box-shadow: 0 0 0 3px rgba(59, 130, 246, .14); }
+.jenkins-deployment-field input:disabled { opacity: .65; cursor: not-allowed; }
+.jenkins-deployment-field small { color: var(--color-text-faint); font-size: 11px; font-weight: 400; }
+.jenkins-deployment-requirements { grid-column: 1 / -1; padding: 13px 14px; display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface); color: var(--color-text-muted); font-size: 11px; line-height: 1.55; }
+.jenkins-deployment-requirements strong { color: var(--color-text); font-size: 12px; }
+.jenkins-deployment-requirements code { color: var(--color-text); }
+.jenkins-deployment-executor { grid-column: 1 / -1; margin: 0; color: var(--color-text-muted); font-size: 11px; overflow-wrap: anywhere; }
+.jenkins-deployment-executor code { color: var(--color-text); }
+.jenkins-deployment-actions { margin-top: 18px; padding-top: 15px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; border-top: 1px solid var(--color-divider); }
+.jenkins-deployment-actions button.jenkins-download-cta { min-height: 40px; margin: 0; padding: 0 16px; border: 0; font-family: inherit; cursor: pointer; }
+.jenkins-deployment-message, .jenkins-deployment-error { margin: 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.jenkins-deployment-message { color: var(--color-success); }
+.jenkins-deployment-error { color: var(--color-error); }
 .jenkinsfile-setup-heading { margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; }
 .jenkinsfile-setup-heading h2 { margin: 4px 0 0; color: var(--color-text); font-size: 18px; }
 .jenkinsfile-setup-eyebrow { color: var(--color-text-faint); font-size: 10px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
@@ -250,7 +260,8 @@
   .jenkins-choice-group { grid-template-columns: 1fr; }
   .jenkins-download-actions { flex-direction: column; gap: 13px; }
   .jenkinsfile-setup.jenkins-deployment-setup { padding: 18px 16px; }
-  .jenkins-deployment-options { padding-right: 12px; padding-left: 12px; }
+  .jenkins-deployment-fields { grid-template-columns: 1fr; }
+  .jenkins-deployment-requirements, .jenkins-deployment-executor { grid-column: auto; }
   .jenkins-connected-row { align-items: flex-start; flex-direction: column; }
   .jenkins-connected-row .jenkins-connected-actions { justify-content: flex-start; gap: 12px; }
   .jenkins-deployment-actions { align-items: flex-start; flex-direction: column; }

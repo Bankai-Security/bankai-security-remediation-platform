@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { ApiError, authorizeJenkinsRepository, type JenkinsRepositoryEnrollment, createJenkinsfilePullRequest, generateJenkinsfileProposal, getGithubConnection, getJenkinsCheckoutSetup, getVerificationSettings, inspectJenkinsfile, recordJenkinsAuditAction, reportJenkinsSetupFailure, setVerificationProvider, updateJenkinsfilePullRequest, type JenkinsCheckoutSetup, type JenkinsfileInspection, type JenkinsfileProposal, type JenkinsfilePullRequest } from '../../lib/api';
 import jenkinsLogo from '../../assets/jenkins.svg';
 import { useProject } from '../../lib/project-context';
@@ -112,12 +112,10 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
   const [username, setUsername] = useState('');
   const [apiToken, setApiToken] = useState('');
   const [jobs, setJobs] = useState<JenkinsJob[]>([]);
-  const [deploymentJobs, setDeploymentJobs] = useState<JenkinsJob[]>([]);
   const [selectedJob, setSelectedJob] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [readiness, setReadiness] = useState<JenkinsCheckoutSetup | null>(null);
-  const [deploymentStatus, setDeploymentStatus] = useState<{enabled: boolean; verificationEnabled: boolean} | null>(null);
   const [busy, setBusy] = useState(false);
   const [run, setRun] = useState<JenkinsJobProgress | null>(null);
   const [browserOpen, setBrowserOpen] = useState(false);
@@ -129,7 +127,6 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
   const queueBrowserBoundsRef = useRef<() => void>(() => undefined);
   const browserResizeStart = useRef<{ pointerId: number; x: number; width: number } | null>(null);
   const browserRestoredWidth = useRef(browserWidth);
-  const updateDeploymentStatus = useCallback((status: {enabled: boolean; verificationEnabled: boolean}) => setDeploymentStatus(status), []);
   const [choice, setChoice] = useState<'unset' | 'enabled' | 'skipped'>(() => {
     try {
       const saved = localStorage.getItem(`bankai-jenkins-choice:${projectId}`);
@@ -259,10 +256,8 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
           setReadiness(readinessState);
           if (choice === 'enabled' && !readinessState.jenkinsfileReady) setError(readinessState.jenkinsfileMessage);
         }
-        const availableDeploymentJobs: JenkinsJob[] = [];
         if (active) {
           setJobs(discovered);
-          setDeploymentJobs(availableDeploymentJobs);
           try {
             const savedJob = localStorage.getItem(`bankai-jenkins-job:${projectId}`) || '';
             const selected = discovered.find((job) => job.url === pipelineUrl) ?? discovered.find((job) => job.url === savedJob);
@@ -317,7 +312,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
       setChoice('enabled');
       try { localStorage.setItem(`bankai-jenkins-choice:${projectId}`, 'enabled'); } catch { /* preference is optional */ }
       void recordJenkinsAuditAction(projectId, 'connected').catch(() => undefined);
-      setConnection(result); setJobs(result.jobs); setDeploymentJobs([]); setApiToken('');
+      setConnection(result); setJobs(result.jobs); setApiToken('');
       let savedJob = '';
       try { savedJob = localStorage.getItem(`bankai-jenkins-job:${projectId}`) || ''; } catch { /* optional convenience */ }
       const validSavedJob = result.jobs.find((job) => job.url === result.pipeline.url) || result.jobs.find((job) => job.url === savedJob);
@@ -340,7 +335,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
       await api.closeJenkinsBrowser();
       setBrowserOpen(false); setBrowserExpanded(false);
       void recordJenkinsAuditAction(projectId, 'disconnected').catch(() => undefined);
-      setConnection({ connected: false }); setJobs([]); setDeploymentJobs([]); setSelectedJob('');  setApiToken(''); setRun(null); setMessage('Jenkins disconnected.');
+      setConnection({ connected: false }); setJobs([]); setSelectedJob('');  setApiToken(''); setRun(null); setMessage('Jenkins disconnected.');
       try { localStorage.removeItem(`bankai-jenkins-choice:${projectId}`); } catch { /* optional preference */ }
       try { localStorage.removeItem(`bankai-jenkins-job:${projectId}`); } catch { /* optional preference */ }
       try { localStorage.removeItem(`bankai-jenkins-pr-job:${projectId}`); } catch { /* optional preference */ }
@@ -432,7 +427,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
       {choice === 'enabled' && (
         <>
         <p className="jenkins-download-note">Bankai manages one multibranch pipeline per repository. Each remediation PR reuses its own child job across commits.</p>
-        {readiness && <div className="jenkins-download-note" role="status"><strong>CI {readiness.jenkinsfileReady ? 'ready' : 'needs setup'}</strong><p>{readiness.jenkinsfileMessage}</p>{readiness.checkoutAppUrl && <p>Private checkout access <a href={readiness.checkoutAppUrl} target="_blank" rel="noreferrer">Grant Bankai GitHub App access for {readiness.repo}</a>. {readiness.appConfigured ? 'Authorize this repository once.' : 'The Bankai operator still needs to configure the GitHub App.'}</p>}{deploymentStatus && <p>Deployment {deploymentStatus.enabled ? 'enabled' : 'optional, off'} · Post-deployment verification {deploymentStatus.verificationEnabled ? 'enabled' : 'optional, off'}</p>}</div>}
+        {readiness && <div className="jenkins-download-note" role="status"><strong>CI {readiness.jenkinsfileReady ? 'ready' : 'needs setup'}</strong><p>{readiness.jenkinsfileMessage}</p>{readiness.checkoutAppUrl && <p>Private checkout access <a href={readiness.checkoutAppUrl} target="_blank" rel="noreferrer">Grant Bankai GitHub App access for {readiness.repo}</a>. {readiness.appConfigured ? 'Authorize this repository once.' : 'The Bankai operator still needs to configure the GitHub App.'}</p>}</div>}
         <section className="jenkins-browser-setup" aria-label="Jenkins setup">
           {!connection.connected ? <form onSubmit={(event) => void connect(event)}>
             <label htmlFor="jenkins-url">Jenkins address</label>
@@ -461,7 +456,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
           {error && <p className="jenkins-browser-error" role="alert">{error}</p>}
           {message && <p className="jenkins-browser-status" role="status">{message}</p>}
         </section>
-        <JenkinsDeploymentSetup projectId={projectId} jobs={deploymentJobs} onStatusChange={updateDeploymentStatus} />
+        <JenkinsDeploymentSetup projectId={projectId} />
         <JenkinsfileSetup projectId={projectId} />
         </>
       )}
