@@ -28,7 +28,9 @@ ENV BUILDAH_ISOLATION=chroot STORAGE_DRIVER=vfs
 RUN python3 -m venv /opt/python && chown -R jenkins:jenkins /opt/python
 ENV PATH=/opt/python/bin:/usr/local/go/bin:$PATH
 COPY build-oci.py /opt/bankai/build-oci.py
+# Resolve short image names (FROM maven:3.9) on Docker Hub, as Docker does; buildah refuses them otherwise.
 RUN set -eu; mkdir -p /etc/bankai /etc/containers/registries.conf.d; \
+    printf 'unqualified-search-registries = ["docker.io"]\n' > /etc/containers/registries.conf.d/00-bankai-search.conf; \
     if [ -n "$BANKAI_IMAGE_REGISTRY" ]; then printf '{"registry": "%s"}\n' "$BANKAI_IMAGE_REGISTRY" > /etc/bankai/ci-artifact.json; fi; \
     if [ -n "$BANKAI_INSECURE_REGISTRY" ]; then printf '[[registry]]\nlocation = "%s"\ninsecure = true\n' "$BANKAI_INSECURE_REGISTRY" > /etc/containers/registries.conf.d/bankai-local.conf; fi; \
     chmod -R a+rX /opt/bankai /etc/bankai
