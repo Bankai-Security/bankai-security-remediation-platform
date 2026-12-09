@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { ApiError, authorizeJenkinsRepository, type JenkinsRepositoryEnrollment, createJenkinsfilePullRequest, generateJenkinsfileProposal, getGithubConnection, getJenkinsCheckoutSetup, getVerificationSettings, inspectJenkinsfile, recordJenkinsAuditAction, reportJenkinsSetupFailure, setVerificationProvider, updateJenkinsfilePullRequest, type JenkinsCheckoutSetup, type JenkinsfileInspection, type JenkinsfileProposal, type JenkinsfilePullRequest } from '../../lib/api';
 import jenkinsLogo from '../../assets/jenkins.svg';
 import { useProject } from '../../lib/project-context';
@@ -117,6 +117,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [readiness, setReadiness] = useState<JenkinsCheckoutSetup | null>(null);
+  const [deploymentStatus, setDeploymentStatus] = useState<{enabled: boolean; verificationEnabled: boolean} | null>(null);
   const [busy, setBusy] = useState(false);
   const [run, setRun] = useState<JenkinsJobProgress | null>(null);
   const [browserOpen, setBrowserOpen] = useState(false);
@@ -128,6 +129,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
   const queueBrowserBoundsRef = useRef<() => void>(() => undefined);
   const browserResizeStart = useRef<{ pointerId: number; x: number; width: number } | null>(null);
   const browserRestoredWidth = useRef(browserWidth);
+  const updateDeploymentStatus = useCallback((status: {enabled: boolean; verificationEnabled: boolean}) => setDeploymentStatus(status), []);
   const [choice, setChoice] = useState<'unset' | 'enabled' | 'skipped'>(() => {
     try {
       const saved = localStorage.getItem(`bankai-jenkins-choice:${projectId}`);
@@ -430,7 +432,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
       {choice === 'enabled' && (
         <>
         <p className="jenkins-download-note">Bankai manages one multibranch pipeline per repository. Each remediation PR reuses its own child job across commits.</p>
-        {readiness && <div className="jenkins-download-note" role="status"><strong>CI {readiness.jenkinsfileReady ? 'ready' : 'needs setup'}</strong><p>{readiness.jenkinsfileMessage}</p>{readiness.checkoutAppUrl && <p>Private checkout access <a href={readiness.checkoutAppUrl} target="_blank" rel="noreferrer">Grant Bankai GitHub App access for {readiness.repo}</a>. {readiness.appConfigured ? 'Authorize this repository once.' : 'The Bankai operator still needs to configure the GitHub App.'}</p>}<p>Deployment {localStorage.getItem(`bankai-cd-enabled:${projectId}`)==='true'?'enabled':'optional, off'} · Post-deployment verification {localStorage.getItem(`bankai-cd-verify:${projectId}`)==='true'?'enabled':'optional, off'}</p></div>}
+        {readiness && <div className="jenkins-download-note" role="status"><strong>CI {readiness.jenkinsfileReady ? 'ready' : 'needs setup'}</strong><p>{readiness.jenkinsfileMessage}</p>{readiness.checkoutAppUrl && <p>Private checkout access <a href={readiness.checkoutAppUrl} target="_blank" rel="noreferrer">Grant Bankai GitHub App access for {readiness.repo}</a>. {readiness.appConfigured ? 'Authorize this repository once.' : 'The Bankai operator still needs to configure the GitHub App.'}</p>}{deploymentStatus && <p>Deployment {deploymentStatus.enabled ? 'enabled' : 'optional, off'} · Post-deployment verification {deploymentStatus.verificationEnabled ? 'enabled' : 'optional, off'}</p>}</div>}
         <section className="jenkins-browser-setup" aria-label="Jenkins setup">
           {!connection.connected ? <form onSubmit={(event) => void connect(event)}>
             <label htmlFor="jenkins-url">Jenkins address</label>
@@ -459,7 +461,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
           {error && <p className="jenkins-browser-error" role="alert">{error}</p>}
           {message && <p className="jenkins-browser-status" role="status">{message}</p>}
         </section>
-        <JenkinsDeploymentSetup projectId={projectId} jobs={deploymentJobs} />
+        <JenkinsDeploymentSetup projectId={projectId} jobs={deploymentJobs} onStatusChange={updateDeploymentStatus} />
         <JenkinsfileSetup projectId={projectId} />
         </>
       )}

@@ -209,6 +209,7 @@
 .jenkins-deployment-setup input:not([type="checkbox"]):focus, .jenkins-deployment-setup select:focus, .jenkins-deployment-parameter input:focus { outline: none; border-color: var(--color-blue); box-shadow: 0 0 0 3px rgba(59, 130, 246, .14); }
 .jenkins-deployment-setup select:disabled { opacity: .65; cursor: not-allowed; }
 .jenkins-deployment-actions { margin-top: 18px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.jenkins-deployment-actions button.jenkins-download-cta { border: 0; font-family: inherit; cursor: pointer; }
 .jenkins-deployment-actions .jenkins-browser-status { margin: 0; }
 .jenkins-deployment-options .jenkins-download-note { max-width: 620px; margin-top: 9px; }
 .jenkins-deployment-parameter { margin-top: 13px; display: flex; flex-direction: column; gap: 6px; }

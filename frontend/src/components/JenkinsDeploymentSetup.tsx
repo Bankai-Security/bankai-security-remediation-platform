@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { getGithubConnection, getJenkinsDeploymentSettings, saveJenkinsDeploymentSettings } from "../lib/api";
 
-export default function JenkinsDeploymentSetup({ projectId }: { projectId: string; jobs?: unknown[] }) {
+type DeploymentStatus = { enabled: boolean; verificationEnabled: boolean };
+
+export default function JenkinsDeploymentSetup({ projectId, onStatusChange }: { projectId: string; jobs?: unknown[]; onStatusChange?: (status: DeploymentStatus) => void }) {
   const [enabled, setEnabled] = useState(false);
   const [environment, setEnvironment] = useState("staging");
   const [containerPort, setContainerPort] = useState("8080");
@@ -21,10 +23,11 @@ export default function JenkinsDeploymentSetup({ projectId }: { projectId: strin
       setEnvironment(configuration?.environment || "staging");
       setContainerPort(String(configuration?.containerPort ?? 8080));
       setExecutor(configuration?.jobUrl || "");
+      onStatusChange?.({enabled: configuration?.enabled === true, verificationEnabled: configuration?.verificationEnabled === true});
     }).catch(reason => { if (active) setError(String(reason)); })
       .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
-  }, [projectId]);
+  }, [projectId, onStatusChange]);
 
   const save = async () => {
     setBusy(true);
@@ -42,7 +45,8 @@ export default function JenkinsDeploymentSetup({ projectId }: { projectId: strin
         jobUrl = job.url;
         setExecutor(jobUrl);
       }
-      await saveJenkinsDeploymentSettings(projectId, {enabled, verificationEnabled: enabled, environment: environment.trim(), jobUrl, containerPort: parsedPort, parameters: {}});
+      const saved = await saveJenkinsDeploymentSettings(projectId, {enabled, verificationEnabled: enabled, environment: environment.trim(), jobUrl, containerPort: parsedPort, parameters: {}});
+      onStatusChange?.({enabled: saved.configuration.enabled, verificationEnabled: saved.configuration.verificationEnabled});
       setMessage(enabled ? "Verification executor saved." : "Automatic deployment disabled.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not configure the verification executor.");
@@ -51,7 +55,7 @@ export default function JenkinsDeploymentSetup({ projectId }: { projectId: strin
 
   return <section className="jenkinsfile-setup jenkins-deployment-setup" aria-label="Deployment verification">
     <h2>Deployment verification</h2>
-    <label><input type="checkbox" checked={enabled} disabled={busy} onChange={e => setEnabled(e.target.checked)} /> Deploy passing remediation builds to an isolated verification environment</label>
+    <label className="jenkins-deployment-enable"><input type="checkbox" checked={enabled} disabled={busy} onChange={e => setEnabled(e.target.checked)} /><span>Deploy passing remediation builds to an isolated verification environment</span></label>
     {enabled && <div className="jenkins-deployment-field">
       <label htmlFor="bankai-verification-environment">Verification environment</label>
       <input id="bankai-verification-environment" value={environment} maxLength={40} disabled={busy} onChange={e => setEnvironment(e.target.value)} />
@@ -60,7 +64,9 @@ export default function JenkinsDeploymentSetup({ projectId }: { projectId: strin
       <p>Bankai installs a temporary Kubernetes cluster on its trusted Jenkins agent for each run, deploys the exact CI image, verifies it over a private HTTP port-forward, then removes the cluster. Expose the full commit at <code>/version</code>, readiness as <code>ready</code> at <code>/ready</code>, and smoke response <code>ok</code> at <code>/smoke</code>.</p>
       {executor && <p>Configured executor <code>{executor}</code></p>}
     </div>}
-    <button type="button" disabled={busy} onClick={() => void save()}>Save deployment settings</button>
+    <div className="jenkins-deployment-actions">
+      <button className="jenkins-download-cta" type="button" disabled={busy} onClick={() => void save()}>{busy ? "Saving…" : "Save deployment settings"}</button>
+    </div>
     {message && <p role="status">{message}</p>}
     {error && <p role="alert">{error}</p>}
   </section>;
