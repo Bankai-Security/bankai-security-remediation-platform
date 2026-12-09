@@ -86,3 +86,5 @@ read access, a deployable test image, and an active Desktop reconciliation
 agent. No pre-existing Kubernetes installation or cluster is required.
 
 Runtime verification reads the full revision from /version and expects the body ready at /ready and ok at /smoke. A missing health or smoke endpoint (HTTP 404) triggers a GET to / on the same port. A successful root response records limited verification and lists the missing paths. This result keeps merge readiness closed. Connection refusal, timeouts and HTTP 502/503 get up to four attempts with jittered delays capped at two seconds. A wrong revision is definitive.
+
+The verifier accepts HTTP for loopback Jenkins only when its trusted agent environment sets BANKAI_ALLOW_LOCAL_JENKINS_HTTP=1. For a folder or custom multibranch child name set BANKAI_CI_JOB_PATH on the agent, for example /job/services/job/api/job/change-{pr}. The path is relative to the controller context and must identify the PR.

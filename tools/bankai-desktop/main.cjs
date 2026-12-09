@@ -1,3 +1,4 @@
+const {readCrumbs, controllerPreflight} = require('./jenkins-preflight.cjs');
 const { ensureManagedRepository } = require('./jenkins-managed.cjs');
 const { getJenkinsBuildCommit, findMatchingBuild } = require('./jenkins-revision.cjs');
 const { prepareJob } = require('./jenkins-direct.cjs');
@@ -145,8 +146,7 @@ async function ensureVerificationExecutor(credentials, repo, environment) {
   const inspect = () => jenkinsFetch(credentials, url + 'config.xml');
   let config = await inspect();
   if (config.status === 404) {
-    const crumbResponse = await jenkinsFetch(credentials, jenkinsApiUrl(credentials.url, 'crumbIssuer/api/json'));
-    const crumb = crumbResponse.ok ? await crumbResponse.json() : null;
+    const csrfHeaders = await readCrumbs(credentials, jenkinsFetch);
     const parameters = [...script.matchAll(/string\(name: '([A-Z_]+)'\)/g)].map(([, parameter]) =>
       '<hudson.model.StringParameterDefinition><name>' + parameter + '</name></hudson.model.StringParameterDefinition>').join('');
     const xml = '<flow-definition><description>Bankai verification for ' + escapeXml(owner + '/' + repository) + '</description>' +
@@ -154,7 +154,7 @@ async function ensureVerificationExecutor(credentials, repo, environment) {
       '</parameterDefinitions></hudson.model.ParametersDefinitionProperty></properties><definition class="org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition">' +
       '<script>' + escapeXml(script) + '</script><sandbox>true</sandbox></definition><disabled>false</disabled></flow-definition>';
     const created = await jenkinsFetch(credentials, jenkinsApiUrl(credentials.url, 'createItem?name=' + name), {
-      method: 'POST', headers: {...jenkinsCrumbHeaders(crumb), 'Content-Type':'application/xml'}, body: xml
+      method: 'POST', headers: {...csrfHeaders, 'Content-Type':'application/xml'}, body: xml
     });
     if (!created.ok) throw new Error('Jenkins could not provision the verification executor.');
     config = await inspect();
@@ -212,9 +212,7 @@ async function listJenkinsJobs(credentials, repo = null) {
   });
   return typeof repo === 'string' ? jobsForRepository(jobs, credentials.url, repo) : jobs;
 }
-function jenkinsCrumbHeaders(crumb) {
-  return crumb?.crumbRequestField && crumb?.crumb ? { [crumb.crumbRequestField]: crumb.crumb } : {};
-}
+
 async function createRepositoryMultibranchPipeline(credentials, repo) {
   const { owner, repository, name } = repositoryName(repo);
   const jobsResponse = await jenkinsFetch(credentials, jenkinsApiUrl(credentials.url, 'api/json?tree=jobs[name,url,_class]'));
@@ -234,24 +232,22 @@ async function createRepositoryMultibranchPipeline(credentials, repo) {
       // Repair jobs created by older Bankai versions. Missing owner references
       // leave the multibranch view holder uninitialized and Jenkins fails to
       // render the job page. Repost the Bankai-managed pipeline configuration.
-      const crumbResponse = await jenkinsFetch(credentials, jenkinsApiUrl(credentials.url, 'crumbIssuer/api/json'));
-      const crumb = crumbResponse.ok ? await crumbResponse.json() : null;
+      const csrfHeaders = await readCrumbs(credentials, jenkinsFetch);
       const repair = await jenkinsFetch(credentials, configUrl.toString(), {
         method: 'POST',
-        headers: { ...jenkinsCrumbHeaders(crumb), 'Content-Type': 'application/xml' },
+        headers: { ...csrfHeaders, 'Content-Type': 'application/xml' },
         body: pipelineConfigXml(owner, repository),
       });
       if (![200, 201, 302, 303].includes(repair.status)) throw new Error(`Jenkins could not repair the existing multibranch pipeline (HTTP ${repair.status}).`);
     }
     return { name, url: existing.url, created: false };
   }
-  const crumbResponse = await jenkinsFetch(credentials, jenkinsApiUrl(credentials.url, 'crumbIssuer/api/json'));
-  const crumb = crumbResponse.ok ? await crumbResponse.json() : null;
+  const csrfHeaders = await readCrumbs(credentials, jenkinsFetch);
   const xml = pipelineConfigXml(owner, repository);
   const target = new URL(jenkinsApiUrl(credentials.url, `createItem?name=${encodeURIComponent(name)}`));
   let response;
   try {
-    response = await jenkinsFetch(credentials, target.toString(), { method: 'POST', headers: { ...jenkinsCrumbHeaders(crumb), 'Content-Type': 'application/xml' }, body: xml });
+    response = await jenkinsFetch(credentials, target.toString(), { method: 'POST', headers: { ...csrfHeaders, 'Content-Type': 'application/xml' }, body: xml });
   } catch (error) {
     // Jenkins can return an error after persisting an item (for example, if
     // indexing fails during the create request). Confirm whether creation
@@ -286,12 +282,11 @@ async function scanJenkinsMultibranchPipeline(credentials, jobUrl) {
   if (beforeResponse.ok) {
     try { previousTimestamp = (await beforeResponse.json()).timestamp ?? null; } catch { /* Continue if this Jenkins version returns a different API shape. */ }
   }
-  const crumbResponse = await jenkinsFetch(credentials, jenkinsApiUrl(credentials.url, 'crumbIssuer/api/json'));
-  const crumb = crumbResponse.ok ? await crumbResponse.json() : null;
+  const csrfHeaders = await readCrumbs(credentials, jenkinsFetch);
   // Jenkins exposes the multibranch "Scan Now" action at the build endpoint.
   // For a computed folder this schedules branch indexing (and PR builds).
   const response = await jenkinsFetch(credentials, `${target.toString().replace(/\/$/, '')}/build`, {
-    method: 'POST', headers: jenkinsCrumbHeaders(crumb),
+    method: 'POST', headers: csrfHeaders,
   });
   if (![200, 201, 202, 204, 302, 303].includes(response.status)) {
     throw new Error(response.status === 404
@@ -374,14 +369,8 @@ async function runJenkinsJob(event, jobUrl, parameters = {}, correlationId) {
   const credentials = await readJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins before starting a build.');
   const target = validateJenkinsResourceUrl(credentials, jobUrl);
-  const crumbResponse = await jenkinsFetch(credentials, jenkinsApiUrl(credentials.url, 'crumbIssuer/api/json'));
-  let crumbHeaders = {};
-  if (crumbResponse.ok) {
-    const crumb = await crumbResponse.json();
-    if (crumb.crumbRequestField && crumb.crumb) crumbHeaders[crumb.crumbRequestField] = crumb.crumb;
-  } else if (crumbResponse.status !== 404) {
-    throw new Error(`Could not prepare Jenkins build request (HTTP ${crumbResponse.status}).`);
-  }
+  await controllerPreflight(credentials, jenkinsFetch);
+  const crumbHeaders = await readCrumbs(credentials, jenkinsFetch);
   let buildUrl = buildEndpoint(target.toString(), false);
   let requestOptions = { method: 'POST', headers: crumbHeaders };
   const entries = Object.entries(parameters || {});
@@ -542,12 +531,7 @@ async function cancelJenkinsBuild(buildUrl) {
   const credentials = await readJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins before stopping a build.');
   const target = validateJenkinsResourceUrl(credentials, buildUrl);
-  const crumbResponse = await jenkinsFetch(credentials, jenkinsApiUrl(credentials.url, 'crumbIssuer/api/json'));
-  const headers = {};
-  if (crumbResponse.ok) {
-    const crumb = await crumbResponse.json();
-    if (crumb.crumbRequestField && crumb.crumb) headers[crumb.crumbRequestField] = crumb.crumb;
-  } else if (crumbResponse.status !== 404) throw new Error(`Could not prepare Jenkins stop request (HTTP ${crumbResponse.status}).`);
+  const headers = await readCrumbs(credentials, jenkinsFetch);
   const response = await jenkinsFetch(credentials, `${target.toString().replace(/\/$/, '')}/stop`, { method: 'POST', headers });
   if (![200, 201, 202, 302, 303].includes(response.status)) throw new Error(response.status === 404 ? 'The Jenkins build has already finished.' : `Jenkins could not stop this build (HTTP ${response.status}).`);
   return { requested: true };
@@ -723,9 +707,7 @@ ipcMain.handle('bankai:jenkins-connect', async (event, input) => {
   if (!input || typeof input.url !== 'string' || typeof input.username !== 'string' || typeof input.apiToken !== 'string' || typeof input.repo !== 'string' || input.username.length > 256 || input.apiToken.length > 2048) throw new Error('Enter your Jenkins address, username, API token, and connect a GitHub repository to this project.');
   const credentials = { url: validateJenkinsUrl(input.url), username: input.username.trim(), apiToken: input.apiToken };
   if (!credentials.username || !credentials.apiToken) throw new Error('Enter your Jenkins username and API token.');
-  const response = await jenkinsFetch(credentials, jenkinsApiUrl(credentials.url, 'api/json?tree=mode,nodeDescription'));
-  if (!response.ok) throw new Error(response.status === 401 || response.status === 403 ? 'Jenkins rejected those credentials. Use your username and Jenkins API token.' : `Jenkins connection failed (HTTP ${response.status}).`);
-  try { await response.json(); } catch { throw new Error('That address did not return the Jenkins API. Check the server address.'); }
+  await controllerPreflight(credentials, jenkinsFetch);
   const { pipeline, jobs } = await setupRepositoryPullRequestPipeline(credentials, input.enrollment);
   // Persist the connection only after setup succeeds. Otherwise Jenkins can
   // appear connected while the required repository pipeline was never made,

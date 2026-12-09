@@ -1,3 +1,4 @@
+const {readCrumbs} = require('./jenkins-preflight.cjs');
 const { pipelineConfigXml, pipelineUrl, repositoryName } = require('./jenkins-multibranch.cjs');
 const { createHash } = require('node:crypto');
 
@@ -135,13 +136,7 @@ async function ensureBankaiCredentialsPlugin(credentials, fetchJenkins, getPlugi
   // the Advanced > Deploy Plugin form (file first, URL second).
   form.append('url', '');
   const base = credentials.url.replace(/\/$/,'');
-  let crumbs = {};
-  const crumbResponse = await fetchJenkins(credentials, `${base}/crumbIssuer/api/json`);
-  if (crumbResponse.ok) {
-    const crumb = await crumbResponse.json();
-    if (crumb.crumbRequestField && crumb.crumb) crumbs[crumb.crumbRequestField] = crumb.crumb;
-  } else if (crumbResponse.status !== 404) throw new Error('Could not prepare authenticated plugin installation in Jenkins.');
-
+  const crumbs = await readCrumbs(credentials, fetchJenkins);
   let uploadError = null;
   try {
     // Avoid Jenkins' dynamic plugin loader here. It can throw an HTTP 500 after
@@ -174,12 +169,7 @@ async function ensureBankaiCredentialsPlugin(credentials, fetchJenkins, getPlugi
   // Some Jenkins controllers cannot dynamically load plugins. The uploaded
   // HPI is already on disk in that case; request a graceful restart and wait
   // for Jenkins to report the plugin active before provisioning any jobs.
-  const restartCrumbs = await fetchJenkins(credentials, `${base}/crumbIssuer/api/json`).catch(() => null);
-  let restartHeaders = {};
-  if (restartCrumbs?.ok) {
-    const crumb = await restartCrumbs.json().catch(() => ({}));
-    if (crumb.crumbRequestField && crumb.crumb) restartHeaders[crumb.crumbRequestField] = crumb.crumb;
-  }
+  const restartHeaders = await readCrumbs(credentials, fetchJenkins);
   try {
     const restart = await fetchJenkins(credentials, `${base}/safeRestart`, {method:'POST',headers:restartHeaders});
     if (!restart.ok && ![302,303,503].includes(restart.status)) throw new Error(`Jenkins returned HTTP ${restart.status} while safely restarting for plugin activation.`);

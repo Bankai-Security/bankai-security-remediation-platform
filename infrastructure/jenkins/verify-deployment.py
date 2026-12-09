@@ -42,7 +42,9 @@ def command(args, *, timeout=120, input_text=None):
 def safe_url(value, jenkins_url):
     target = urllib.parse.urlsplit(value)
     base = urllib.parse.urlsplit(jenkins_url)
-    if (target.scheme != "https" or target.netloc != base.netloc or target.username or target.password
+    local_http = (os.environ.get("BANKAI_ALLOW_LOCAL_JENKINS_HTTP") == "1"
+                  and target.scheme == "http" and target.hostname in {"localhost", "127.0.0.1", "::1"})
+    if (target.scheme != base.scheme or (target.scheme != "https" and not local_http) or target.netloc != base.netloc or target.username or target.password
             or target.query or target.fragment or not target.path.startswith(base.path.rstrip("/") + "/job/")):
         raise ValueError("CI build is outside the connected HTTPS Jenkins server")
     return value.rstrip("/")
@@ -150,7 +152,15 @@ def run():
         jenkins_url = env.get("JENKINS_URL", "")
         build = safe_url(report["jenkinsBuildUrl"], jenkins_url)
         build_path = urllib.parse.urlsplit(build).path
-        if not re.search(r"/job/PR-" + re.escape(pr_text) + r"/[1-9][0-9]*$", build_path):
+        job_template = env.get("BANKAI_CI_JOB_PATH")
+        if job_template:
+            if "{pr}" not in job_template or not re.fullmatch(r"(?:/job/[A-Za-z0-9_.{}-]+)+", job_template):
+                raise ValueError("BANKAI_CI_JOB_PATH must be a Jenkins job path containing {pr}")
+            expected_path = urllib.parse.urlsplit(jenkins_url).path.rstrip("/") + job_template.replace("{pr}", pr_text)
+            matches_job = re.fullmatch(re.escape(expected_path) + r"/[1-9][0-9]*", build_path)
+        else:
+            matches_job = re.search(r"/job/PR-" + re.escape(pr_text) + r"/[1-9][0-9]*$", build_path)
+        if not matches_job:
             raise ValueError("CI build is not the matching pull request child")
 
         manifest = subprocess.check_output(["skopeo", "inspect", "--raw", "docker://" + image], timeout=60, stderr=subprocess.PIPE)

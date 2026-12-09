@@ -46,6 +46,7 @@
       "jenkins-indexing.cjs",
       "jenkins-multibranch.cjs",
       "jenkins-managed.cjs",
+      "jenkins-preflight.cjs",
       "jenkins-direct.cjs",
       "jenkins-verification.cjs",
       "jenkins-revision.cjs",

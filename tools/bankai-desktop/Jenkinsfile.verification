@@ -20,6 +20,24 @@ pipeline {
     stage('Deploy and verify') {
       steps {
         deleteDir()
+        sh '''
+          failures=0
+          for tool in python3 skopeo docker kind kubectl; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              echo "Install $tool on this verification agent."
+              failures=1
+            fi
+          done
+          if ! docker info >/dev/null 2>&1; then
+            echo "Grant the verification agent access to its Docker engine."
+            failures=1
+          fi
+          if ! skopeo inspect --raw -- "docker://$BANKAI_ARTIFACT_URI" >/dev/null 2>&1; then
+            echo "Check registry reachability and read access for the verification agent."
+            failures=1
+          fi
+          exit "$failures"
+        '''
         writeFile file: 'verify-deployment.py', text: new String(java.util.Base64.getDecoder().decode('BANKAI_VERIFIER_SOURCE_BASE64'), 'UTF-8')
         sh 'python3 verify-deployment.py'
       }
