@@ -29,7 +29,7 @@ function HeadlineIcon({ tone }: { tone: Headline['tone'] }) {
 }
 
 /** The card's single status sentence, with the one action that moves it forward. */
-export function PipelineHeadline({ ticket, action }: { ticket: Ticket; action?: ReactNode }) {
+export function PipelineHeadline({ ticket, action, compact = false }: { ticket: Ticket; action?: ReactNode; compact?: boolean }) {
   const headline = ticketHeadline(ticket);
   const sha = ticket.pipeline?.commitSha?.slice(0, 7);
   const facts = [ticket.cdVerificationStatus === 'passed' ? ticket.cdVerificationEnvironment : null, sha].filter(Boolean).join(' · ');
@@ -40,7 +40,7 @@ export function PipelineHeadline({ ticket, action }: { ticket: Ticket; action?: 
         <span className="tcp-headline-text">{headline.text}</span>
         {action && <span className="tcp-headline-action">{action}</span>}
       </div>
-      {headline.tone === 'active' && !ticket.githubPrNumber && (
+      {!compact && headline.tone === 'active' && !ticket.githubPrNumber && (
         <p className="tcp-headline-detail">Bankai is writing the change and will open a pull request for you to review.</p>
       )}
       {headline.detail && <p className="tcp-headline-detail tcp-headline-detail--clamp" title={headline.detail}>{headline.detail}</p>}
@@ -72,7 +72,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** The full pipeline record, laid out as label/value rows instead of stacked status blocks. */
-export function PipelineDetails({ ticket, projectId, actions }: { ticket: Ticket; projectId: string; actions?: ReactNode }) {
+export function PipelineDetails({ ticket, projectId, actions, wide = false }: { ticket: Ticket; projectId: string; actions?: ReactNode; wide?: boolean }) {
   const p = ticket.pipeline;
   const deployOn = ticket.cdStatus !== 'not_configured' || Boolean(p?.deploymentConfigured);
   const current = p?.history.find((run) => !run.superseded);
@@ -83,7 +83,7 @@ export function PipelineDetails({ ticket, projectId, actions }: { ticket: Ticket
   ].filter((m): m is string => Boolean(m));
   const setupProblem = ['failed', 'needs_review', 'cancelled'].includes(ticket.cdStatus);
   return (
-    <div className="tcp-details">
+    <div className={`tcp-details${wide ? ' tcp-details--wide' : ''}`}>
       <dl className="tcp-rows">
         <Row label="CI"><StatusValue status={ticket.ciStatus} href={ticket.ciRunUrl} /></Row>
         {deployOn && <Row label="Deployment"><StatusValue status={ticket.cdStatus === 'not_configured' ? null : ticket.cdStatus} href={ticket.cdRunUrl} fallback="Waiting" /></Row>}

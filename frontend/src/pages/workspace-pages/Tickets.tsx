@@ -1,12 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { deploymentPendingText, verificationStatusLabel } from '../../lib/deployment-pending-text';
 import { canRetryJenkinsVerification } from '../../lib/jenkins-retry';
 import { desktopPipelineId } from '../../lib/desktop-device-id';
 import { Link } from 'react-router-dom';
 import WorkspaceBreadcrumb from '../../components/WorkspaceBreadcrumb';
 import GithubIcon from '../../components/GithubIcon';
 import JiraIcon from '../../components/JiraIcon';
-import RetryFixButton from '../../components/RetryFixButton';
 import MarkdownText from '../../components/MarkdownText';
 import { PipelineDetails, PipelineHeadline, PipelineRail } from './TicketCardPipeline';
 import { ApiError, getGithubConnection, cancelQueuedJenkinsPipeline, getJenkinsDeploymentSettings, getVerificationSettings, listTickets, reconcileJenkinsDeployment, reportJenkinsDeployment, reportJenkinsDeploymentVerification, retryJenkinsDeployment, retryJenkinsDeploymentVerification, retryJenkinsVerification, retryTicketFix, syncTicketsToJira, updateTicketStatus, type Severity, type Ticket, type TicketStatus } from '../../lib/api';
@@ -37,35 +35,6 @@ function formatDue(dueDate: string | null): string {
   return new Date(`${dueDate}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-function RemediationProgress({ ticket, compact = false }: { ticket: Ticket; compact?: boolean }) {
-  if (ticket.status !== 'In Progress' || ticket.githubPrNumber || ticket.githubPrError) return null;
-  return (
-    <span
-      className={`tickets-remediation-progress${compact ? ' tickets-remediation-progress--compact' : ''}`}
-      title="Bankai is preparing a remediation pull request"
-    >
-      <span className="tickets-remediation-progress-spinner" aria-hidden="true" />
-      <span className="tickets-remediation-progress-stage">
-        {compact ? 'Preparing remediation pull request' : 'Remediation in progress · Preparing pull request'}
-      </span>
-    </span>
-  );
-}
-
-function RemediationIssue({ ticket, onRetry, retrying = false }: { ticket: Ticket; onRetry?: () => void; retrying?: boolean }) {
-  const message = ticket.githubPrError ?? ticket.githubBranchError;
-  if (!message) return null;
-  return (
-    <div className="tickets-remediation-issue" role="alert">
-      <div className="tickets-remediation-issue-heading">Automatic fix needs attention</div>
-      <p>{message}</p>
-      {onRetry && <button className="tickets-remediation-issue-retry" type="button" onClick={onRetry} disabled={retrying}>
-        {retrying ? 'Retrying…' : 'Retry fix'}
-      </button>}
-    </div>
-  );
-}
-
 function canRetryFix(t: Ticket): boolean {
   // A failure can happen before Bankai creates the remediation branch (for
   // example, when validating the original finding path). Retrying that ticket
@@ -89,59 +58,6 @@ function BranchIcon({ size }: { size: number }) {
       <path d="M18 18v-2a4 4 0 0 0-4-4H10a4 4 0 0 1-4-4V6" />
     </svg>
   );
-}
-
-function StatusDetails({ message, compact = false }: { message: string | null | undefined; compact?: boolean }) {
-  if (!message) return null;
-  if (!compact) return <span className="tickets-pipeline-error">{message}</span>;
-  return <details className="tickets-status-details">
-    <summary>View details</summary>
-    <span className="tickets-pipeline-error">{message}</span>
-  </details>;
-}
-
-function PipelineStatus({ ticket, onCancel, onRetry, retrying = false, compact = false }: { ticket: Ticket; onCancel?: () => void; onRetry?: () => void; retrying?: boolean; compact?: boolean }) {
-  if (!ticket.ciStatus) return null;
-  const label = ticket.ciStatus === 'pending_setup' ? 'CI setup pending' : ticket.ciStatus === 'passed' ? 'CI passed' : ticket.ciStatus === 'failed' ? 'CI failed'
-    : ticket.ciStatus === 'retrying' ? 'AI retrying' : ticket.ciStatus === 'needs_review' ? 'CI needs review'
-      : ticket.ciStatus === 'running' ? (!ticket.ciRunUrl ? 'Discovering PR in Jenkins' : 'CI running') : ticket.ciStatus === 'queued' ? 'Waiting for Jenkins' : 'CI cancelled';
-  const reviewHint = ticket.githubPrState === 'open' && ticket.ciStatus === 'passed'
-    ? 'Review the PR; merging stays with you.'
-    : ticket.githubPrState === 'open' && ['failed', 'needs_review', 'cancelled'].includes(ticket.ciStatus)
-      ? 'Review the PR before merging.' : null;
-  const icon = ticket.ciStatus === 'passed' ? <svg className="tickets-ci-icon tickets-ci-icon--passed" aria-label="Passed" role="img" viewBox="0 0 16 16"><path d="m3 8.2 3.1 3.1L13 4.5" /></svg>
-    : ['failed', 'needs_review'].includes(ticket.ciStatus) ? <svg className="tickets-ci-icon tickets-ci-icon--failed" aria-label="Failed" role="img" viewBox="0 0 16 16"><path d="m4 4 8 8m0-8-8 8" /></svg> : null;
-  return <div className={`tickets-pipeline-status${icon ? ' tickets-pipeline-status--result' : ''}`} title={ticket.ciError ?? label}>
-    <div className="tickets-pipeline-status-heading">
-      {icon}
-      {ticket.ciRunUrl ? <a className="tickets-pipeline-status-label" href={ticket.ciRunUrl} target="_blank" rel="noreferrer">{label}</a> : <span className="tickets-pipeline-status-label">{label}</span>}
-      <span className="tickets-pipeline-status-actions">
-        {canRetryJenkinsVerification(ticket) && onRetry && <RetryFixButton className="tickets-ci-retry" onClick={onRetry} retrying={retrying} title="Retry CI verification" size={19} />}
-        {(ticket.ciStatus === 'queued' || (ticket.ciStatus === 'running' && Boolean(ticket.ciRunUrl)) || ticket.ciStatus === 'retrying') && onCancel && <button className="tickets-pipeline-cancel" type="button" onClick={onCancel}>{ticket.ciStatus === 'queued' ? 'Cancel queued run' : ticket.ciStatus === 'running' ? 'Stop CI run' : 'Cancel AI retry'}</button>}
-      </span>
-    </div>
-    {reviewHint && <span className="tickets-pipeline-review-hint">{reviewHint}</span>}
-    <StatusDetails message={ticket.ciError} compact={compact} />
-    {ticket.pipeline && <div className="tickets-pipeline-review-hint">
-      <strong>{ticket.pipeline.verificationLabel && ticket.pipeline.verificationLabel !== ticket.pipeline.reason ? `${ticket.pipeline.verificationLabel}: ` : ''}{ticket.pipeline.reason}</strong>
-      {ticket.pipeline.commitSha && <span> · {ticket.pipeline.commitSha.slice(0,12)}</span>}
-      {ticket.pipeline.nextAction && <div>{ticket.pipeline.nextAction}</div>}
-      {ticket.pipeline.vulnerabilityRecheck && <div>Vulnerability re-check: {ticket.pipeline.vulnerabilityRecheck === 'passed' ? 'passed on this revision' : ticket.pipeline.vulnerabilityRecheck}</div>}
-      {ticket.pipeline.evidence.map(item => <div key={item.destination}>
-        {item.url ? <a href={item.url} target="_blank" rel="noreferrer">{item.destination} evidence: {item.status}</a> : <span>{item.destination} evidence: {item.status}</span>}
-        {item.error && <span role="status"> · {item.error}</span>}
-      </div>)}
-      {ticket.pipeline.history.length > 0 && <details><summary>Execution history</summary>
-        {ticket.pipeline.history.map(run => <div key={run.runId}>
-          {run.commitSha?.slice(0,12)}{run.superseded ? ' · Superseded' : ' · Current'}
-          {run.artifactDigest && <span title={run.artifactDigest}> · Artifact {run.artifactDigest.slice(0, 19)}</span>}
-          {' · CI '}{run.ci}{' · Deployment '}{run.deployment || 'pending'}{' · Verification '}{run.verification || 'pending'}
-          {run.buildUrl && <> · <a href={run.buildUrl} target="_blank" rel="noreferrer">Jenkins build</a></>}
-        </div>)}
-      </details>}
-    </div>}
-
-  </div>;
 }
 
 function isJenkinsBuildUrl(value: string | null): boolean {
@@ -171,62 +87,6 @@ function hasPipelineDetails(t: Ticket): boolean {
   return Boolean(t.ciStatus || t.cdStatus !== 'not_configured' || t.pipeline || t.githubPrError || t.githubBranchError);
 }
 
-function DeploymentStatus({ ticket, projectId, onCancel, onRetry, retrying = false, compact = false }: {
-  ticket: Ticket; projectId: string; onCancel?: () => void; onRetry?: () => void; retrying?: boolean; compact?: boolean;
-}) {
-  if (ticket.cdStatus === 'not_configured') {
-    if (ticket.pipeline?.deploymentConfigured) return <span className="tickets-pipeline-status">
-      {deploymentPendingText(ticket.ciStatus, ticket.pipeline.verificationState)}
-    </span>;
-    return <span className="tickets-pipeline-status"><Link to={`/workspace/${projectId}/jenkins`}>CD not configured · Set up</Link></span>;
-  }
-  const verificationFailureAfterDeploy = ticket.cdStatus === 'passed' && ticket.cdVerificationStatus === 'failed';
-  const canRetryDeployment = canRetryDeploymentFor(ticket);
-  const label = verificationFailureAfterDeploy ? 'Deployed · Health check failed' : ticket.cdStatus === 'passed' ? 'Deployment passed' : ticket.cdStatus === 'failed' ? 'Deployment failed'
-    : ticket.cdStatus === 'needs_review' ? 'Deployment needs review' : ticket.cdStatus === 'running' ? isJenkinsBuildUrl(ticket.cdRunUrl) ? 'Deploying' : 'Starting deployment in Jenkins'
-      : ticket.cdStatus === 'queued' ? 'Deployment queued' : 'Deployment cancelled';
-  const deploymentPassed = ticket.cdStatus === 'passed';
-  const deploymentFailed = ticket.cdStatus === 'failed' || ticket.cdStatus === 'cancelled';
-  const deploymentNeedsReview = ticket.cdStatus === 'needs_review';
-  const verificationStatus = ticket.cdVerificationStatus;
-  const verificationLabel = verificationStatusLabel(verificationStatus, ticket.pipeline?.verificationState);
-  const verificationIcon = verificationStatus === 'passed'
-    ? <svg className="tickets-ci-icon tickets-ci-icon--passed" aria-label="Verification passed" role="img" viewBox="0 0 16 16"><path d="m3 8.2 3.1 3.1L13 4.5" /></svg>
-    : verificationStatus === 'failed'
-      ? <svg className="tickets-ci-icon tickets-ci-icon--failed" aria-label="Verification failed" role="img" viewBox="0 0 16 16"><path d="m4 4 8 8m0-8-8 8" /></svg>
-      : verificationStatus === 'needs_review'
-        ? <svg className="tickets-ci-icon tickets-ci-icon--review" aria-label="Verification needs review" role="img" viewBox="0 0 16 16"><path d="M8 2.5 14 13H2L8 2.5Z" /><path d="M8 6v3.2m0 1.8h.01" /></svg>
-        : verificationStatus === 'queued' || verificationStatus === 'running'
-          ? <svg className="tickets-ci-icon tickets-ci-icon--pending" aria-label={`Verification ${verificationStatus}`} role="img" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" /><path d="M8 4.5V8l2.5 1.5" /></svg>
-        : null;
-  const verificationClass = verificationStatus === 'passed' ? ' tickets-verification-status--passed'
-    : verificationStatus === 'failed' ? ' tickets-verification-status--failed'
-      : verificationStatus === 'needs_review' ? ' tickets-verification-status--review'
-        : verificationStatus === 'queued' || verificationStatus === 'running' || verificationLabel === 'pending' ? ' tickets-verification-status--pending' : ' tickets-verification-status--unconfigured';
-  return <div className="tickets-pipeline-status" title={ticket.cdError ?? label}>
-    <div className="tickets-pipeline-status-heading">
-      {deploymentPassed && <svg className="tickets-ci-icon tickets-ci-icon--passed" aria-label="Deployment passed" role="img" viewBox="0 0 16 16"><path d="m3 8.2 3.1 3.1L13 4.5" /></svg>}
-      {deploymentFailed && <svg className="tickets-ci-icon tickets-ci-icon--failed" aria-label={ticket.cdStatus === 'cancelled' ? 'Deployment cancelled' : 'Deployment failed'} role="img" viewBox="0 0 16 16"><path d="m4 4 8 8m0-8-8 8" /></svg>}
-      {deploymentNeedsReview && <svg className="tickets-ci-icon tickets-ci-icon--review" aria-label="Deployment needs review" role="img" viewBox="0 0 16 16"><path d="M8 2.5 14 13H2L8 2.5Z" /><path d="M8 6v3.2m0 1.8h.01" /></svg>}
-      {ticket.cdRunUrl ? <a className="tickets-pipeline-status-label" href={ticket.cdRunUrl} target="_blank" rel="noreferrer">{label}</a> : <span className="tickets-pipeline-status-label">{label}</span>}
-      <span className="tickets-pipeline-status-actions">
-        {canRetryDeployment && onRetry && <RetryFixButton className="tickets-ci-retry" onClick={onRetry} retrying={retrying}
-          title={ticket.cdStatus === 'passed' && ticket.cdVerificationStatus === 'needs_review' ? 'Retry deployment verification' : ticket.cdStatus === 'needs_review' ? 'Check Jenkins and retry deployment' : 'Retry Jenkins deployment'} size={19} />}
-        {ticket.cdStatus === 'running' && onCancel && isJenkinsBuildUrl(ticket.cdRunUrl) && <button className="tickets-pipeline-cancel" type="button" onClick={onCancel}>Stop deployment</button>}
-      </span>
-    </div>
-    {ticket.cdTargetUrl && <a className="tickets-deployment-target" href={ticket.cdTargetUrl} target="_blank" rel="noreferrer">Open target</a>}
-    <span className={`tickets-verification-status${verificationClass}`} title={ticket.cdVerificationError ?? undefined}>
-      {verificationIcon}<span className="tickets-verification-copy"><span>Verification {verificationLabel}</span>
-        {ticket.cdVerificationEnvironment && <span className="tickets-verification-environment">{ticket.cdVerificationEnvironment}</span>}
-      </span>
-    </span>
-    <StatusDetails message={ticket.cdVerificationError} compact={compact} />
-    {['failed', 'needs_review', 'cancelled'].includes(ticket.cdStatus) && <Link className="tickets-deployment-target" to={`/workspace/${projectId}/jenkins`}>Review Jenkins setup</Link>}
-    <StatusDetails message={ticket.cdError} compact={compact} />
-  </div>;
-}
-
 export default function Tickets() {
   const { project } = useProject();
   const [tickets, setTickets] = useState<Ticket[] | null>(null);
@@ -250,6 +110,7 @@ export default function Tickets() {
     return () => { active = false; };
   }, [project?.id]);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<TicketStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const editable = canEdit(project?.myRole);
@@ -581,6 +442,29 @@ export default function Tickets() {
     );
   }
 
+
+  function primaryAction(t: Ticket) {
+    if (!editable) return undefined;
+    if (canRetryFix(t)) return <button type="button" className="tcp-retry" onClick={() => void handleRetryFix(t.id)} disabled={retryingFixId === t.id}>{retryingFixId === t.id ? 'Retrying…' : 'Retry fix'}</button>;
+    if (verificationProvider === 'jenkins' && canRetryJenkinsVerification(t)) return <button type="button" className="tcp-retry" onClick={() => void handleRetryJenkins(t.id)} disabled={retryingPipelineId === t.id}>{retryingPipelineId === t.id ? 'Retrying…' : 'Retry CI'}</button>;
+    if (verificationProvider === 'jenkins' && window.bankaiDesktop && canRetryDeploymentFor(t)) {
+      const verificationOnly = t.cdStatus === 'passed' && t.cdVerificationStatus === 'needs_review';
+      return <button type="button" className="tcp-retry" onClick={() => void (verificationOnly ? handleRetryJenkinsDeploymentVerification(t.id) : handleRetryJenkinsDeployment(t.id))} disabled={retryingDeploymentId === t.id}>{retryingDeploymentId === t.id ? 'Retrying…' : verificationOnly ? 'Retry verification' : 'Retry deploy'}</button>;
+    }
+    return undefined;
+  }
+
+  function detailActions(t: Ticket) {
+    if (!editable) return undefined;
+    const cancelCi = t.ciStatus === 'queued' || t.ciStatus === 'retrying' || (t.ciStatus === 'running' && Boolean(t.ciRunUrl && window.bankaiDesktop));
+    const stopDeploy = t.cdStatus === 'running' && Boolean(window.bankaiDesktop) && isJenkinsBuildUrl(t.cdRunUrl);
+    if (!cancelCi && !stopDeploy) return undefined;
+    return <>
+      {cancelCi && <button type="button" className="tcp-retry tcp-retry--quiet" onClick={() => void handleCancelPipeline(t.id)}>{t.ciStatus === 'queued' ? 'Cancel queued run' : t.ciStatus === 'running' ? 'Stop CI run' : 'Cancel AI retry'}</button>}
+      {stopDeploy && <button type="button" className="tcp-retry tcp-retry--quiet" onClick={() => void handleStopDeployment(t.id)}>Stop deployment</button>}
+    </>;
+  }
+
   return (
     <main className="ws-page">
       <WorkspaceBreadcrumb current="Tickets" />
@@ -689,16 +573,7 @@ export default function Tickets() {
                         </div>
                         <MarkdownText className="tickets-kanban-card-title">{t.title}</MarkdownText>
                         <PipelineRail ticket={t} />
-                        <PipelineHeadline ticket={t} action={(() => {
-                          if (!editable) return undefined;
-                          if (canRetryFix(t)) return <button type="button" className="tcp-retry" onClick={() => void handleRetryFix(t.id)} disabled={retryingFixId === t.id}>{retryingFixId === t.id ? 'Retrying…' : 'Retry fix'}</button>;
-                          if (verificationProvider === 'jenkins' && canRetryJenkinsVerification(t)) return <button type="button" className="tcp-retry" onClick={() => void handleRetryJenkins(t.id)} disabled={retryingPipelineId === t.id}>{retryingPipelineId === t.id ? 'Retrying…' : 'Retry CI'}</button>;
-                          if (verificationProvider === 'jenkins' && window.bankaiDesktop && canRetryDeploymentFor(t)) {
-                            const verificationOnly = t.cdStatus === 'passed' && t.cdVerificationStatus === 'needs_review';
-                            return <button type="button" className="tcp-retry" onClick={() => void (verificationOnly ? handleRetryJenkinsDeploymentVerification(t.id) : handleRetryJenkinsDeployment(t.id))} disabled={retryingDeploymentId === t.id}>{retryingDeploymentId === t.id ? 'Retrying…' : verificationOnly ? 'Retry verification' : 'Retry deploy'}</button>;
-                          }
-                          return undefined;
-                        })()} />
+                        <PipelineHeadline ticket={t} action={primaryAction(t)} />
                         <div className="tickets-kanban-card-meta">
                           {t.service}
                           {t.findingExternalId && (
@@ -757,10 +632,7 @@ export default function Tickets() {
                         {hasPipelineDetails(t) && <details className="tickets-card-details" onDragStart={(e) => e.stopPropagation()}>
                           <summary>Pipeline details</summary>
                           <div className="tickets-card-details-body">
-                            <PipelineDetails ticket={t} projectId={project?.id ?? ''} actions={editable ? <>
-                              {(t.ciStatus === 'queued' || t.ciStatus === 'retrying' || (t.ciStatus === 'running' && Boolean(t.ciRunUrl && window.bankaiDesktop))) && <button type="button" className="tcp-retry tcp-retry--quiet" onClick={() => void handleCancelPipeline(t.id)}>{t.ciStatus === 'queued' ? 'Cancel queued run' : t.ciStatus === 'running' ? 'Stop CI run' : 'Cancel AI retry'}</button>}
-                              {t.cdStatus === 'running' && window.bankaiDesktop && isJenkinsBuildUrl(t.cdRunUrl) && <button type="button" className="tcp-retry tcp-retry--quiet" onClick={() => void handleStopDeployment(t.id)}>Stop deployment</button>}
-                            </> : undefined} />
+                            <PipelineDetails ticket={t} projectId={project?.id ?? ''} actions={detailActions(t)} />
                           </div>
                         </details>}
                       </div>
@@ -774,29 +646,27 @@ export default function Tickets() {
           {view === 'table' && (
             <section className="ws-table tickets-table">
               <div className="ws-table-head tickets-grid">
-                <span>Key</span><span>Finding</span><span>Service</span><span>Severity</span><span>CVIT</span><span>Build &amp; deployment</span><span>Status</span><span className="ws-col-right">SLA due</span><span>Links</span>
+                <span>Key</span><span>Finding</span><span>Severity</span><span>Pipeline</span><span>Status</span><span className="ws-col-right">SLA due</span><span>Links</span><span aria-hidden="true" />
               </div>
               {filtered.map((t) => {
                 const sc = statusColor(t.status);
+                const expanded = expandedId === t.id;
+                const detailsId = `ticket-details-${t.id}`;
                 return (
-                  <div key={t.id} className="ws-table-row tickets-grid">
+                  <div key={t.id} className={`tickets-table-item${expanded ? ' tickets-table-item--open' : ''}`}>
+                  <div className="ws-table-row tickets-grid">
                     <span className="ws-mono tickets-table-key">{t.jiraIssueKey ?? t.key}</span>
                     <span className="tickets-table-title">
                       <MarkdownText className="tickets-table-title-markdown" title={t.title}>{t.title}</MarkdownText>
-                      <RemediationProgress ticket={t} compact />
-                      <RemediationIssue ticket={t}
-                        onRetry={editable && canRetryFix(t) ? () => void handleRetryFix(t.id) : undefined}
-                        retrying={retryingFixId === t.id} />
+                      <span className="tickets-table-sub">
+                        {t.service}
+                        {t.findingExternalId && <> · <span className="tcp-mono" title={t.findingExternalId}>{t.findingExternalId}</span></>}
+                      </span>
                     </span>
-                    <span className="tickets-table-service">{t.service}</span>
                     <span className="tickets-table-severity"><span className={sevBadgeClass(t.severity)}>{t.severity}</span></span>
-                    <span className="ws-mono tickets-table-cvit" title={t.findingExternalId ?? undefined}>{t.findingExternalId ?? '—'}</span>
-                    <span className="tickets-table-ci">
-                      <PipelineStatus ticket={t} onCancel={editable && (t.ciStatus === 'queued' || t.ciStatus === 'retrying' || (t.ciStatus === 'running' && Boolean(t.ciRunUrl && window.bankaiDesktop))) ? () => void handleCancelPipeline(t.id) : undefined}
-                        onRetry={editable && verificationProvider === 'jenkins' && canRetryJenkinsVerification(t) ? () => void handleRetryJenkins(t.id) : undefined} retrying={retryingPipelineId === t.id} compact />
-                      <DeploymentStatus ticket={t} projectId={project?.id ?? ''} onCancel={editable && Boolean(window.bankaiDesktop) ? () => void handleStopDeployment(t.id) : undefined}
-                        onRetry={editable && verificationProvider === 'jenkins' && Boolean(window.bankaiDesktop) ? () => void (t.cdStatus === 'passed' && t.cdVerificationStatus === 'needs_review'
-                          ? handleRetryJenkinsDeploymentVerification(t.id) : handleRetryJenkinsDeployment(t.id)) : undefined} retrying={retryingDeploymentId === t.id} compact />
+                    <span className="tickets-table-pipeline">
+                      <PipelineRail ticket={t} />
+                      <PipelineHeadline ticket={t} action={primaryAction(t)} compact />
                     </span>
                     <span className="tickets-table-status"><span className="ws-dot-status" style={{ color: sc.color }}><span className="ws-dot" style={{ background: sc.dot }} />{t.status}</span></span>
                     <span className="ws-col-right tickets-table-due" style={{ color: t.overdue ? 'var(--color-error)' : 'var(--color-text-muted)' }}>
@@ -841,6 +711,17 @@ export default function Tickets() {
                         ) : null}
 
                     </span>
+                    <span className="tickets-table-expand-cell">
+                      {hasPipelineDetails(t) && <button type="button" className="tickets-table-expand" aria-expanded={expanded} aria-controls={detailsId}
+                        aria-label={expanded ? 'Hide pipeline details' : 'Show pipeline details'} title={expanded ? 'Hide pipeline details' : 'Show pipeline details'}
+                        onClick={() => setExpandedId(expanded ? null : t.id)}>
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+                      </button>}
+                    </span>
+                  </div>
+                  {expanded && <div className="tickets-table-panel" id={detailsId}>
+                    <PipelineDetails ticket={t} projectId={project?.id ?? ''} actions={detailActions(t)} wide />
+                  </div>}
                   </div>
                 );
               })}
