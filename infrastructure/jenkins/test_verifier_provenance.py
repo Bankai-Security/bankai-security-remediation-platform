@@ -1,0 +1,67 @@
+"""Exercise the verifier entry point with simulated registry, cluster and app responses."""
+import contextlib
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import runpy
+import tempfile
+import unittest
+from unittest.mock import MagicMock, patch
+
+SCRIPT = Path(__file__).with_name("verify-deployment.py").resolve()
+SHA = "a" * 40
+CONFIG = "sha256:" + "b" * 64
+MANIFEST = json.dumps({"schemaVersion": 2, "config": {"digest": CONFIG}, "layers": []}).encode()
+EXPECTED = "sha256:" + hashlib.sha256(MANIFEST).hexdigest()
+OTHER = "sha256:" + "c" * 64
+
+
+class VerifierProvenance(unittest.TestCase):
+    def execute(self, mismatch=None):
+        deployment = {}
+        def output(args, **options):
+            if args[:2] == ["skopeo", "inspect"]:
+                data = MANIFEST + (b" " if mismatch == "registry" else b"")
+                return data.decode() if options.get("text") else data
+            if args[:2] == ["docker", "image"]:
+                return CONFIG
+            if "apply" in args:
+                deployment.update(json.loads(options["input"])["items"][0])
+                deployment["metadata"].update(uid="fixture", generation=1)
+            if "get" in args and "deployment" in args:
+                return json.dumps(deployment)
+            if "pods" in args:
+                return json.dumps({"items":[{"status":{"conditions":[{"type":"Ready","status":"True"}],
+                    "containerStatuses":[{"name":"app","imageID":"registry/app@" + (OTHER if mismatch == "running" else EXPECTED)}]}}]})
+            return ""
+        env = dict(BANKAI_COMMIT_SHA=SHA, BANKAI_ARTIFACT_DIGEST=EXPECTED,
+                   BANKAI_ARTIFACT_URI="registry/app@" + (OTHER if mismatch == "ci" else EXPECTED),
+                   BANKAI_REPOSITORY="owner/app", BANKAI_RUN_ID="aaaaaaaa-0000-4000-8000-000000000000",
+                   BANKAI_ENVIRONMENT="review", BANKAI_PULL_REQUEST="1", BANKAI_CONTAINER_PORT="8080",
+                   JENKINS_URL="https://ci.example", BANKAI_CI_BUILD_URL="https://ci.example/job/PR-1/1/")
+        with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory), patch.dict(os.environ, env), patch(
+            "subprocess.check_output", side_effect=output), patch("subprocess.Popen") as process, patch(
+            "socket.create_connection"), patch("urllib.request.build_opener") as opener:
+            process.return_value.poll.return_value = None
+            opener.return_value.open.side_effect = [io.BytesIO(value) for value in (SHA.encode(), b"ready", b"ok")]
+            code = 0
+            try:
+                runpy.run_path(str(SCRIPT), run_name="__main__")
+            except SystemExit as error:
+                code = error.code
+            return code, json.loads(Path("bankai-verification.json").read_text())
+
+    def test_matching_manifest_exits_zero(self):
+        code, report = self.execute()
+        self.assertEqual(code, 0, report)
+        self.assertTrue(all(check["passed"] for check in report["checks"]))
+
+    def test_digest_mismatches_fail_closed(self):
+        for source in ("ci", "registry", "running"):
+            with self.subTest(source=source):
+                code, report = self.execute(source)
+                self.assertEqual(code, 1)
+                self.assertEqual(report["failureCode"], source + "_digest_mismatch")
+                self.assertFalse(next(x["passed"] for x in report["checks"] if x["name"] == "artifact-provenance"))

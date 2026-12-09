@@ -17,6 +17,12 @@ import urllib.request
 KIND_NODE_IMAGE = "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
 
 
+class DigestMismatch(ValueError):
+    def __init__(self, source, message):
+        super().__init__(message)
+        self.code = source + "_digest_mismatch"
+
+
 def resource_suffix(repo, pr, sha, run_id, environment, build_url):
     identity = [repo.lower(), pr, sha, run_id, environment, build_url]
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:20]
@@ -105,7 +111,7 @@ def run():
         if not re.fullmatch(r"[a-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9_./-]+@sha256:[a-f0-9]{64}", image, re.I):
             raise ValueError("Artifact reference must be an immutable registry digest")
         if image.rsplit("@", 1)[1] != digest:
-            raise ValueError("Artifact URI and digest do not match")
+            raise DigestMismatch("ci", "CI artifact reference differs from the expected digest")
 
         jenkins_url = env.get("JENKINS_URL", "")
         build = safe_url(report["jenkinsBuildUrl"], jenkins_url)
@@ -113,9 +119,9 @@ def run():
         if not re.search(r"/job/PR-" + re.escape(pr_text) + r"/[1-9][0-9]*$", build_path):
             raise ValueError("CI build is not the matching pull request child")
 
-        manifest = command(["skopeo", "inspect", "--raw", "docker://" + image], timeout=60)
-        if "sha256:" + hashlib.sha256(manifest.encode()).hexdigest() != digest:
-            raise ValueError("Registry manifest failed digest verification")
+        manifest = subprocess.check_output(["skopeo", "inspect", "--raw", "docker://" + image], timeout=60, stderr=subprocess.PIPE)
+        if "sha256:" + hashlib.sha256(manifest).hexdigest() != digest:
+            raise DigestMismatch("registry", "Registry manifest differs from the expected digest")
         manifest_data = json.loads(manifest)
         if "manifests" in manifest_data:
             raise ValueError("This executor requires a single-platform image manifest")
@@ -159,9 +165,12 @@ def run():
         ready = bool(pods) and all(any(c["type"] == "Ready" and c["status"] == "True"
                                         for c in p["status"].get("conditions", [])) for p in pods)
         check("rollout-ready", ready)
-        identical = bool(pods) and all(any(c["name"] == container and c["imageID"].split("@")[-1].endswith(config_digest)
+        identical = bool(pods) and all(any(c["name"] == container and c.get("imageID", "").rsplit("@", 1)[-1] == digest
                                             for c in p["status"].get("containerStatuses", [])) for p in pods)
         check("artifact-matches", identical)
+        if not identical:
+            raise DigestMismatch("running", "Running container does not report the expected manifest digest")
+        check("artifact-provenance", True)
         report["deploymentOutcome"] = "passed" if ready and identical else "failed"
         report["rolloutCommitSha"] = sha
         report["rolloutArtifactDigest"] = digest if identical else None
@@ -190,6 +199,9 @@ def run():
             check("version-matches", observed_sha == sha)
             check("health-endpoint", probe("/ready").strip() == b"ready")
             check("smoke", probe("/smoke").strip() == b"ok")
+    except DigestMismatch as error:
+        report["failureCode"] = error.code
+        report["failureSummary"] = str(error)
     except Exception as error:
         if report["deploymentOutcome"] != "passed":
             report["failureCode"] = type(error).__name__
