@@ -73,6 +73,26 @@ class VerifierResilience(VerifierProvenance):
         self.assertEqual(report["failureClass"], "code")
 
 
+class PortForward(VerifierProvenance):
+    def test_dead_port_forward_is_restarted(self):
+        code, report = self.execute(poll=[1, 1] + [None] * 50)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["portForwardRestarts"], ["error: lost connection to pod"])
+
+    def test_rollout_waits_until_the_app_accepts_connections(self):
+        applied = []
+        def hook(args, options):
+            if "apply" in args:
+                applied.append(json.loads(options["input"]))
+        self.execute(hook=hook)
+        container = applied[0]["items"][0]["spec"]["template"]["spec"]["containers"][0]
+        self.assertEqual(container["readinessProbe"]["tcpSocket"], {"port": 8080})
+
+    def test_port_forward_that_never_stays_up_is_infrastructure(self):
+        code, report = self.execute(poll=[1] * 100)
+        self.assertEqual((report["failureClass"], report["failureCode"]), ("infrastructure", "port_forward_failed"))
+
+
 class ContainerAgent(VerifierProvenance):
     def test_containerized_agent_joins_the_kind_network_and_uses_internal_kubeconfig(self):
         calls = []

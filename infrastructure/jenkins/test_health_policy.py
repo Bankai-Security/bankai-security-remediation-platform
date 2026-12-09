@@ -1,3 +1,5 @@
+import socket
+import struct
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -13,6 +15,11 @@ class HealthPolicyTest(unittest.TestCase):
             def do_GET(self):
                 paths.append(self.path)
                 status, body = next(responses)
+                if status == "reset":
+                    # What a port-forward does when its upstream pod is not accepting yet.
+                    self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                    self.connection.close()
+                    return
                 self.send_response(status)
                 self.end_headers()
                 self.wfile.write(body)
@@ -37,3 +44,6 @@ class HealthPolicyTest(unittest.TestCase):
 
     def test_wrong_version_is_definitive(self):
         self.assertEqual(self.probe([(200,b"old")], "/version"), ((False,False),["/version"]))
+
+    def test_connection_reset_is_transient(self):
+        self.assertEqual(self.probe([("reset",b""),("reset",b""),(200,b"ready")]), ((True,False),["/ready"]*3))

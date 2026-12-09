@@ -138,18 +138,23 @@ def fetch_probe(port, path):
         def redirect_request(self, *args):
             return None
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
-    for attempt in range(4):
+    # Refused, reset and timed-out connections are what a port-forward reports while the pod warms up or the agent is
+    # loaded. A response with the wrong body is definitive and returns immediately.
+    transient = (TimeoutError, ConnectionRefusedError, ConnectionResetError, ConnectionAbortedError, socket.timeout)
+    attempts = 7
+    for attempt in range(attempts):
         try:
-            with opener.open(f"http://127.0.0.1:{port}{path}", timeout=8) as response:
+            # `port` may be a callable that restarts a dead port-forward and returns its current local port.
+            with opener.open(f"http://127.0.0.1:{port() if callable(port) else port}{path}", timeout=8) as response:
                 return response.read(4097).strip()
         except urllib.error.HTTPError as error:
-            if error.code not in (502, 503) or attempt == 3:
+            if error.code not in (502, 503, 504) or attempt == attempts - 1:
                 raise
-        except (urllib.error.URLError, TimeoutError, ConnectionRefusedError) as error:
+        except (urllib.error.URLError, *transient) as error:
             cause = getattr(error, "reason", error)
-            if not isinstance(cause, (TimeoutError, ConnectionRefusedError)) or attempt == 3:
+            if not isinstance(cause, transient) or attempt == attempts - 1:
                 raise
-        time.sleep(random.uniform(0, min(2, 0.5 * 2**attempt)))
+        time.sleep(random.uniform(0.5, 1) * min(4, 0.5 * 2**attempt))
 
 
 def application_probe(port, path, expected):
@@ -305,6 +310,7 @@ def run():
                "spec": {"replicas": 1, "selector": {"matchLabels": {"app": deployment}}, "template": {"metadata": {"labels": {"app": deployment}},
                    "spec": {"automountServiceAccountToken": False, "containers": [{"name": container, "image": local_image,
                        "imagePullPolicy": "Never", "ports": [{"containerPort": container_port}],
+                       "readinessProbe": {"tcpSocket": {"port": container_port}, "periodSeconds": 2, "failureThreshold": 55},
                        "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]},
                            "seccompProfile": {"type": "RuntimeDefault"}}}]}}}}
         svc = {"apiVersion": "v1", "kind": "Service", "metadata": {"name": service, "namespace": namespace},
@@ -350,24 +356,40 @@ def run():
         report["deploymentCompletedAt"] = now()
 
         if report["deploymentOutcome"] == "passed":
-            local_port = find_available_port()
-            port_forward = subprocess.Popen(["kubectl", "--context", context, "--namespace", namespace, "port-forward",
-                "service/" + service, str(local_port) + ":" + str(container_port), "--address=127.0.0.1"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-            forwarded = False
-            for _ in range(100):
-                if port_forward.poll() is not None:
-                    break
-                try:
-                    with socket.create_connection(("127.0.0.1", local_port), timeout=0.2):
-                        forwarded = True
+            forward_state = {"port": None, "restarts": -1}
+
+            def forwarded_port():
+                """Return a live local port, restarting kubectl port-forward if it exited (it does on stream errors)."""
+                nonlocal port_forward
+                if port_forward is not None and port_forward.poll() is None:
+                    return forward_state["port"]
+                if port_forward is not None:
+                    detail = port_forward.stderr.read().decode(errors="replace") if port_forward.stderr else ""
+                    report.setdefault("portForwardRestarts", []).append(redact(detail.strip() or "exited"))
+                forward_state["restarts"] += 1
+                if forward_state["restarts"] > 5:
+                    raise InfraError("port_forward_failed", "kubectl port-forward kept exiting",
+                                     "Check the verification agent's CPU and memory and its access to the local cluster.")
+                forward_state["port"] = find_available_port()
+                port_forward = subprocess.Popen(["kubectl", "--context", context, "--namespace", namespace, "port-forward",
+                    "service/" + service, str(forward_state["port"]) + ":" + str(container_port), "--address=127.0.0.1"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
+                for _ in range(100):
+                    if port_forward.poll() is not None:
                         break
-                except OSError:
-                    time.sleep(0.2)
-            if not forwarded:
-                raise InfraError("port_forward_failed", "Could not open a private local port-forward to the verification Service",
-                                 "Check kubectl access from the verification agent to its local cluster, then retry.")
-            observed_sha = fetch_probe(local_port, "/version").decode().strip()
+                    try:
+                        with socket.create_connection(("127.0.0.1", forward_state["port"]), timeout=0.2):
+                            return forward_state["port"]
+                    except OSError:
+                        time.sleep(0.2)
+                return forwarded_port()
+
+            forwarded_port()
+            try:
+                observed_sha = fetch_probe(forwarded_port, "/version").decode().strip()
+            except (urllib.error.URLError, OSError) as error:
+                raise CodeFailure("app_unreachable", f"The application did not answer on container port {container_port}: "
+                                  + redact(getattr(error, "reason", error))) from None
             report["observedCommitSha"] = observed_sha
             check("version-matches", observed_sha == sha)
             if observed_sha != sha:
@@ -375,7 +397,7 @@ def run():
                          + " instead of the pull request head", CODE_ACTION)
             missing = []
             for name, path, expected in (("health-endpoint", "/ready", b"ready"), ("smoke", "/smoke", b"ok")):
-                passed, fallback = application_probe(local_port, path, expected)
+                passed, fallback = application_probe(forwarded_port, path, expected)
                 if fallback:
                     missing.append(path)
                     check("http-root-for-" + name, passed)
@@ -396,7 +418,8 @@ def run():
     except ValueError as error:
         classify("configuration", "invalid_request", str(error), "Reconnect Jenkins in Bankai so it can resend valid parameters.")
     except Exception as error:
-        classify("infrastructure", "verifier_error", "Trusted verification could not complete: " + type(error).__name__,
+        classify("infrastructure", "verifier_error", "Trusted verification could not complete: " + type(error).__name__
+                 + ": " + redact(getattr(error, "reason", error)),
                  "Re-run verification. If it repeats, attach bankai-verification.json to a support request.")
     finally:
         if handle_signals:

@@ -20,7 +20,7 @@ OTHER = "sha256:" + "c" * 64
 
 
 class VerifierProvenance(unittest.TestCase):
-    def execute(self, mismatch=None, checkpoint=None, hook=None, probes=(SHA.encode(), b"ready", b"ok"), extra_env=None):
+    def execute(self, mismatch=None, checkpoint=None, hook=None, probes=(SHA.encode(), b"ready", b"ok"), extra_env=None, poll=None):
         deployment = {}
         def output(args, **options):
             if hook:
@@ -57,6 +57,9 @@ class VerifierProvenance(unittest.TestCase):
             "subprocess.check_output", side_effect=output), patch("subprocess.Popen") as process, patch(
             "socket.create_connection"), patch("urllib.request.build_opener") as opener:
             process.return_value.poll.return_value = None
+            if poll:
+                process.return_value.poll.side_effect = poll
+            process.return_value.stderr.read.return_value = b"error: lost connection to pod"
             opener.return_value.open.side_effect = [io.BytesIO(value) for value in probes]
             code = 0
             try:

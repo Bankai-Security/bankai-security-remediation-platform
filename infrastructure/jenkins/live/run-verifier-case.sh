@@ -2,6 +2,7 @@
 # Run the real verifier in the agent container against a real kind cluster.
 # Usage: run-verifier-case.sh <case-name> <image-tag> [expected-digest-override] [extra -e args...]
 set -euo pipefail
+export MSYS_NO_PATHCONV=1  # Git Bash on Windows: keep container paths as written
 case_name=$1 tag=$2 override=${3:-}; shift 3 || shift $#
 here=$(cd "$(dirname "$0")" && pwd)
 sha=${LIVE_SHA:-1111111111111111111111111111111111111111}
