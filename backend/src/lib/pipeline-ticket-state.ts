@@ -19,10 +19,10 @@ export async function loadPipelineTicketStates(projectId: string) {
     const deploymentReady = Boolean(project?.jenkins_deployment_config?.enabled);
     const readiness = pipelineReadiness({currentSha:ticket.github_fix_commit_sha??null,runSha:current?.commit_sha??null,
       prOpen:ticket.github_pr_state==="open",ci:current?.conclusion??null,deployment:current?.deployment_status??null,
-      verification:deploymentReady ? current?.verification_status??null : "passed",artifactDigest:current?.artifact_digest??null,
+      verification:current?.verification_status??null,artifactDigest:current?.artifact_digest??null,
       observedDigest:current?.verification_artifact_digest??null,observedSha:current?.verification_commit_sha??null,
       githubEvidence:github?.status??null,jiraRequired,jiraEvidence:jira?.status??null,
-      artifactProvenance:deploymentReady ? current?.artifact_manifest_digest??null : "not_required"});
+      artifactProvenance:current?.artifact_manifest_digest??null});
     return { ...readiness, commitSha:ticket.github_fix_commit_sha??null,
       deploymentConfigured:deploymentReady,
       evidence:evidence.map(item=>({destination:item.destination,status:item.status,url:item.external_url,error:item.last_error})),

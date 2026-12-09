@@ -18,7 +18,7 @@ export function pipelineReadiness(input: ReadinessInput): {ready: boolean; reaso
   if (!input.prOpen) return {ready:false,reason:"Pull request is closed"};
   if (!input.currentSha || !input.runSha || input.currentSha.toLowerCase() !== input.runSha.toLowerCase()) return {ready:false,reason:"Waiting for the current PR revision"};
   if (input.ci !== "passed") return {ready:false,reason:"CI has not passed"};
-  if (input.artifactProvenance !== "not_required" && !input.artifactProvenance) return {ready:false,reason:"Artifact provenance has not been verified"};
+  if (!/^sha256:[a-f0-9]{64}$/.test(input.artifactProvenance ?? "")) return {ready:false,reason:"Artifact provenance has not been verified"};
   if (input.deployment !== "passed") return {ready:false,reason:"Deployment has not passed"};
   if (input.verification !== "passed") return {ready:false,reason:"Verification has not passed"};
   if (input.observedSha?.toLowerCase() !== input.runSha.toLowerCase()) return {ready:false,reason:"The deployed revision does not match"};
