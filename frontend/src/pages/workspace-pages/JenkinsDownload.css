@@ -299,3 +299,6 @@
 @media (prefers-color-scheme: dark) {
   .jk-header-mark { filter: brightness(0) invert(1); }
 }
+
+/* Every code value on the page (executor URL, endpoints, file names) uses JetBrains Mono. */
+.jenkins-download-card code { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .95em; font-variant-ligatures: none; }
