@@ -809,6 +809,7 @@ const requiredDeploymentChecks = ["rollout-ready", "version-matches", "artifact-
 
 export async function reportJenkinsDeploymentVerification(req: Request, res: Response): Promise<void> {
   requireRole(req.project!.myRole, ["owner", "admin", "editor"]);
+  if (req.body?.partial === true) throw new HttpError(409, "The archived verification report is incomplete.");
   const { deviceId, state, environment, observedCommitSha, observedArtifactDigest, deploymentOutcome, deploymentCompletedAt, checks, verificationError } = req.body ?? {};
   if (typeof deviceId !== "string" || !/^[\w.-]{8,100}$/.test(deviceId)
     || !["running", "passed", "failed", "needs_review"].includes(state)

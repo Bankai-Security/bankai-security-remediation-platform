@@ -10,6 +10,7 @@ function deploymentReportUrl(jobUrl, buildUrl) {
 function parseVerificationReport(text, expectedSha, expectedEnvironment) {
   if (typeof text !== 'string' || text.length > 65536) throw new Error('The Jenkins verification report is missing or too large.');
   const report = JSON.parse(text);
+  if (report.partial === true) throw new Error("Jenkins archived a partial verification report. Verification did not complete.");
   if (typeof report.bankaiRunId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(report.bankaiRunId)
     || report.expectedCommitSha?.toLowerCase() !== expectedSha.toLowerCase()
     || typeof report.expectedArtifactDigest !== 'string' || !/^sha256:[a-f0-9]{64}$/i.test(report.expectedArtifactDigest)

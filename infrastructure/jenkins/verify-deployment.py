@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import socket
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -52,6 +53,15 @@ def find_available_port():
         return sock.getsockname()[1]
 
 
+def save_report(report):
+    path = Path("bankai-verification.json")
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False, encoding="utf-8") as pending:
+        json.dump(report, pending)
+        pending.flush()
+        os.fsync(pending.fileno())
+    os.replace(pending.name, path)
+
+
 def run():
     env = os.environ
     sha = env.get("BANKAI_COMMIT_SHA", "")
@@ -62,13 +72,14 @@ def run():
     environment = env.get("BANKAI_ENVIRONMENT", "")
     pr_text = env.get("BANKAI_PULL_REQUEST", "")
     port_text = env.get("BANKAI_CONTAINER_PORT", "")
-    report = dict(schemaVersion=1, bankaiRunId=run_id, repository=repo, expectedCommitSha=sha,
+    report = dict(schemaVersion=1, partial=True, bankaiRunId=run_id, repository=repo, expectedCommitSha=sha,
                   expectedArtifactDigest=digest, environment=environment, deploymentOutcome="failed",
                   checks=[dict(name=name, passed=False, observedAt=now()) for name in (
                       "artifact-provenance", "cluster-provisioned", "rollout-ready", "artifact-matches",
-                      "version-matches", "health-endpoint", "smoke")], startedAt=now(),
+                      "version-matches", "health-endpoint", "smoke", "report-complete")], startedAt=now(),
                   jenkinsBuildUrl=env.get("BANKAI_CI_BUILD_URL", ""),
                   pullRequest=int(pr_text) if pr_text.isdigit() else 0, observedCommitSha=None)
+    save_report(report)
     suffix = resource_suffix(repo, pr_text, sha, run_id, environment, env.get("BUILD_URL", ""))
     cluster = "bankai-" + suffix
     cluster_attempted = False
@@ -85,6 +96,7 @@ def run():
             entry = dict(name=name, passed=False, observedAt=now())
             report["checks"].append(entry)
         entry.update(passed=bool(passed), observedAt=now())
+        save_report(report)
 
     def kubectl(*args, timeout=120, input_text=None):
         return command(["kubectl", "--context", context, *args], timeout=timeout, input_text=input_text)
@@ -219,7 +231,8 @@ def run():
         except Exception:
             pass
         report["completedAt"] = now()
-        Path("bankai-verification.json").write_text(json.dumps(report))
+        report["partial"] = False
+        check("report-complete", True)
     return report
 
 

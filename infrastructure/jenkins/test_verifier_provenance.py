@@ -19,13 +19,15 @@ OTHER = "sha256:" + "c" * 64
 
 
 class VerifierProvenance(unittest.TestCase):
-    def execute(self, mismatch=None):
+    def execute(self, mismatch=None, checkpoint=None):
         deployment = {}
         def output(args, **options):
             if args[:2] == ["skopeo", "inspect"]:
                 data = MANIFEST + (b" " if mismatch == "registry" else b"")
                 return data.decode() if options.get("text") else data
             if args[:2] == ["docker", "image"]:
+                if checkpoint:
+                    checkpoint()
                 return CONFIG
             if "apply" in args:
                 deployment.update(json.loads(options["input"])["items"][0])
@@ -65,3 +67,15 @@ class VerifierProvenance(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertEqual(report["failureCode"], source + "_digest_mismatch")
                 self.assertFalse(next(x["passed"] for x in report["checks"] if x["name"] == "artifact-provenance"))
+
+    def test_partial_report_is_readable_before_deploy(self):
+        snapshots = []
+        def capture():
+            snapshots.append(json.loads(Path("bankai-verification.json").read_text()))
+        code, final = self.execute(checkpoint=capture)
+        self.assertEqual(code, 0)
+        self.assertTrue(snapshots[0]["partial"])
+        checks = {item["name"]:item["passed"] for item in snapshots[0]["checks"]}
+        self.assertTrue(checks["registry-manifest-digest"])
+        self.assertFalse(checks["report-complete"])
+        self.assertFalse(final["partial"])
