@@ -8,7 +8,7 @@ import GithubIcon from '../../components/GithubIcon';
 import JiraIcon from '../../components/JiraIcon';
 import RetryFixButton from '../../components/RetryFixButton';
 import MarkdownText from '../../components/MarkdownText';
-import { PipelineHeadline, PipelineRail } from './TicketCardPipeline';
+import { PipelineDetails, PipelineHeadline, PipelineRail } from './TicketCardPipeline';
 import { ApiError, getGithubConnection, cancelQueuedJenkinsPipeline, getJenkinsDeploymentSettings, getVerificationSettings, listTickets, reconcileJenkinsDeployment, reportJenkinsDeployment, reportJenkinsDeploymentVerification, retryJenkinsDeployment, retryJenkinsDeploymentVerification, retryJenkinsVerification, retryTicketFix, syncTicketsToJira, updateTicketStatus, type Severity, type Ticket, type TicketStatus } from '../../lib/api';
 import { canEdit } from '../../lib/roles';
 import { useProject } from '../../lib/project-context';
@@ -757,9 +757,10 @@ export default function Tickets() {
                         {hasPipelineDetails(t) && <details className="tickets-card-details" onDragStart={(e) => e.stopPropagation()}>
                           <summary>Pipeline details</summary>
                           <div className="tickets-card-details-body">
-                            <RemediationIssue ticket={t} />
-                            <PipelineStatus ticket={t} onCancel={editable && (t.ciStatus === 'queued' || t.ciStatus === 'retrying' || (t.ciStatus === 'running' && Boolean(t.ciRunUrl && window.bankaiDesktop))) ? () => void handleCancelPipeline(t.id) : undefined} />
-                            <DeploymentStatus ticket={t} projectId={project?.id ?? ''} onCancel={editable && Boolean(window.bankaiDesktop) ? () => void handleStopDeployment(t.id) : undefined} />
+                            <PipelineDetails ticket={t} projectId={project?.id ?? ''} actions={editable ? <>
+                              {(t.ciStatus === 'queued' || t.ciStatus === 'retrying' || (t.ciStatus === 'running' && Boolean(t.ciRunUrl && window.bankaiDesktop))) && <button type="button" className="tcp-retry tcp-retry--quiet" onClick={() => void handleCancelPipeline(t.id)}>{t.ciStatus === 'queued' ? 'Cancel queued run' : t.ciStatus === 'running' ? 'Stop CI run' : 'Cancel AI retry'}</button>}
+                              {t.cdStatus === 'running' && window.bankaiDesktop && isJenkinsBuildUrl(t.cdRunUrl) && <button type="button" className="tcp-retry tcp-retry--quiet" onClick={() => void handleStopDeployment(t.id)}>Stop deployment</button>}
+                            </> : undefined} />
                           </div>
                         </details>}
                       </div>

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import type { Ticket } from '../../lib/api';
 import { ticketHeadline, ticketStages, type Headline } from '../../lib/ticket-stages';
 
@@ -43,7 +44,93 @@ export function PipelineHeadline({ ticket, action }: { ticket: Ticket; action?: 
         <p className="tcp-headline-detail">Bankai is writing the change and will open a pull request for you to review.</p>
       )}
       {headline.detail && <p className="tcp-headline-detail tcp-headline-detail--clamp" title={headline.detail}>{headline.detail}</p>}
-      {facts && headline.tone === 'done' && <p className="tcp-headline-facts ws-mono">{facts}</p>}
+      {facts && headline.tone === 'done' && <p className="tcp-headline-facts tcp-mono">{facts}</p>}
+    </div>
+  );
+}
+
+const STATUS_WORDS: Record<string, string> = {
+  passed: 'Passed', failed: 'Failed', needs_review: 'Needs review', cancelled: 'Cancelled', queued: 'Queued', running: 'Running',
+  retrying: 'AI retrying', pending_setup: 'Setup pending', not_configured: 'Not set up', published: 'Published', pending: 'Pending',
+};
+const tone = (status: string | null | undefined) => status === 'passed' || status === 'published' ? 'done'
+  : status === 'failed' || status === 'cancelled' ? 'error' : status === 'needs_review' ? 'review'
+    : status === 'queued' || status === 'running' || status === 'retrying' ? 'active' : 'idle';
+
+const word = (status: string | null) => status ? (STATUS_WORDS[status] ?? status).toLowerCase() : '—';
+
+function StatusValue({ status, href, fallback = 'Not started' }: { status: string | null | undefined; href?: string | null; fallback?: string }) {
+  const text = status ? STATUS_WORDS[status] ?? status : fallback;
+  return <span className={`tcp-value tcp-value--${tone(status)}`}>
+    <span className="tcp-value-dot" aria-hidden="true" />
+    {href ? <a href={href} target="_blank" rel="noreferrer">{text}<span aria-hidden="true"> ↗</span></a> : text}
+  </span>;
+}
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return <><dt>{label}</dt><dd>{children}</dd></>;
+}
+
+/** The full pipeline record, laid out as label/value rows instead of stacked status blocks. */
+export function PipelineDetails({ ticket, projectId, actions }: { ticket: Ticket; projectId: string; actions?: ReactNode }) {
+  const p = ticket.pipeline;
+  const deployOn = ticket.cdStatus !== 'not_configured' || Boolean(p?.deploymentConfigured);
+  const current = p?.history.find((run) => !run.superseded);
+  const older = p?.history.filter((run) => run.superseded) ?? [];
+  const problems = [
+    ticket.githubPrError ?? ticket.githubBranchError,
+    ticket.ciError, ticket.cdError, ticket.cdVerificationError,
+  ].filter((m): m is string => Boolean(m));
+  const setupProblem = ['failed', 'needs_review', 'cancelled'].includes(ticket.cdStatus);
+  return (
+    <div className="tcp-details">
+      <dl className="tcp-rows">
+        <Row label="CI"><StatusValue status={ticket.ciStatus} href={ticket.ciRunUrl} /></Row>
+        {deployOn && <Row label="Deployment"><StatusValue status={ticket.cdStatus === 'not_configured' ? null : ticket.cdStatus} href={ticket.cdRunUrl} fallback="Waiting" /></Row>}
+        {deployOn && <Row label="Verification">
+          <StatusValue status={ticket.cdVerificationStatus === 'not_configured' ? null : ticket.cdVerificationStatus} fallback="Waiting" />
+          {ticket.cdVerificationEnvironment && <span className="tcp-env tcp-mono">{ticket.cdVerificationEnvironment}</span>}
+        </Row>}
+        {ticket.cdTargetUrl && <Row label="Target"><a className="tcp-link" href={ticket.cdTargetUrl} target="_blank" rel="noreferrer">Open target ↗</a></Row>}
+      </dl>
+
+      {(p?.commitSha || current?.artifactDigest || p?.vulnerabilityRecheck) && <dl className="tcp-rows">
+        {p?.commitSha && <Row label="Commit"><span className="tcp-mono" title={p.commitSha}>{p.commitSha.slice(0, 12)}</span></Row>}
+        {current?.artifactDigest && <Row label="Image"><span className="tcp-mono tcp-truncate" title={current.artifactDigest}>{current.artifactDigest.slice(0, 19)}</span></Row>}
+        {p?.vulnerabilityRecheck && <Row label="Re-check"><StatusValue status={p.vulnerabilityRecheck === 'untested' ? null : p.vulnerabilityRecheck} fallback="Untested" /></Row>}
+      </dl>}
+
+      {p && p.evidence.length > 0 && <div className="tcp-block">
+        <span className="tcp-block-label">Evidence</span>
+        <div className="tcp-chips">
+          {p.evidence.map((item) => {
+            const name = item.destination === 'github' ? 'GitHub' : item.destination === 'jira' ? 'Jira' : item.destination;
+            const body = <><span className={`tcp-value-dot tcp-value--${tone(item.status)}`} aria-hidden="true" />{name}{item.status !== 'published' && ` · ${STATUS_WORDS[item.status] ?? item.status}`}</>;
+            return item.url
+              ? <a key={item.destination} className="tcp-chip" href={item.url} target="_blank" rel="noreferrer" title={item.error ?? `${name} evidence ${item.status}`}>{body}</a>
+              : <span key={item.destination} className="tcp-chip" title={item.error ?? undefined}>{body}</span>;
+          })}
+        </div>
+      </div>}
+
+      {(p?.nextAction || problems.length > 0) && <div className="tcp-block">
+        {p?.nextAction && <p className="tcp-note">{p.nextAction}</p>}
+        {problems.map((message, i) => <p key={i} className="tcp-problem">{message}</p>)}
+        {setupProblem && <Link className="tcp-link" to={`/workspace/${projectId}/jenkins`}>Review Jenkins setup</Link>}
+      </div>}
+
+      {actions && <div className="tcp-actions">{actions}</div>}
+
+      {older.length > 0 && <details className="tcp-history">
+        <summary>Earlier runs ({older.length})</summary>
+        <ul>
+          {older.map((run) => <li key={run.runId}>
+            <span className="tcp-mono">{run.commitSha?.slice(0, 7) ?? '—'}</span>
+            <span>CI {word(run.ci)} · Deploy {word(run.deployment)} · Verify {word(run.verification)}</span>
+            {run.buildUrl && <a className="tcp-link" href={run.buildUrl} target="_blank" rel="noreferrer">Build ↗</a>}
+          </li>)}
+        </ul>
+      </details>}
     </div>
   );
 }
