@@ -526,3 +526,75 @@
     display: none;
   }
 }
+
+/* ---- Ticket card: stage rail, one status line, details on demand ---- */
+
+.tickets-kanban-card { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px 12px; }
+.tickets-kanban-card > * { margin-top: 0; }
+.tickets-kanban-card .tickets-kanban-card-title { margin: -4px 0 0; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.tickets-kanban-card .tickets-kanban-card-title > * { display: inline; margin: 0; font-size: inherit; font-weight: inherit; }
+.tickets-kanban-card .tickets-kanban-card-title ul,
+.tickets-kanban-card .tickets-kanban-card-title ol,
+.tickets-kanban-card .tickets-kanban-card-title pre,
+.tickets-kanban-card .tickets-kanban-card-title blockquote { display: none; }
+
+.tcp-rail { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin: 0; padding: 0; list-style: none; }
+.tcp-stage { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.tcp-bar { position: relative; display: block; height: 4px; overflow: hidden; border-radius: 2px; background: var(--color-fill); }
+.tcp-stage-label { overflow: hidden; color: var(--color-text-faint); font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; text-overflow: ellipsis; white-space: nowrap; }
+.tcp-stage--done .tcp-bar { background: var(--color-success); }
+.tcp-stage--done .tcp-stage-label { color: var(--color-text-muted); }
+.tcp-stage--error .tcp-bar { background: var(--color-error); }
+.tcp-stage--error .tcp-stage-label { color: var(--color-error); }
+.tcp-stage--review .tcp-bar { background: var(--color-warning); }
+.tcp-stage--review .tcp-stage-label { color: var(--color-warning); }
+.tcp-stage--active .tcp-bar { background: color-mix(in srgb, var(--color-blue) 22%, var(--color-fill)); }
+.tcp-stage--active .tcp-bar::after { content: ''; position: absolute; inset: 0 auto 0 0; width: 45%; border-radius: inherit; background: var(--color-blue); animation: tcp-sweep 1.6s cubic-bezier(.45, 0, .55, 1) infinite; }
+.tcp-stage--active .tcp-stage-label { color: var(--color-blue); }
+.tcp-stage--off .tcp-bar { background: transparent; box-shadow: inset 0 0 0 1px var(--color-border); }
+.tcp-stage--off .tcp-stage-label { opacity: .6; }
+
+@keyframes tcp-sweep { from { transform: translateX(-100%); } to { transform: translateX(225%); } }
+
+.tcp-headline { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.tcp-headline-row { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.tcp-headline-text { min-width: 0; color: var(--color-text); font-size: 12.5px; font-weight: 600; line-height: 1.35; }
+.tcp-headline-action { display: inline-flex; margin-left: auto; }
+.tcp-icon { flex: 0 0 14px; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.tcp-headline--done .tcp-icon { color: var(--color-success); }
+.tcp-headline--error .tcp-icon { color: var(--color-error); }
+.tcp-headline--review .tcp-icon { color: var(--color-warning); }
+.tcp-dot { flex: 0 0 14px; display: grid; place-items: center; }
+.tcp-dot::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--color-text-faint); }
+.tcp-pulse { position: relative; flex: 0 0 14px; height: 14px; }
+.tcp-pulse::before, .tcp-pulse::after { content: ''; position: absolute; inset: 4px; border-radius: 50%; background: var(--color-blue); }
+.tcp-pulse::after { animation: tcp-ping 1.6s cubic-bezier(0, 0, .2, 1) infinite; }
+@keyframes tcp-ping { from { transform: scale(1); opacity: .6; } to { transform: scale(2.6); opacity: 0; } }
+.tcp-headline-detail { margin: 0 0 0 22px; color: var(--color-text-muted); font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.tcp-headline-detail--clamp { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.tcp-headline-facts { margin: 0 0 0 22px; color: var(--color-text-faint); font-size: 10.5px; }
+
+.tcp-retry { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-surface); color: var(--color-blue-text, var(--color-blue)); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
+.tcp-retry:hover:not(:disabled) { border-color: var(--color-border-strong); background: var(--color-surface-alt); }
+.tcp-retry:disabled { opacity: .6; cursor: wait; }
+.tcp-retry:focus-visible, .tickets-card-details > summary:focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; }
+
+.tickets-kanban-card .tickets-kanban-card-meta { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tickets-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 10px; border-top: 1px solid var(--color-border); }
+.tickets-card-foot .tickets-kanban-card-actions { margin: 0; }
+
+.tickets-card-details { margin: -4px 0 0; }
+.tickets-card-details > summary { display: inline-flex; align-items: center; gap: 5px; width: fit-content; color: var(--color-text-faint); font-size: 11px; font-weight: 600; cursor: pointer; list-style: none; border-radius: 4px; }
+.tickets-card-details > summary::-webkit-details-marker { display: none; }
+.tickets-card-details > summary::before { content: ''; width: 5px; height: 5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform 120ms ease; }
+.tickets-card-details[open] > summary::before { transform: rotate(45deg); }
+.tickets-card-details > summary:hover { color: var(--color-text-muted); }
+.tickets-card-details-body { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; padding: 10px 11px; border-radius: 10px; background: var(--color-surface-alt); }
+.tickets-card-details-body .tickets-pipeline-status { margin: 0; }
+.tickets-card-details-body .tickets-pipeline-status + .tickets-pipeline-status { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--color-border); }
+.tickets-card-details-body .tickets-verification-status { box-shadow: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tcp-stage--active .tcp-bar::after { animation: none; width: 100%; opacity: .7; }
+  .tcp-pulse::after { animation: none; display: none; }
+}

@@ -8,6 +8,7 @@ import GithubIcon from '../../components/GithubIcon';
 import JiraIcon from '../../components/JiraIcon';
 import RetryFixButton from '../../components/RetryFixButton';
 import MarkdownText from '../../components/MarkdownText';
+import { PipelineHeadline, PipelineRail } from './TicketCardPipeline';
 import { ApiError, getGithubConnection, cancelQueuedJenkinsPipeline, getJenkinsDeploymentSettings, getVerificationSettings, listTickets, reconcileJenkinsDeployment, reportJenkinsDeployment, reportJenkinsDeploymentVerification, retryJenkinsDeployment, retryJenkinsDeploymentVerification, retryJenkinsVerification, retryTicketFix, syncTicketsToJira, updateTicketStatus, type Severity, type Ticket, type TicketStatus } from '../../lib/api';
 import { canEdit } from '../../lib/roles';
 import { useProject } from '../../lib/project-context';
@@ -159,6 +160,17 @@ function jenkinsJobUrlForBuild(value: string | null): string | undefined {
   } catch { return undefined; }
 }
 
+function canRetryDeploymentFor(ticket: Ticket): boolean {
+  return (['failed', 'cancelled'].includes(ticket.cdStatus)
+    || (ticket.cdStatus === 'needs_review' && isJenkinsBuildUrl(ticket.cdRunUrl))
+    || (ticket.cdStatus === 'passed' && ticket.cdVerificationStatus === 'needs_review'))
+    && ticket.ciStatus === 'passed' && ticket.githubPrState === 'open';
+}
+
+function hasPipelineDetails(t: Ticket): boolean {
+  return Boolean(t.ciStatus || t.cdStatus !== 'not_configured' || t.pipeline || t.githubPrError || t.githubBranchError);
+}
+
 function DeploymentStatus({ ticket, projectId, onCancel, onRetry, retrying = false, compact = false }: {
   ticket: Ticket; projectId: string; onCancel?: () => void; onRetry?: () => void; retrying?: boolean; compact?: boolean;
 }) {
@@ -169,10 +181,7 @@ function DeploymentStatus({ ticket, projectId, onCancel, onRetry, retrying = fal
     return <span className="tickets-pipeline-status"><Link to={`/workspace/${projectId}/jenkins`}>CD not configured · Set up</Link></span>;
   }
   const verificationFailureAfterDeploy = ticket.cdStatus === 'passed' && ticket.cdVerificationStatus === 'failed';
-  const canRetryDeployment = (['failed', 'cancelled'].includes(ticket.cdStatus)
-    || (ticket.cdStatus === 'needs_review' && isJenkinsBuildUrl(ticket.cdRunUrl))
-    || (ticket.cdStatus === 'passed' && ticket.cdVerificationStatus === 'needs_review'))
-    && ticket.ciStatus === 'passed' && ticket.githubPrState === 'open';
+  const canRetryDeployment = canRetryDeploymentFor(ticket);
   const label = verificationFailureAfterDeploy ? 'Deployed · Health check failed' : ticket.cdStatus === 'passed' ? 'Deployment passed' : ticket.cdStatus === 'failed' ? 'Deployment failed'
     : ticket.cdStatus === 'needs_review' ? 'Deployment needs review' : ticket.cdStatus === 'running' ? isJenkinsBuildUrl(ticket.cdRunUrl) ? 'Deploying' : 'Starting deployment in Jenkins'
       : ticket.cdStatus === 'queued' ? 'Deployment queued' : 'Deployment cancelled';
@@ -678,13 +687,18 @@ export default function Tickets() {
                           <span className="ws-mono tickets-kanban-card-key">{t.jiraIssueKey ?? t.key}</span>
                           <span className={sevBadgeClass(t.severity)} style={{ padding: '2.5px 9px', fontSize: 10.5 }}>{t.severity}</span>
                         </div>
-                        <MarkdownText className="tickets-kanban-card-title" >{t.title}</MarkdownText>
-                        <RemediationProgress ticket={t} />
-                        <PipelineStatus ticket={t} onCancel={editable && (t.ciStatus === 'queued' || t.ciStatus === 'retrying' || (t.ciStatus === 'running' && Boolean(t.ciRunUrl && window.bankaiDesktop))) ? () => void handleCancelPipeline(t.id) : undefined}
-                          onRetry={editable && verificationProvider === 'jenkins' && canRetryJenkinsVerification(t) ? () => void handleRetryJenkins(t.id) : undefined} retrying={retryingPipelineId === t.id} />
-                        <DeploymentStatus ticket={t} projectId={project?.id ?? ''} onCancel={editable && Boolean(window.bankaiDesktop) ? () => void handleStopDeployment(t.id) : undefined}
-                        onRetry={editable && verificationProvider === 'jenkins' && Boolean(window.bankaiDesktop) ? () => void (t.cdStatus === 'passed' && t.cdVerificationStatus === 'needs_review'
-                          ? handleRetryJenkinsDeploymentVerification(t.id) : handleRetryJenkinsDeployment(t.id)) : undefined} retrying={retryingDeploymentId === t.id} />
+                        <MarkdownText className="tickets-kanban-card-title">{t.title}</MarkdownText>
+                        <PipelineRail ticket={t} />
+                        <PipelineHeadline ticket={t} action={(() => {
+                          if (!editable) return undefined;
+                          if (canRetryFix(t)) return <button type="button" className="tcp-retry" onClick={() => void handleRetryFix(t.id)} disabled={retryingFixId === t.id}>{retryingFixId === t.id ? 'Retrying…' : 'Retry fix'}</button>;
+                          if (verificationProvider === 'jenkins' && canRetryJenkinsVerification(t)) return <button type="button" className="tcp-retry" onClick={() => void handleRetryJenkins(t.id)} disabled={retryingPipelineId === t.id}>{retryingPipelineId === t.id ? 'Retrying…' : 'Retry CI'}</button>;
+                          if (verificationProvider === 'jenkins' && window.bankaiDesktop && canRetryDeploymentFor(t)) {
+                            const verificationOnly = t.cdStatus === 'passed' && t.cdVerificationStatus === 'needs_review';
+                            return <button type="button" className="tcp-retry" onClick={() => void (verificationOnly ? handleRetryJenkinsDeploymentVerification(t.id) : handleRetryJenkinsDeployment(t.id))} disabled={retryingDeploymentId === t.id}>{retryingDeploymentId === t.id ? 'Retrying…' : verificationOnly ? 'Retry verification' : 'Retry deploy'}</button>;
+                          }
+                          return undefined;
+                        })()} />
                         <div className="tickets-kanban-card-meta">
                           {t.service}
                           {t.findingExternalId && (
@@ -696,53 +710,58 @@ export default function Tickets() {
                             </>
                           )}
                         </div>
-                        <div className="tickets-kanban-card-actions">
-                          {t.jiraIssueUrl ? (
-                            <a
-                              href={t.jiraIssueUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="ws-icon-btn ws-icon-btn--jira"
-                              title={`Open ${t.jiraIssueKey ?? t.key} in Jira`}
-                            >
-                              <JiraIcon size={13} />
-                            </a>
-                          ) : t.jiraSyncError ? (
-                            <span className="ws-icon-btn ws-icon-btn--warn" title={t.jiraSyncError}>!</span>
-                          ) : null}
+                        <div className="tickets-card-foot">
+                          <div className="tickets-kanban-card-actions">
+                            {t.jiraIssueUrl ? (
+                              <a
+                                href={t.jiraIssueUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="ws-icon-btn ws-icon-btn--jira"
+                                title={`Open ${t.jiraIssueKey ?? t.key} in Jira`}
+                              >
+                                <JiraIcon size={13} />
+                              </a>
+                            ) : t.jiraSyncError ? (
+                              <span className="ws-icon-btn ws-icon-btn--warn" title={t.jiraSyncError}>!</span>
+                            ) : null}
 
-                          {t.githubPrUrl ? (
-                            <a
-                              href={t.githubPrUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className={`ws-icon-btn ws-icon-btn--github ws-icon-btn--label${t.githubPrLowConfidence ? ' ws-icon-btn--low-confidence' : ''}`}
-                              title={prBadgeTitle(t)}
-                            >
-                              <GithubIcon size={14} />
-                              <span>#{t.githubPrNumber}</span>
-                            </a>
-                          ) : t.githubBranchUrl ? (
-                            <a
-                              href={t.githubBranchUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="ws-icon-btn ws-icon-btn--github ws-icon-btn--branch"
-                              title={`Open remediation branch ${t.githubBranchName}`}
-                            >
-                              <BranchIcon size={14} />
-                            </a>
-                          ) : null}
+                            {t.githubPrUrl ? (
+                              <a
+                                href={t.githubPrUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className={`ws-icon-btn ws-icon-btn--github ws-icon-btn--label${t.githubPrLowConfidence ? ' ws-icon-btn--low-confidence' : ''}`}
+                                title={prBadgeTitle(t)}
+                              >
+                                <GithubIcon size={14} />
+                                <span>#{t.githubPrNumber}</span>
+                              </a>
+                            ) : t.githubBranchUrl ? (
+                              <a
+                                href={t.githubBranchUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="ws-icon-btn ws-icon-btn--github ws-icon-btn--branch"
+                                title={`Open remediation branch ${t.githubBranchName}`}
+                              >
+                                <BranchIcon size={14} />
+                              </a>
+                            ) : null}
 
-                        </div>
-                        <RemediationIssue ticket={t}
-                          onRetry={editable && canRetryFix(t) ? () => void handleRetryFix(t.id) : undefined}
-                          retrying={retryingFixId === t.id} />
-                        <div className="tickets-kanban-card-footer">
+                          </div>
                           <span className="tickets-kanban-card-due" style={{ color: t.overdue ? 'var(--color-error)' : 'var(--color-text-muted)' }}>
                             {t.overdue ? 'Overdue · ' : 'Due '}{formatDue(t.dueDate)}
                           </span>
                         </div>
+                        {hasPipelineDetails(t) && <details className="tickets-card-details" onDragStart={(e) => e.stopPropagation()}>
+                          <summary>Pipeline details</summary>
+                          <div className="tickets-card-details-body">
+                            <RemediationIssue ticket={t} />
+                            <PipelineStatus ticket={t} onCancel={editable && (t.ciStatus === 'queued' || t.ciStatus === 'retrying' || (t.ciStatus === 'running' && Boolean(t.ciRunUrl && window.bankaiDesktop))) ? () => void handleCancelPipeline(t.id) : undefined} />
+                            <DeploymentStatus ticket={t} projectId={project?.id ?? ''} onCancel={editable && Boolean(window.bankaiDesktop) ? () => void handleStopDeployment(t.id) : undefined} />
+                          </div>
+                        </details>}
                       </div>
                     ))}
                   </div>
