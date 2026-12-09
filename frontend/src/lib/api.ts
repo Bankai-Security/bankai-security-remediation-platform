@@ -310,6 +310,7 @@ export async function prepareDirectJob(projectId: string, repo: string, pr: numb
 export interface JenkinsCheckoutSetup {
   repo:string; defaultBranch:string; checkoutAppUrl:string|null; appConfigured:boolean;
   jenkinsfileReady:boolean; jenkinsfileMessage:string;
+  imageBuildReady?:boolean; imageBuildMessage?:string;
 }
 export function getJenkinsCheckoutSetup(projectId:string):Promise<JenkinsCheckoutSetup> {
   return apiFetch(`/projects/${projectId}/github/jenkins-setup`,{method:"GET"});

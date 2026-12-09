@@ -16,6 +16,15 @@ export function getJenkinsfileReadiness(content: string | null, branch: string, 
   return error ? {ready:false,message:`The Jenkinsfile on ${branch} needs review: ${error}`} : {ready:true,message:`Reviewed Jenkinsfile found on ${branch}.`};
 }
 
+/** Deployment verification deploys the image CI publishes; the generated publish stage builds it from a root Dockerfile. */
+export function getImageBuildReadiness(jenkinsfile: string | null, hasDockerfile: boolean, branch: string): {ready: boolean; message: string} {
+  if (!hasDockerfile) return {ready:false, message:`Add a Dockerfile at the root of ${branch}. Deployment verification deploys the image CI builds from it.`};
+  const publishes = !!jenkinsfile && jenkinsfile.includes("/opt/bankai/build-oci.py") && jenkinsfile.includes("bankai-artifact.json")
+    && /label\s+['"]pr-container['"]/.test(jenkinsfile);
+  if (!publishes) return {ready:false, message:`The Jenkinsfile on ${branch} has no Bankai image publish stage, so CI builds no image to deploy. Regenerate the Jenkinsfile after adding the Dockerfile.`};
+  return {ready:true, message:`${branch} can build the image deployment verification needs.`};
+}
+
 export async function prepareCheckout(creds: GithubCredentials, pr: number, sha: string,
   app: { id?: string | undefined; key?: string | undefined; slug?: string | undefined }) {
   if (!Number.isSafeInteger(pr) || pr < 1 || typeof sha !== "string" || !/^[a-f0-9]{40}$/.test(sha)) throw new HttpError(400, "Invalid PR or checkout revision.");

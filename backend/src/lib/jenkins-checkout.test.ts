@@ -49,3 +49,14 @@ it("marks missing or invalid Jenkinsfiles as not ready", () => {
   expect(getJenkinsfileReadiness("bad","main",validate).ready).toBe(false);
   expect(getJenkinsfileReadiness("pipeline{}","main",validate).ready).toBe(true);
 });
+
+it("says when the default branch cannot produce the image deployment verification needs", async () => {
+  const { getImageBuildReadiness } = await import("./jenkins-checkout.js");
+  const { buildJenkinsfile } = await import("./jenkinsfile-generator.js");
+  const plan = {steps:[{stage:"Test" as const, command:"./mvnw -B -ntp test"}], summary:"s", assumptions:[]};
+  const withStage = buildJenkinsfile(plan, true);
+  expect(getImageBuildReadiness(withStage, true, "main")).toEqual({ready:true, message:"main can build the image deployment verification needs."});
+  expect(getImageBuildReadiness(withStage, false, "main").message).toMatch(/Add a Dockerfile/);
+  expect(getImageBuildReadiness(buildJenkinsfile(plan, false), true, "main").message).toMatch(/publish stage/);
+  expect(getImageBuildReadiness(null, true, "main").ready).toBe(false);
+});

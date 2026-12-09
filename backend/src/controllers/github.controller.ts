@@ -1,4 +1,4 @@
-import { getJenkinsfileReadiness, prepareCheckout } from "../lib/jenkins-checkout.js";
+import { getImageBuildReadiness, getJenkinsfileReadiness, prepareCheckout } from "../lib/jenkins-checkout.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Request, Response } from "express";
@@ -590,14 +590,18 @@ export async function inspectJenkinsfile(req: Request, res: Response): Promise<v
 export function inspectJenkinsfileContent(content: string | null, branch: string): {ready: boolean; message: string} {
   return getJenkinsfileReadiness(content, branch, validateJenkinsfile);
 }
-export async function inspectDefaultBranchJenkinsfile(creds: GithubCredentials, branch: string): Promise<{ready: boolean; message: string}> {
+type Readiness = {ready: boolean; message: string};
+export async function inspectDefaultBranchJenkinsfile(creds: GithubCredentials, branch: string): Promise<Readiness & {imageBuild: Readiness}> {
   try {
     const headSha = await getBranchHeadSha(creds, branch);
     const tree = await getTree(creds, headSha);
     const entry = findRootJenkinsfile(tree);
-    return inspectJenkinsfileContent(entry ? await getBlob(creds, entry.sha) : null, branch);
+    const content = entry ? await getBlob(creds, entry.sha) : null;
+    return {...inspectJenkinsfileContent(content, branch),
+      imageBuild:getImageBuildReadiness(content, tree.some(item => item.path === "Dockerfile"), branch)};
   } catch {
-    return {ready:false,message:`Bankai could not verify the Jenkinsfile on ${branch}. Check GitHub access and try again.`};
+    const message = `Bankai could not verify the Jenkinsfile on ${branch}. Check GitHub access and try again.`;
+    return {ready:false, message, imageBuild:{ready:false, message}};
   }
 }
 export async function getJenkinsCheckoutSetupStatus(req: Request, res: Response): Promise<void> {
@@ -607,7 +611,8 @@ export async function getJenkinsCheckoutSetupStatus(req: Request, res: Response)
   const checkoutAppUrl = await checkoutInstallationUrlForRepo(github.creds);
   res.set("Cache-Control", "no-store").json({repo:github.creds.repo,defaultBranch:github.defaultBranch,
     checkoutAppUrl, appConfigured:Boolean(env.BANKAI_GITHUB_APP_ID&&env.BANKAI_GITHUB_APP_PRIVATE_KEY&&env.BANKAI_GITHUB_APP_SLUG),
-    jenkinsfileReady:pipeline.ready,jenkinsfileMessage:pipeline.message});
+    jenkinsfileReady:pipeline.ready,jenkinsfileMessage:pipeline.message,
+    imageBuildReady:pipeline.imageBuild.ready,imageBuildMessage:pipeline.imageBuild.message});
 }
 
 export async function proposeJenkinsfile(req: Request, res: Response): Promise<void> {

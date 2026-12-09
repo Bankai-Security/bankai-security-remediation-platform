@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getGithubConnection, getJenkinsDeploymentSettings, saveJenkinsDeploymentSettings } from "../lib/api";
+import { getGithubConnection, getJenkinsCheckoutSetup, getJenkinsDeploymentSettings, saveJenkinsDeploymentSettings } from "../lib/api";
 
 type SavedSettings = { enabled: boolean; environment: string; containerPort: number; jobUrl: string };
 
@@ -9,6 +9,7 @@ export default function JenkinsDeploymentSetup({ projectId }: { projectId: strin
   const [containerPort, setContainerPort] = useState("8080");
   const [executor, setExecutor] = useState("");
   const [localController, setLocalController] = useState(false);
+  const [imageBuildProblem, setImageBuildProblem] = useState("");
   const [savedSettings, setSavedSettings] = useState<SavedSettings | null>(null);
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState("");
@@ -44,6 +45,16 @@ export default function JenkinsDeploymentSetup({ projectId }: { projectId: strin
       .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
   }, [projectId]);
+
+  useEffect(() => {
+    if (!enabled) { setImageBuildProblem(""); return; }
+    let active = true;
+    // Deployment deploys the image CI publishes; say so here instead of letting tickets stall after CI passes.
+    void getJenkinsCheckoutSetup(projectId).then(setup => {
+      if (active) setImageBuildProblem(setup.imageBuildReady === false ? setup.imageBuildMessage ?? "" : "");
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [projectId, enabled]);
 
   const parsedPort = Number(containerPort);
   const currentSettings = {enabled, environment: environment.trim(), containerPort: parsedPort, jobUrl: executor};
@@ -126,6 +137,7 @@ export default function JenkinsDeploymentSetup({ projectId }: { projectId: strin
           ? <span>This project is connected to local Jenkins. When you connect, Bankai Desktop starts the verification agent and the CI agent in Docker on this computer, so keep Docker running. Bankai will not run verification on the Jenkins controller.</span>
           : <span>Self-hosted Jenkins must provide a trusted-docker cloud capable of provisioning isolated workers. Bankai will not run this verification on the Jenkins controller or its built-in node.</span>}
       </div>
+      {imageBuildProblem && <p className="jenkins-deployment-error" role="alert">{imageBuildProblem}</p>}
       {executor && <p className="jenkins-deployment-executor">Managed executor <code>{executor}</code></p>}
     </div>}
 
