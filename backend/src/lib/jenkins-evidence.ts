@@ -34,6 +34,98 @@ function stateLabel(value: unknown): string {
   return "Not configured";
 }
 
+type EvidenceTicket = { key?: unknown; severity?: unknown; title?: unknown; ci_status?: string | null };
+// Loosely typed: the pipeline_runs row as selected by publishJenkinsEvidence.
+type EvidenceRun = Record<string, any>;
+
+function duration(start: unknown, end: unknown): string | null {
+  if (typeof start !== "string" || typeof end !== "string") return null;
+  const seconds = Math.round((new Date(end).getTime() - new Date(start).getTime()) / 1000);
+  if (!Number.isFinite(seconds) || seconds < 0) return null;
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+function stateIcon(value: unknown): string {
+  if (value === "passed") return "✅";
+  if (value === "failed" || value === "cancelled") return "❌";
+  if (value === "needs_review") return "⚠️";
+  if (value === "running" || value === "queued") return "⏳";
+  return "⚪";
+}
+
+const shortSha = (value: unknown) => typeof value === "string" && value ? `\`${safeText(value.slice(0, 7))}\`` : "—";
+const cell = (...parts: Array<string | null | undefined | false>) => parts.filter(Boolean).join(" · ") || "—";
+
+/** The evidence summary shared by the GitHub check, the PR comment and the Jira comment. */
+export function buildEvidenceMarkdown(ticket: EvidenceTicket, latest: EvidenceRun, retryCount: number): string {
+  const ciLink = safeLink(latest.jenkins_build_number ? `Jenkins build #${latest.jenkins_build_number}` : "Jenkins build", latest.jenkins_build_url ?? latest.html_url);
+  const deploymentLink = safeLink(latest.deployment_build_number ? `Deployment #${latest.deployment_build_number}` : "Deployment job", latest.deployment_build_url ?? latest.deployment_job_url);
+  const targetLink = safeLink("Open target", latest.deployment_target_url);
+  const verificationChecks = Array.isArray(latest.verification_report?.checks) ? latest.verification_report.checks as Array<{ name?: string; passed?: boolean }> : [];
+  const failedCheckNames = verificationChecks.filter((check) => check.passed === false).map((check) => safeText(check.name)).slice(0, 5);
+  const verificationDeploymentOutcome = latest.verification_report?.deploymentOutcome;
+  const healthCheckFailed = latest.verification_status === "failed" && verificationDeploymentOutcome !== "failed";
+  const manualAction = ticket.ci_status !== "passed"
+    ? "Review the Jenkins result and pull request changes before deciding what to do next."
+    : latest.deployment_status === "running" || latest.deployment_status === "queued"
+      ? "Wait for deployment to finish, then review the pull request."
+      : latest.deployment_status === "failed" || latest.deployment_status === "needs_review" || latest.verification_status === "failed" || latest.verification_status === "needs_review"
+        ? "Review the deployment result and pull request changes; resolve any issue before merging."
+        : latest.deployment_status !== "passed" || latest.verification_status !== "passed"
+          ? "Complete deployment and verification for this commit before merging."
+          : latest.verification_commit_sha !== latest.commit_sha
+            ? "The deployed revision does not match this commit. Resolve verification before merging."
+            : !latest.artifact_digest || latest.verification_artifact_digest !== latest.artifact_digest
+              ? "Confirm the deployed artifact digest before merging."
+              : "Review the pull request diff and checks, then merge manually if satisfied.";
+
+  const states = [ticket.ci_status, latest.deployment_status, latest.verification_status];
+  const digestsMatch = !!latest.artifact_digest && latest.verification_artifact_digest === latest.artifact_digest;
+  const verified = states.every((state) => state === "passed") && digestsMatch && latest.verification_commit_sha === latest.commit_sha;
+  const headline = verified ? "✅ Verified: ready for your review"
+    : states.some((state) => state === "failed" || state === "cancelled") ? "❌ Needs attention"
+      : states.includes("needs_review") ? "⚠️ Needs review"
+        : "⏳ Verification in progress";
+  const summary = verified
+    ? `Commit ${shortSha(latest.commit_sha)} passed CI, was deployed to **${safeText(latest.verification_environment ?? "the verification environment")}**, and the running artifact matches the build.`
+    : `Bankai is tracking commit ${shortSha(latest.commit_sha)} through CI, deployment and verification.`;
+
+  const ciDuration = duration(latest.started_at, latest.completed_at);
+  const deploymentDuration = duration(latest.deployment_started_at, latest.deployment_completed_at);
+  const verificationReport = latest.verification_build_url ? safeLink("Report", latest.verification_build_url) : null;
+  const digestNote = !latest.verification_artifact_digest ? "not observed" : digestsMatch ? "matches the build" : "**does not match the build**";
+
+  return [
+    `## ${headline}`,
+    "",
+    `**${safeText(ticket.key)}** · ${safeText(ticket.severity)} · ${safeText(ticket.title)}`,
+    "",
+    summary,
+    "",
+    "| Stage | Result | Details |",
+    "| --- | --- | --- |",
+    `| CI | ${stateIcon(ticket.ci_status)} ${stateLabel(ticket.ci_status)} | ${cell(ciLink, ciDuration)} |`,
+    `| Deployment | ${stateIcon(healthCheckFailed ? "passed" : latest.deployment_status)} ${healthCheckFailed ? "Deployed · Health check failed" : stateLabel(latest.deployment_status)} | ${cell(deploymentLink, deploymentDuration, targetLink)} |`,
+    `| Verification | ${stateIcon(latest.verification_status)} ${stateLabel(latest.verification_status)} | ${cell(latest.verification_environment && safeText(latest.verification_environment), latest.verification_commit_sha && `commit ${shortSha(latest.verification_commit_sha)}`, verificationReport)} |`,
+    "",
+    ...(failedCheckNames.length ? [`**Failed checks:** ${failedCheckNames.join(", ")}`, ""] : []),
+    `**Next step:** ${manualAction}`,
+    "",
+    "<details><summary>Run details</summary>",
+    "",
+    `- **Commit:** \`${safeText(latest.commit_sha)}\``,
+    `- **Artifact digest:** \`${safeText(latest.artifact_digest)}\``,
+    `- **Observed deployed digest:** \`${safeText(latest.verification_artifact_digest)}\` (${digestNote})`,
+    `- **Build:** ${formatDate(latest.started_at)} → ${formatDate(latest.completed_at)}`,
+    `- **Deployment:** ${formatDate(latest.deployment_started_at)} → ${formatDate(latest.deployment_completed_at)}`,
+    `- **AI remediation retries:** ${retryCount}`,
+    "",
+    "</details>",
+    "",
+    "_Bankai never merges pull requests. Review and merge stay under your control._",
+  ].join("\n");
+}
+
 /** Publish one short, secret-free evidence comment and keep it current across retries and CD updates. */
 export async function publishJenkinsEvidence(projectId: string, ticketId: string): Promise<void> {
   try {
@@ -51,56 +143,13 @@ export async function publishJenkinsEvidence(projectId: string, ticketId: string
     const latest = runs?.find((run) => run.commit_sha === ticket.github_fix_commit_sha);
     if (!latest || !["passed", "failed", "cancelled", "needs_review"].includes(ticket.ci_status ?? "")) return;
 
-    const ciStatus = stateLabel(ticket.ci_status);
-    const deploymentStatus = stateLabel(latest.deployment_status);
-    const verificationStatus = stateLabel(latest.verification_status);
-    const ciLink = safeLink(latest.jenkins_build_number ? `Jenkins build #${latest.jenkins_build_number}` : "Jenkins build", latest.jenkins_build_url ?? latest.html_url);
-    const deploymentLink = safeLink(latest.deployment_build_number ? `Deployment #${latest.deployment_build_number}` : "Deployment job", latest.deployment_build_url ?? latest.deployment_job_url);
-    const targetLink = safeLink("Open deployment target", latest.deployment_target_url);
     const retryCount = Math.max(0, ...((runs ?? []).map((run) => Number.isInteger(run.retry_count) ? run.retry_count : 0)));
-    const verificationChecks = Array.isArray((latest.verification_report as any)?.checks) ? (latest.verification_report as any).checks as Array<{ name?: string; passed?: boolean }> : [];
-    const failedCheckNames = verificationChecks.filter((check) => check.passed === false).map((check) => safeText(check.name)).slice(0, 5);
-    const verificationDeploymentOutcome = (latest.verification_report as any)?.deploymentOutcome;
-    const manualAction = ticket.ci_status !== "passed"
-      ? "Review the Jenkins result and pull request changes before deciding what to do next."
-      : latest.deployment_status === "running" || latest.deployment_status === "queued"
-        ? "Wait for deployment to finish, then review the pull request."
-        : latest.deployment_status === "failed" || latest.deployment_status === "needs_review" || latest.verification_status === "failed" || latest.verification_status === "needs_review"
-          ? "Review the deployment result and pull request changes; resolve any issue before merging."
-          : latest.deployment_status !== "passed" || latest.verification_status !== "passed"
-            ? "Complete deployment and verification for this commit before merging."
-            : latest.verification_commit_sha !== latest.commit_sha
-              ? "The deployed revision does not match this commit. Resolve verification before merging."
-              : !latest.artifact_digest || latest.verification_artifact_digest !== latest.artifact_digest
-                ? "Confirm the deployed artifact digest before merging."
-                : "Review the pull request diff and checks, then merge manually if satisfied.";
-
-    const lines = [
-      "## Bankai CI/CD evidence",
-      "",
-      `- **Ticket:** ${safeText(ticket.key)} · ${safeText(ticket.severity)} · ${safeText(ticket.title)}`,
-      `- **Commit:** \`${safeText(latest.commit_sha)}\``,
-      `- **Artifact digest:** \`${safeText(latest.artifact_digest)}\``,
-      `- **Observed deployed digest:** \`${safeText(latest.verification_artifact_digest)}\``,
-      `- **Jenkins build:** ${ciStatus}${ciLink ? ` · ${ciLink}` : ""}`,
-      `- **Build started:** ${formatDate(latest.started_at)}`,
-      `- **Build completed:** ${formatDate(latest.completed_at)}`,
-      `- **AI remediation retries:** ${retryCount}`,
-      `- **Deployment:** ${latest.verification_status === "failed" && verificationDeploymentOutcome !== "failed" ? "Deployed · Health check failed" : deploymentStatus}${deploymentLink ? ` · ${deploymentLink}` : ""}${targetLink ? ` · ${targetLink}` : ""}`,
-      `- **Deployment started:** ${formatDate(latest.deployment_started_at)}`,
-      `- **Deployment completed:** ${formatDate(latest.deployment_completed_at)}`,
-      `- **Deployment verification:** ${verificationStatus}${latest.verification_environment ? ` · ${safeText(latest.verification_environment)}` : ""}${latest.verification_commit_sha ? ` · commit \`${safeText(latest.verification_commit_sha)}\`` : ""}${latest.verification_build_url ? ` · ${safeLink("Jenkins report", latest.verification_build_url)}` : ""}`,
-      ...(failedCheckNames.length ? [`- **Failed checks:** ${failedCheckNames.join(", ")}`] : []),
-      "",
-      `**Next step:** ${manualAction}`,
-      "",
-      "Bankai does not merge pull requests. Review and merge remain under your control.",
-    ];
+    const markdown = buildEvidenceMarkdown(ticket, latest, retryCount);
     const states = [latest.conclusion,latest.deployment_status,latest.verification_status];
     const verified = states.every(state => state === "passed") && !!latest.artifact_digest
       && latest.verification_artifact_digest === latest.artifact_digest && latest.verification_commit_sha === latest.commit_sha;
     const conclusion = states.includes("failed") ? "failure" : states.includes("needs_review") ? "action_required" : verified ? "success" : "pending";
-    const payload = {ticketId,pr:ticket.github_pr_number,sha:latest.commit_sha,markdown:lines.join("\n"),conclusion,issueKey:ticket.jira_issue_key};
+    const payload = {ticketId,pr:ticket.github_pr_number,sha:latest.commit_sha,markdown,conclusion,issueKey:ticket.jira_issue_key};
     const hash = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
     for (const destination of ticket.jira_issue_key ? ["github","jira"] : ["github"]) {
       const {error} = await supabaseAdmin.rpc("enqueue_pipeline_evidence", {p_run:latest.id,p_project:projectId,p_destination:destination,p_payload:payload,p_hash:hash});
