@@ -1,6 +1,6 @@
 {
   "name": "bankai-desktop",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "private": true,
   "description": "Bankai Desktop shell for local Jenkins workflows",
   "main": "main.cjs",
@@ -64,6 +64,7 @@
       "desktop-updater.cjs",
       "jenkins-direct.cjs",
       "jenkins-verification.cjs",
+      "jenkins-parameters.cjs",
       "jenkins-revision.cjs",
       "preload.cjs",
       "package.json",
