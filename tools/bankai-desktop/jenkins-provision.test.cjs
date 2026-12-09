@@ -44,13 +44,18 @@ test('names the plugins and the manual fix when the update center fails', async 
   await assert.rejects(ensureRequiredPlugins(local, fetchJenkins, noWait), e => /github-branch-source/.test(e.message) && /Manage Jenkins/.test(e.message));
 });
 
-function agentController({executors = 0, nodeExists = false, label = 'trusted-docker', node = 'bankai-trusted-docker-local'} = {}) {
-  const state = {created:null, posts:[]};
+function agentController({executors = 0, nodeExists = false, label = 'trusted-docker', node = 'bankai-trusted-docker-local',
+  config = `<slave><name>${node}</name><nodeProperties/></slave>`} = {}) {
+  const state = {created:null, posts:[], config, configWrites:0};
   const fetchJenkins = async (_c, url, options = {}) => {
     if (url.endsWith('/crumbIssuer/api/json')) return crumb();
     if (options.method === 'POST') state.posts.push({url, headers:options.headers, body:options.body});
     if (url.includes(`/label/${label}/api/json`)) return Response.json({totalExecutors:executors, clouds:[]});
     if (url.includes(`/computer/${node}/api/json`)) return nodeExists || state.created ? Response.json({offline:!state.created}) : new Response('', {status:404});
+    if (url.endsWith(`/computer/${node}/config.xml`)) {
+      if (options.method === 'POST') { state.config = options.body; state.configWrites++; return new Response(''); }
+      return nodeExists || state.created ? new Response(state.config) : new Response('', {status:404});
+    }
     if (url.endsWith('/computer/doCreateItem')) { state.created = new URLSearchParams(options.body); return new Response('', {status:302}); }
     if (url.endsWith(`/computer/${node}/jenkins-agent.jnlp`))
       return new Response('<jnlp><application-desc><argument>' + 'f'.repeat(64) + `</argument><argument>${node}</argument></application-desc></jnlp>`);
@@ -216,4 +221,24 @@ test('the CI agent is never provisioned for a remote controller or when capacity
     assert.equal((await ensureLocalCiAgent(creds, fetchJenkins, {docker, buildContext:'/jenkins', ...noWait})).provisioned, false);
     assert.equal(state.posts.length + calls.length, 0);
   }
+});
+
+const gitOnPath = /<hudson\.tools\.ToolLocationNodeProperty>.*<type>hudson\.plugins\.git\.GitTool\$DescriptorImpl<\/type><name>Default<\/name><home>git<\/home>/s;
+
+test('points a new Linux agent at git on its PATH, not the Windows controller git.exe', async () => {
+  const {state, fetchJenkins} = agentController({label:'pr-container', node:'bankai-pr-container-local'});
+  await ensureLocalCiAgent(local, fetchJenkins, {docker:fakeDocker().docker, buildContext:'/jenkins', ...noWait});
+  assert.match(state.config, gitOnPath);
+  assert.match(state.config, /^<slave><name>bankai-pr-container-local<\/name>/);
+});
+
+test('repairs the git location of an existing Bankai agent without re-provisioning it', async () => {
+  const {state, fetchJenkins} = agentController({executors:1, nodeExists:true});
+  const {calls, docker} = fakeDocker();
+  assert.equal((await ensureLocalVerificationAgent(local, fetchJenkins, {docker, buildContext:'/ctx', ...noWait})).provisioned, false);
+  assert.match(state.config, gitOnPath);
+  assert.equal(calls.length, 0);
+  assert.ok(state.posts.every(post => post.headers['Jenkins-Crumb'] === 'c1'));
+  await ensureLocalVerificationAgent(local, fetchJenkins, {docker, buildContext:'/ctx', ...noWait});
+  assert.equal(state.configWrites, 1, 'an agent that already has the location is left alone');
 });

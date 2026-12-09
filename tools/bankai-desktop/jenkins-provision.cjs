@@ -97,6 +97,26 @@ async function ensureCiNetwork(docker) {
   });
 }
 
+const GIT_ON_PATH = '<hudson.tools.ToolLocationNodeProperty><locations><hudson.tools.ToolLocationNodeProperty_-ToolLocation>'
+  + '<type>hudson.plugins.git.GitTool$DescriptorImpl</type><name>Default</name><home>git</home>'
+  + '</hudson.tools.ToolLocationNodeProperty_-ToolLocation></locations></hudson.tools.ToolLocationNodeProperty>';
+
+/**
+ * A controller on Windows gives its default Git tool the path git.exe, which a Linux agent cannot run.
+ * Point Bankai's own agent at the git on its PATH. Leaves a node that is missing or already set alone.
+ */
+async function ensureAgentGitOnPath(credentials, fetchJenkins, post, nodeUrl) {
+  const current = await fetchJenkins(credentials, nodeUrl + 'config.xml');
+  if (!current.ok) return;
+  const xml = await current.text();
+  if (xml.includes('hudson.plugins.git.GitTool$DescriptorImpl')) return;
+  const updated = /<nodeProperties\s*\/>/.test(xml) ? xml.replace(/<nodeProperties\s*\/>/, `<nodeProperties>${GIT_ON_PATH}</nodeProperties>`)
+    : xml.includes('</nodeProperties>') ? xml.replace('</nodeProperties>', GIT_ON_PATH + '</nodeProperties>') : null;
+  if (!updated) return;
+  const saved = await post(credentials, nodeUrl + 'config.xml', {method:'POST', headers:{'Content-Type':'application/xml'}, body:updated});
+  if (!saved.ok) throw new Error(`Jenkins refused to set the git location for ${nodeUrl} (HTTP ${saved.status}). Connect with an administrator API token.`);
+}
+
 /**
  * Register an inbound agent node for `label` and run it as a Docker container on this computer. Only for a controller
  * that also runs here: Bankai never enrolls a developer workstation into someone else's Jenkins.
@@ -105,6 +125,9 @@ async function provisionLocalAgent(credentials, fetchJenkins, {docker, sleep, at
   build, runOptions, setup = async () => {}, remoteHint, purpose}) {
   const base = credentials.url.replace(/\/$/, '');
   if (!isLoopback(base)) return {provisioned:false, reason:`Jenkins is remote, so Bankai does not attach this computer as its agent. ${remoteHint}`};
+  const post = withCrumbs(credentials, fetchJenkins);
+  const node = `${base}/computer/${nodeName}/`;
+  await ensureAgentGitOnPath(credentials, fetchJenkins, post, node);
   const capacity = await fetchJenkins(credentials, `${base}/label/${label}/api/json?tree=totalExecutors,clouds[name]`);
   if (capacity.ok) {
     const body = await capacity.json();
@@ -113,8 +136,6 @@ async function provisionLocalAgent(credentials, fetchJenkins, {docker, sleep, at
   try { await docker(['version', '--format', '{{.Server.Version}}']); }
   catch { return {provisioned:false, reason:`Start Docker on this computer so Bankai can run the ${purpose}, then reconnect.`}; }
 
-  const post = withCrumbs(credentials, fetchJenkins);
-  const node = `${base}/computer/${nodeName}/`;
   if ((await fetchJenkins(credentials, node + 'api/json?tree=offline')).status === 404) {
     const form = {name:nodeName, nodeDescription:description, numExecutors:'1',
       remoteFS:'/home/jenkins/agent', labelString:label, mode:'EXCLUSIVE', type:'hudson.slaves.DumbSlave',
@@ -125,6 +146,7 @@ async function provisionLocalAgent(credentials, fetchJenkins, {docker, sleep, at
     const created = await post(credentials, base + '/computer/doCreateItem', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
       body:new URLSearchParams({name:nodeName, type:'hudson.slaves.DumbSlave', json:JSON.stringify(form)}).toString()});
     if (!created.ok && ![302, 303].includes(created.status)) throw new Error(`Jenkins refused to create the Bankai ${purpose} node (HTTP ${created.status}). Connect with an administrator API token.`);
+    await ensureAgentGitOnPath(credentials, fetchJenkins, post, node);
   }
   const jnlp = await fetchJenkins(credentials, node + 'jenkins-agent.jnlp');
   const secret = jnlp.ok ? (await jnlp.text()).match(/<argument>([0-9a-f]{64})<\/argument>/)?.[1] : null;
