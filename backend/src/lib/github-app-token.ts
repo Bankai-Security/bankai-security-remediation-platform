@@ -62,6 +62,6 @@ export async function issueRepositoryAppToken(creds: GithubCredentials, permissi
 /** Issue a repo-scoped App token for GitHub comments; OAuth tokens are not used for evidence writes. */
 export async function issueRepositoryAppCredentials(creds: GithubCredentials, expectedRepositoryId?: number, pullRequestNumber?: number) {
   if(!env.BANKAI_GITHUB_APP_SLUG) throw new HttpError(503,"Configure BANKAI_GITHUB_APP_SLUG to reconcile Bankai evidence comments.");
-  const access=await issueRepositoryAppToken(creds,{contents:"read",issues:"write",pull_requests:"read"},expectedRepositoryId,pullRequestNumber);
+  const access=await issueRepositoryAppToken(creds,{contents:"read",issues:"write",pull_requests:"write"},expectedRepositoryId,pullRequestNumber);
   return {repository:access.repository,creds:{repo:access.repository.full_name,token:access.token},authorLogin:`${env.BANKAI_GITHUB_APP_SLUG}[bot]`};
 }

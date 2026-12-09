@@ -580,6 +580,7 @@ async function upsertBankaiComment(creds: GithubCredentials, prNumber: number, m
   const created = await githubFetch(creds, `/repos/${creds.repo}/issues/${prNumber}/comments`, {
     method: "POST", body: JSON.stringify({ body: `${marker}\n${markdown}` }),
   });
+  if (created.status === 403) throw new GithubApiError("GitHub denied the evidence comment (status 403). Give the Bankai GitHub App \"Pull requests: Read and write\" and \"Issues: Read and write\", approve the permission update on the repository's installation, then retry.", 403);
   if (!created.ok) throw new GithubApiError(`Could not attach evidence to the pull request (status ${created.status}).`, created.status);
   const result = await created.json() as { html_url?: string };
   return result.html_url ?? `https://github.com/${creds.repo}/pull/${prNumber}`;
