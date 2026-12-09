@@ -22,3 +22,9 @@ Static review of the checkout on 2026-12-09. Severity describes the effect if th
 | Finding coverage | Runtime probes check image identity and application responses | A green run supplies no evidence specific to the original vulnerability | High |
 
 Fork isolation, least privilege, webhook replay, cancellation, private registry access, plugin upgrades, proxy behavior, and partial GitHub/Jira publication require additional verification. No live-run evidence is recorded here.
+
+## Execution log
+
+| Item | Status | Evidence |
+|---|---|---|
+| 0 Docker engine | Fixed on this host | Docker version failed on the missing Desktop Linux pipe before startup. After docker desktop start, docker --context default version reported Docker Desktop 4.80.0, Engine 29.6.1, linux/amd64. |
