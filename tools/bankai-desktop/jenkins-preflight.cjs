@@ -38,7 +38,7 @@ async function controllerPreflight(credentials, request) {
     }],
     // A cloud-backed label has no executors while idle, so a cloud that can provision it also counts.
     ...[['trusted-docker', 'Verification agent: bring a trusted-docker executor online or add a cloud that provisions it (see infrastructure/jenkins/agent).'],
-      ['pr-container', 'CI build agent: bring a pr-container executor online or add a cloud that provisions it.']].map(([name, fix]) => [fix, async () => {
+      ['pr-container', 'CI build agent: container-image CI builds wait until a pr-container executor or cloud is online.']].map(([name, fix]) => [fix, async () => {
       const label = await read('label/' + name + '/api/json?tree=totalExecutors,clouds[name]');
       return label.totalExecutors > 0 || (Array.isArray(label.clouds) && label.clouds.length > 0);
     }]),
@@ -49,7 +49,10 @@ async function controllerPreflight(credentials, request) {
       return typeof result === 'string' ? result : result ? null : fix;
     } catch { return fix; }
   }));
-  const failures = results.filter(Boolean);
+  // A missing CI agent only delays container-image builds, so it is a warning. Everything else blocks connect.
+  const warnings = results.filter(r => r && r.startsWith('CI build agent:'));
+  const failures = results.filter(r => r && !r.startsWith('CI build agent:'));
   if (failures.length) throw new Error(failures.join('\n'));
+  return {warnings};
 }
 module.exports = {readCrumbs, withCrumbs, controllerPreflight};

@@ -1,0 +1,140 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {ensureRequiredPlugins, ensureLocalVerificationAgent, REQUIRED_PLUGINS} = require('./jenkins-provision.cjs');
+
+const local = {url:'http://localhost:8080', username:'admin', apiToken:'t'};
+const crumb = () => Response.json({crumbRequestField:'Jenkins-Crumb', crumb:'c1'});
+const noWait = {sleep:async () => {}};
+
+function pluginController({installed = [], failInstall = false, restartNeeded = true} = {}) {
+  const state = {active:new Set(installed), requested:null, restarted:false, posts:[]};
+  const fetchJenkins = async (_c, url, options = {}) => {
+    if (url.endsWith('/crumbIssuer/api/json')) return crumb();
+    if (options.method === 'POST') state.posts.push({url, headers:options.headers});
+    if (url.includes('pluginManager/api/json')) return Response.json({plugins:[...state.active].map(shortName => ({shortName, active:true}))});
+    if (url.endsWith('/pluginManager/installNecessaryPlugins')) {
+      state.requested = [...String(options.body).matchAll(/plugin="([a-z0-9-]+)@latest"/g)].map(m => m[1]);
+      return new Response('', {status:302});
+    }
+    if (url.includes('updateCenter/api/json')) return Response.json({restartRequiredForCompletion:restartNeeded,
+      jobs:(state.requested || []).map(name => ({name, status:{success:!failInstall, type:failInstall ? 'Failure' : 'Success'}}))});
+    if (url.endsWith('/safeRestart')) { state.restarted = true; for (const p of state.requested) state.active.add(p); return new Response('', {status:302}); }
+    throw new Error('unexpected ' + url);
+  };
+  return {state, fetchJenkins};
+}
+
+test('installs exactly the missing plugins with a crumb, restarts and waits until active', async () => {
+  const {state, fetchJenkins} = pluginController({installed:['cloudbees-folder']});
+  const result = await ensureRequiredPlugins(local, fetchJenkins, noWait);
+  assert.deepEqual(state.requested.sort(), REQUIRED_PLUGINS.filter(p => p !== 'cloudbees-folder').sort());
+  assert.ok(state.restarted);
+  assert.ok(state.posts.every(post => post.headers['Jenkins-Crumb'] === 'c1'));
+  assert.deepEqual(result.installed.sort(), state.requested.sort());
+});
+
+test('does nothing when every required plugin is active', async () => {
+  const {state, fetchJenkins} = pluginController({installed:REQUIRED_PLUGINS});
+  assert.deepEqual((await ensureRequiredPlugins(local, fetchJenkins, noWait)).installed, []);
+  assert.equal(state.posts.length, 0);
+});
+
+test('names the plugins and the manual fix when the update center fails', async () => {
+  const {fetchJenkins} = pluginController({failInstall:true});
+  await assert.rejects(ensureRequiredPlugins(local, fetchJenkins, noWait), e => /github-branch-source/.test(e.message) && /Manage Jenkins/.test(e.message));
+});
+
+function agentController({executors = 0, nodeExists = false} = {}) {
+  const state = {created:null, posts:[]};
+  const fetchJenkins = async (_c, url, options = {}) => {
+    if (url.endsWith('/crumbIssuer/api/json')) return crumb();
+    if (options.method === 'POST') state.posts.push({url, headers:options.headers, body:options.body});
+    if (url.includes('/label/trusted-docker/api/json')) return Response.json({totalExecutors:executors, clouds:[]});
+    if (url.includes('/computer/bankai-trusted-docker-local/api/json')) return nodeExists || state.created ? Response.json({offline:!state.created}) : new Response('', {status:404});
+    if (url.endsWith('/computer/doCreateItem')) { state.created = new URLSearchParams(options.body); return new Response('', {status:302}); }
+    if (url.endsWith('/computer/bankai-trusted-docker-local/jenkins-agent.jnlp'))
+      return new Response('<jnlp><application-desc><argument>' + 'f'.repeat(64) + '</argument><argument>bankai-trusted-docker-local</argument></application-desc></jnlp>');
+    throw new Error('unexpected ' + url);
+  };
+  return {state, fetchJenkins};
+}
+
+function fakeDocker({available = true, running = false} = {}) {
+  const calls = [];
+  const docker = async (args) => {
+    calls.push(args);
+    if (args[0] === 'version') { if (!available) throw new Error('docker: not found'); return '29.6.1'; }
+    if (args[0] === 'ps') return running ? 'bankai-verification-agent' : '';
+    return '';
+  };
+  return {calls, docker};
+}
+
+test('provisions a Docker verification agent for a local controller', async () => {
+  const {state, fetchJenkins} = agentController();
+  const {calls, docker} = fakeDocker();
+  const result = await ensureLocalVerificationAgent(local, fetchJenkins, {docker, buildContext:'/ctx', ...noWait});
+  assert.equal(result.provisioned, true);
+  const form = JSON.parse(state.created.get('json'));
+  assert.equal(form.labelString, 'trusted-docker');
+  assert.equal(form.mode, 'EXCLUSIVE');
+  assert.equal(form.launcher.webSocket, true);
+  assert.ok(state.posts.every(post => post.headers['Jenkins-Crumb'] === 'c1'));
+  assert.ok(calls.some(c => c[0] === 'build' && c.includes('/ctx')));
+  const run = calls.find(c => c[0] === 'run');
+  assert.ok(run.includes('/var/run/docker.sock:/var/run/docker.sock'));
+  assert.ok(run.includes('BANKAI_ALLOW_LOCAL_JENKINS_HTTP=1'));
+  assert.deepEqual(run.slice(run.indexOf('-url'), run.indexOf('-url') + 2), ['-url', 'http://host.docker.internal:8080']);
+  assert.ok(run.includes('f'.repeat(64)) && run.includes('-webSocket'));
+});
+
+test('leaves existing trusted-docker capacity alone', async () => {
+  const {state, fetchJenkins} = agentController({executors:1});
+  const {calls, docker} = fakeDocker();
+  assert.equal((await ensureLocalVerificationAgent(local, fetchJenkins, {docker, buildContext:'/ctx', ...noWait})).provisioned, false);
+  assert.equal(state.posts.length + calls.length, 0);
+});
+
+test('never attaches this machine to a remote controller', async () => {
+  const {state, fetchJenkins} = agentController();
+  const {calls, docker} = fakeDocker();
+  const result = await ensureLocalVerificationAgent({...local, url:'https://jenkins.corp.example'}, fetchJenkins, {docker, buildContext:'/ctx', ...noWait});
+  assert.equal(result.provisioned, false);
+  assert.match(result.reason, /remote/i);
+  assert.equal(state.posts.length + calls.length, 0);
+});
+
+test('reports a missing Docker engine instead of failing connect', async () => {
+  const {fetchJenkins} = agentController();
+  const {docker} = fakeDocker({available:false});
+  const result = await ensureLocalVerificationAgent(local, fetchJenkins, {docker, buildContext:'/ctx', ...noWait});
+  assert.equal(result.provisioned, false);
+  assert.match(result.reason, /Docker/);
+});
+
+test('waits for every requested plugin to finish before checking or restarting', async () => {
+  const polls = [
+    [{name:'github-branch-source', status:{type:'Downloading'}}],
+    [{name:'github-branch-source', status:{type:'Success'}}],
+    [{name:'github-branch-source', status:{type:'Success'}}, {name:'workflow-multibranch', status:{type:'Success'}},
+      {name:'pipeline-model-definition', status:{type:'Success'}}, {name:'cloudbees-folder', status:{type:'Success'}}, {name:null}],
+  ];
+  let poll = 0, restarted = false;
+  const active = new Set();
+  const fetchJenkins = async (_c, url, options = {}) => {
+    if (url.endsWith('/crumbIssuer/api/json')) return crumb();
+    if (url.includes('pluginManager/api/json')) return Response.json({plugins:[...active].map(shortName => ({shortName, active:true}))});
+    if (url.endsWith('/installNecessaryPlugins')) return new Response('', {status:302});
+    if (url.includes('updateCenter/api/json')) {
+      const jobs = polls[Math.min(poll++, polls.length - 1)];
+      if (poll >= polls.length) REQUIRED_PLUGINS.forEach(p => active.add(p)); // loaded dynamically once all finished
+      return Response.json({restartRequiredForCompletion:false, jobs});
+    }
+    if (url.endsWith('/safeRestart')) { restarted = true; return new Response('', {status:302}); }
+    throw new Error('unexpected ' + url);
+  };
+  const result = await ensureRequiredPlugins(local, fetchJenkins, noWait);
+  assert.equal(restarted, false, 'a dynamically loaded install needs no restart');
+  assert.equal(result.restarted, false);
+  assert.ok(poll >= 3);
+});

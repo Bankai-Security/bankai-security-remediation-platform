@@ -1,4 +1,5 @@
 const {readCrumbs, controllerPreflight} = require('./jenkins-preflight.cjs');
+const {ensureRequiredPlugins, ensureLocalVerificationAgent} = require('./jenkins-provision.cjs');
 const { ensureManagedRepository } = require('./jenkins-managed.cjs');
 const { getJenkinsBuildCommit, findMatchingBuild } = require('./jenkins-revision.cjs');
 const { prepareJob } = require('./jenkins-direct.cjs');
@@ -130,6 +131,13 @@ function validateJenkinsResourceUrl(credentials, rawUrl) {
   target.search = '';
   target.hash = '';
   return target;
+}
+function runDocker(args) {
+  return new Promise((resolve, reject) => require('node:child_process').execFile('docker', args, {timeout: 900000, windowsHide: true},
+    (error, stdout, stderr) => error ? reject(new Error(String(stderr || error.message).slice(0, 500))) : resolve(stdout)));
+}
+function verificationAgentContext() {
+  return app.isPackaged ? path.join(process.resourcesPath, 'jenkins', 'agent') : path.join(__dirname, '..', '..', 'infrastructure', 'jenkins', 'agent');
 }
 async function ensureVerificationExecutor(credentials, repo, environment) {
   const {owner, repository} = repositoryName(repo);
@@ -707,13 +715,19 @@ ipcMain.handle('bankai:jenkins-connect', async (event, input) => {
   if (!input || typeof input.url !== 'string' || typeof input.username !== 'string' || typeof input.apiToken !== 'string' || typeof input.repo !== 'string' || input.username.length > 256 || input.apiToken.length > 2048) throw new Error('Enter your Jenkins address, username, API token, and connect a GitHub repository to this project.');
   const credentials = { url: validateJenkinsUrl(input.url), username: input.username.trim(), apiToken: input.apiToken };
   if (!credentials.username || !credentials.apiToken) throw new Error('Enter your Jenkins username and API token.');
-  await controllerPreflight(credentials, jenkinsFetch);
+  // One-time provisioning: required plugins, then a local Docker verification agent when Jenkins runs on this computer.
+  const plugins = await ensureRequiredPlugins(credentials, jenkinsFetch);
+  const agent = await ensureLocalVerificationAgent(credentials, jenkinsFetch, {docker: runDocker, buildContext: verificationAgentContext()});
+  let preflight;
+  try { preflight = await controllerPreflight(credentials, jenkinsFetch); }
+  catch (error) { throw new Error(agent.reason && !agent.provisioned ? error.message + '\n' + agent.reason : error.message); }
   const { pipeline, jobs } = await setupRepositoryPullRequestPipeline(credentials, input.enrollment);
   // Persist the connection only after setup succeeds. Otherwise Jenkins can
   // appear connected while the required repository pipeline was never made,
   // and the UI hides the connect form needed to retry setup.
   await saveJenkinsCredentials(credentials);
-  return { connected: true, url: credentials.url, username: credentials.username, jobs, pipeline };
+  return { connected: true, url: credentials.url, username: credentials.username, jobs, pipeline,
+    provisioned: { plugins: plugins.installed, verificationAgent: agent.provisioned }, warnings: preflight.warnings };
 });
 ipcMain.handle('bankai:jenkins-prepare-direct', async (event, input) => {
   assertBankaiSender(event);

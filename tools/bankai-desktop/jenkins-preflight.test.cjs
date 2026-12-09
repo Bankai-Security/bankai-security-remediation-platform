@@ -26,8 +26,9 @@ test('preflight accepts a cloud that can provision an idle label', async () => {
   await controllerPreflight({url:'https://jenkins'}, healthy({'trusted-docker':cloud, 'pr-container':cloud}));
 });
 
-test('preflight reports a missing CI build agent separately from the verification agent', async () => {
+test('preflight warns about a missing CI build agent without blocking connect', async () => {
   const {controllerPreflight} = require('./jenkins-preflight.cjs');
-  await assert.rejects(controllerPreflight({url:'https://jenkins'}, healthy({'trusted-docker':{totalExecutors:1, clouds:[]}})),
-    e => e.message.includes('pr-container') && !e.message.includes('trusted-docker'));
+  const result = await controllerPreflight({url:'https://jenkins'}, healthy({'trusted-docker':{totalExecutors:1, clouds:[]}}));
+  assert.equal(result.warnings.length, 1);
+  assert.match(result.warnings[0], /pr-container/);
 });
