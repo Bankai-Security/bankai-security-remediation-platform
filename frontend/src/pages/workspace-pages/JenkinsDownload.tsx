@@ -92,10 +92,11 @@ declare global {
       disconnectJenkins: () => Promise<void>;
       runJenkinsJob: (url: string, parameters?: Record<string, string>, correlationId?: string) => Promise<JenkinsJobProgress>;
       resumeJenkinsJob: (jobUrl: string, buildUrl?: string | null) => Promise<JenkinsJobProgress>;
-      findRecentJenkinsBuild: (jobUrl: string, since?: string | null, expectedCommitSha?: string) => Promise<{ url: string; timestamp: number; building?: boolean } | null>;
+      ensureVerificationExecutor: (repo: string, environment: string) => Promise<{url: string; name: string}>;
+      findRecentJenkinsBuild: (jobUrl: string, since?: string | null, expectedCommitSha?: string, runId?: string) => Promise<{ url: string; timestamp: number; building?: boolean } | null>;
       getJenkinsJobParameters: (url: string) => Promise<{ supported: boolean; reason: string | null; parameters: JenkinsParameterDefinition[] }>;
       getJenkinsArtifact: (buildUrl: string, artifactPath: string) => Promise<string | null>;
-      getJenkinsDeploymentVerification: (jobUrl: string, buildUrl: string, sha: string, environment: string) => Promise<{state: "pending" | "passed"; report?: {environment: string; observedArtifactDigest?: string; observedCommitSha: string; deploymentOutcome: "passed" | "failed"; deploymentCompletedAt?: string | null; checks: Array<{name: string; passed: boolean}>}; retryAfterMs?: number}>;
+      getJenkinsDeploymentVerification: (jobUrl: string, buildUrl: string, sha: string, environment: string) => Promise<{state: "pending" | "passed"; report?: {bankaiRunId: string; expectedCommitSha: string; expectedArtifactDigest: string; rolloutCommitSha?: string; rolloutArtifactDigest?: string; environment: string; observedArtifactDigest?: string; observedCommitSha?: string; deploymentOutcome: "passed" | "failed"; deploymentCompletedAt?: string | null; checks: Array<{name: string; passed: boolean}>}; retryAfterMs?: number}>;
       getJenkinsBuildLog: (url: string) => Promise<string>;
       cancelJenkinsJob: (url: string) => Promise<{ requested: boolean }>;
       onJenkinsJobProgress: (callback: (progress: JenkinsJobProgress) => void) => () => void;
@@ -256,9 +257,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
           setReadiness(readinessState);
           if (choice === 'enabled' && !readinessState.jenkinsfileReady) setError(readinessState.jenkinsfileMessage);
         }
-        const availableDeploymentJobs = github.connected && github.repo
-          ? discovered.filter((job) => job.isMultibranch || !job.supportsPullRequests)
-          : [];
+        const availableDeploymentJobs: JenkinsJob[] = [];
         if (active) {
           setJobs(discovered);
           setDeploymentJobs(availableDeploymentJobs);
@@ -316,7 +315,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
       setChoice('enabled');
       try { localStorage.setItem(`bankai-jenkins-choice:${projectId}`, 'enabled'); } catch { /* preference is optional */ }
       void recordJenkinsAuditAction(projectId, 'connected').catch(() => undefined);
-      setConnection(result); setJobs(result.jobs); setDeploymentJobs(result.jobs.filter((job) => job.isMultibranch || !job.supportsPullRequests)); setApiToken('');
+      setConnection(result); setJobs(result.jobs); setDeploymentJobs([]); setApiToken('');
       let savedJob = '';
       try { savedJob = localStorage.getItem(`bankai-jenkins-job:${projectId}`) || ''; } catch { /* optional convenience */ }
       const validSavedJob = result.jobs.find((job) => job.url === result.pipeline.url) || result.jobs.find((job) => job.url === savedJob);

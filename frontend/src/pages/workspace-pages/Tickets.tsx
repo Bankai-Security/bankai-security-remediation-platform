@@ -5,9 +5,8 @@ import GithubIcon from '../../components/GithubIcon';
 import JiraIcon from '../../components/JiraIcon';
 import RetryFixButton from '../../components/RetryFixButton';
 import MarkdownText from '../../components/MarkdownText';
-import { ApiError, cancelQueuedJenkinsPipeline, getJenkinsDeploymentSettings, getVerificationSettings, listTickets, reconcileJenkinsDeployment, reportJenkinsDeployment, reportJenkinsDeploymentVerification, retryJenkinsDeployment, retryJenkinsDeploymentVerification, retryJenkinsVerification, retryTicketFix, syncTicketsToJira, updateTicketStatus, type Severity, type Ticket, type TicketStatus } from '../../lib/api';
+import { ApiError, getGithubConnection, cancelQueuedJenkinsPipeline, getJenkinsDeploymentSettings, getVerificationSettings, listTickets, reconcileJenkinsDeployment, reportJenkinsDeployment, reportJenkinsDeploymentVerification, retryJenkinsDeployment, retryJenkinsDeploymentVerification, retryJenkinsVerification, retryTicketFix, syncTicketsToJira, updateTicketStatus, type Severity, type Ticket, type TicketStatus } from '../../lib/api';
 import { canEdit } from '../../lib/roles';
-import { deploymentJobForBranch } from '../../lib/jenkins-job-matching';
 import { useProject } from '../../lib/project-context';
 import './Tickets.css';
 
@@ -140,6 +139,7 @@ function PipelineStatus({ ticket, onCancel, onRetry, retrying = false, compact =
       {ticket.pipeline.history.length > 0 && <details><summary>Execution history</summary>
         {ticket.pipeline.history.map(run => <div key={run.runId}>
           {run.commitSha?.slice(0,12)}{run.superseded ? ' · Superseded' : ' · Current'}
+          {run.artifactDigest && <span title={run.artifactDigest}> · Artifact {run.artifactDigest.slice(0, 19)}</span>}
           {' · CI '}{run.ci}{' · Deployment '}{run.deployment || 'pending'}{' · Verification '}{run.verification || 'pending'}
           {run.buildUrl && <> · <a href={run.buildUrl} target="_blank" rel="noreferrer">Jenkins build</a></>}
         </div>)}
@@ -389,11 +389,11 @@ export default function Tickets() {
         if (!artifact && attempt < 11) await new Promise((resolve) => window.setTimeout(resolve, 5000));
       }
       if (!artifact) throw new Error('Jenkins did not archive bankai-verification.json for the completed deployment build.');
-      let report: { environment?: string; observedCommitSha?: string; deploymentOutcome?: 'passed' | 'failed'; deploymentCompletedAt?: string; checks?: Array<{ name: string; passed: boolean; detail?: string }> };
+      let report: { bankaiRunId?: string; observedArtifactDigest?: string; environment?: string; observedCommitSha?: string; deploymentOutcome?: 'passed' | 'failed'; deploymentCompletedAt?: string; checks?: Array<{ name: string; passed: boolean; detail?: string }> };
       try { report = JSON.parse(artifact); }
       catch { throw new Error('Jenkins archived an invalid bankai-verification.json report.'); }
       const checks = Array.isArray(report.checks) ? report.checks : [];
-      const hasValidEvidence = report.environment?.toLowerCase() === retry.environment.toLowerCase()
+      const hasValidEvidence = report.bankaiRunId === retry.runId && report.environment?.toLowerCase() === retry.environment.toLowerCase()
         && report.observedCommitSha?.toLowerCase() === retry.commitSha.toLowerCase()
         && (report.deploymentOutcome === 'passed' || report.deploymentOutcome === 'failed')
         && checks.length > 0 && checks.every((check) => typeof check?.name === 'string' && typeof check.passed === 'boolean');
@@ -402,7 +402,7 @@ export default function Tickets() {
       }
       const state = report.deploymentOutcome === 'failed' || checks.some((check) => !check.passed) ? 'failed' : 'passed';
       await reportJenkinsDeploymentVerification(project.id, retry.runId, { deviceId, state,
-        environment: report.environment!, buildUrl: retry.buildUrl, observedCommitSha: report.observedCommitSha,
+        environment: report.environment!, buildUrl: retry.buildUrl, observedArtifactDigest: report.observedArtifactDigest, observedCommitSha: report.observedCommitSha,
         deploymentOutcome: report.deploymentOutcome, deploymentCompletedAt: report.deploymentCompletedAt, checks });
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : 'Bankai could not confirm the Jenkins verification report.';
@@ -446,7 +446,7 @@ export default function Tickets() {
       const enabled = configuration?.enabled === true;
       const jobUrl = configuration?.jobUrl || '';
       if (!enabled || !jobUrl) throw new Error('Enable CD and select a Jenkins deployment job in CD settings before retrying.');
-      if (ticket.cdStatus === 'needs_review') {
+      if (ticket.cdStatus === 'needs_review' && !verificationNeedsReview) {
         if (!isJenkinsBuildUrl(ticket.cdRunUrl)) throw new Error('Bankai has no specific Jenkins build to reconcile. Review Jenkins before retrying.');
         const previousBuild = await desktop.resumeJenkinsJob(jenkinsJobUrlForBuild(ticket.cdRunUrl) ?? jobUrl, ticket.cdRunUrl);
         if (!previousBuild.buildUrl || !previousBuild.bankaiCommitSha) throw new Error('Jenkins could not confirm the recorded deployment build and its Bankai commit. Review Jenkins before retrying.');
@@ -456,28 +456,44 @@ export default function Tickets() {
           commitSha: previousBuild.bankaiCommitSha, state: previousState, buildNumber: previousBuild.number });
         if (!reconciliation.retryable) return;
       }
-      const jobs = await desktop.listJenkinsJobs();
-      if (!jobs.some((job) => job.url === jobUrl && (job.isMultibranch || !job.supportsPullRequests))) {
-        throw new Error('The selected deployment job is unavailable. Refresh Jenkins settings and choose a deployment job or managed multibranch pipeline.');
+      const {repo} = await getGithubConnection(project.id);
+      if (!repo) throw new Error('Reconnect the repository before retrying deployment.');
+      const managed = await desktop.ensureVerificationExecutor(repo, configuration.environment);
+      const targetJobUrl = managed.url;
+      if (targetJobUrl.replace(/\/$/, '') !== jobUrl.replace(/\/$/, '')) throw new Error('Save the managed verification executor before retrying deployment.');
+      if (verificationNeedsReview) {
+        const verificationRetry = await retryJenkinsDeploymentVerification(project.id, ticketId, {deviceId});
+        const verification = await desktop.getJenkinsDeploymentVerification(targetJobUrl, verificationRetry.buildUrl, verificationRetry.commitSha, verificationRetry.environment);
+        const report = verification.report;
+        if (!report || report.bankaiRunId !== verificationRetry.runId || report.expectedCommitSha !== verificationRetry.commitSha
+          || report.expectedArtifactDigest !== ticket.pipeline?.history.find(run => run.runId === verificationRetry.runId)?.artifactDigest) {
+          throw new Error('The deployment build has no matching verification report.');
+        }
+        await reportJenkinsDeploymentVerification(project.id, verificationRetry.runId, {deviceId, buildUrl: verificationRetry.buildUrl, environment: verificationRetry.environment,
+          state: report.deploymentOutcome === 'failed' || report.checks.some(c => !c.passed) ? 'failed' : 'passed',
+          observedArtifactDigest: report.observedArtifactDigest, observedCommitSha: report.observedCommitSha,
+          deploymentOutcome: report.deploymentOutcome, deploymentCompletedAt: report.deploymentCompletedAt ?? undefined, checks: report.checks});
+        return;
       }
-      if (!ticket.githubBranchName) throw new Error('Bankai could not identify the remediation branch for this retry. Refresh the ticket and try again.');
-      const targetJobUrl = deploymentJobForBranch(jobs, jobUrl, ticket.githubBranchName);
-      if (!targetJobUrl) throw new Error(`Jenkins has no discovered deployment job for remediation branch ${ticket.githubBranchName}. Refresh Jenkins job discovery and retry.`);
       const parameterInfo = await desktop.getJenkinsJobParameters(targetJobUrl);
       if (!parameterInfo.supported) throw new Error(parameterInfo.reason ?? 'This Jenkins deployment job cannot be started safely.');
       const parameterNames = new Set(parameterInfo.parameters.map((parameter) => parameter.name));
-      const requiredParameters = ['BANKAI_COMMIT_SHA', 'BANKAI_ARTIFACT_URI', 'BANKAI_ARTIFACT_DIGEST', 'BANKAI_RUN_ID', 'BANKAI_ENVIRONMENT'];
+      const requiredParameters = ['BANKAI_REPOSITORY', 'BANKAI_CONTAINER_PORT', 'BANKAI_CI_BUILD_URL', 'BANKAI_PULL_REQUEST', 'BANKAI_COMMIT_SHA', 'BANKAI_ARTIFACT_URI', 'BANKAI_ARTIFACT_DIGEST', 'BANKAI_RUN_ID', 'BANKAI_ENVIRONMENT'];
       const missingParameters = requiredParameters.filter((name) => !parameterNames.has(name));
       if (missingParameters.length) throw new Error(`The selected Jenkins job must accept these Bankai parameters: ${missingParameters.join(', ')}.`);
 
       const values = Object.fromEntries(Object.entries(configuration?.parameters ?? {})
         .filter(([name, value]) => parameterNames.has(name) && typeof value === 'string')) as Record<string, string>;
+      if (parameterNames.has('BANKAI_PULL_REQUEST')) values.BANKAI_PULL_REQUEST = String(ticket.githubPrNumber);
+      if (repo) values.BANKAI_REPOSITORY = repo;
+      values.BANKAI_CONTAINER_PORT = String(configuration?.containerPort ?? 8080);
       const verifyDeployment = configuration?.verificationEnabled === true;
       const environment = verifyDeployment ? (configuration?.environment || 'staging').trim() : null;
       if (verifyDeployment && !environment) throw new Error('Enter a deployment environment in CD settings before retrying.');
 
       const retryRun = await retryJenkinsDeployment(project.id, ticketId, { deviceId, jobUrl, targetJobUrl, verificationEnvironment: environment });
       deploymentRetry = retryRun;
+      values.BANKAI_CI_BUILD_URL = retryRun.ciBuildUrl;
       values.BANKAI_COMMIT_SHA = retryRun.commitSha;
       if (!retryRun.artifactDigest || !retryRun.artifactUri) throw new Error('The passing CI execution has no immutable deployable artifact. Rerun CI with bankai-artifact.json publishing enabled.');
       values.BANKAI_ARTIFACT_URI = retryRun.artifactUri;
@@ -492,44 +508,19 @@ export default function Tickets() {
       });
 
       const result = await desktop.runJenkinsJob(retryRun.jobUrl, values, correlationId);
-      if (result.state === 'success' && (result.bankaiCommitSha?.toLowerCase() !== retryRun.commitSha.toLowerCase()
-        || result.commitSha?.toLowerCase() !== retryRun.commitSha.toLowerCase())) {
-        await reportJenkinsDeployment(project.id, retryRun.runId, { deviceId, state: 'needs_review', buildUrl: result.buildUrl ?? undefined,
-          buildNumber: result.number, error: 'Jenkins deployed a different commit than this remediation PR. Configure the job to check out BANKAI_COMMIT_SHA instead of main.' });
+      if (result.state !== 'success' || !result.buildUrl || !environment) {
+        await reportJenkinsDeployment(project.id, retryRun.runId, {deviceId, state: result.state === 'aborted' ? 'cancelled' : 'failed', buildUrl: result.buildUrl});
         return;
       }
-      const state = result.state === 'success' ? 'passed' : result.state === 'aborted' ? 'cancelled' : 'failed';
-      await reportJenkinsDeployment(project.id, retryRun.runId, { deviceId, state, buildUrl: result.buildUrl,
-        buildNumber: result.number, targetUrl: result.targetUrl, checkedOutCommitSha: result.commitSha, observedArtifactDigest: result.bankaiArtifactDigest ?? undefined, verificationEnvironment: retryRun.verificationEnvironment ?? undefined,
-        error: state === 'failed' ? 'Jenkins deployment failed. Review its build output.' : undefined });
-
-      if (retryRun.verificationEnvironment && (state === 'passed' || state === 'failed') && result.buildUrl) {
-        const completedAt = new Date().toISOString();
-        let verificationReport: { environment?: string; observedCommitSha?: string; deploymentOutcome?: 'passed' | 'failed'; deploymentCompletedAt?: string; checks?: Array<{ name: string; passed: boolean; detail?: string }> } | null = null;
-        try {
-          const artifact = await desktop.getJenkinsArtifact(result.buildUrl, 'bankai-verification.json');
-          if (artifact) verificationReport = JSON.parse(artifact);
-        } catch { /* A missing or malformed archive is reported as needs review below. */ }
-        try {
-          if (!verificationReport) {
-            await reportJenkinsDeploymentVerification(project.id, retryRun.runId, { deviceId, state: 'needs_review', environment: retryRun.verificationEnvironment,
-              buildUrl: result.buildUrl, deploymentOutcome: state === 'passed' ? 'passed' : 'failed', deploymentCompletedAt: completedAt, checks: [] });
-          } else {
-            const checks = verificationReport.checks ?? [];
-            const outcome = verificationReport.deploymentOutcome ?? (state === 'passed' ? 'passed' : 'failed');
-            const verificationState = outcome === 'failed' || checks.some((check) => !check.passed) ? 'failed' : 'passed';
-            await reportJenkinsDeploymentVerification(project.id, retryRun.runId, { deviceId, state: verificationState,
-              environment: verificationReport.environment ?? retryRun.verificationEnvironment, buildUrl: result.buildUrl,
-              observedCommitSha: verificationReport.observedCommitSha, deploymentOutcome: outcome,
-              deploymentCompletedAt: verificationReport.deploymentCompletedAt ?? completedAt, checks });
-          }
-        } catch (verificationError) {
-          await reportJenkinsDeploymentVerification(project.id, retryRun.runId, { deviceId, state: 'needs_review',
-            environment: retryRun.verificationEnvironment, buildUrl: result.buildUrl,
-            deploymentOutcome: state === 'passed' ? 'passed' : 'failed', deploymentCompletedAt: completedAt, checks: [] }).catch(() => undefined);
-          setStatusError(verificationError instanceof ApiError ? verificationError.message : 'Deployment finished, but Bankai could not confirm the post-deployment health report.');
-        }
-      }
+      const verification = await desktop.getJenkinsDeploymentVerification(targetJobUrl, result.buildUrl, retryRun.commitSha, environment);
+      const report = verification.report;
+      if (!report || report.bankaiRunId !== retryRun.runId) throw new Error('The deployment build has no matching verification report.');
+      await reportJenkinsDeployment(project.id, retryRun.runId, {deviceId, state: report.deploymentOutcome,
+        buildUrl: result.buildUrl, checkedOutCommitSha: report.rolloutCommitSha, observedArtifactDigest: report.rolloutArtifactDigest});
+      await reportJenkinsDeploymentVerification(project.id, retryRun.runId, {deviceId, buildUrl: result.buildUrl, environment,
+        state: report.deploymentOutcome === 'failed' || report.checks.some(c => !c.passed) ? 'failed' : 'passed',
+        observedArtifactDigest: report.observedArtifactDigest, observedCommitSha: report.observedCommitSha,
+        deploymentOutcome: report.deploymentOutcome, deploymentCompletedAt: report.deploymentCompletedAt ?? undefined, checks: report.checks});
     } catch (reason) {
       if (deploymentRetry && deviceId) {
         const message = reason instanceof Error ? reason.message : 'Bankai could not confirm the Jenkins deployment result.';

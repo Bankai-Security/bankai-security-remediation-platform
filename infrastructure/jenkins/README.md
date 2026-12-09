@@ -40,3 +40,47 @@ the committed placeholders before the first live run.
 the pre-production gate. The release pipeline runs the smoke subset immediately
 after every non-production deployment. See
 `../../docs/delivery-platform/phase-8-integration-e2e.md`.
+## Remediation deployment verification
+
+Users do not install Kubernetes on their computers or provision a cluster. The
+trusted Jenkins fleet installs pinned `kind` and `kubectl` binaries when its
+ephemeral Amazon Linux 2023 ARM64 agent starts. Each managed verification build
+creates a single-use Kubernetes cluster inside that agent's Docker daemon,
+loads the exact CI image, deploys it to a generated namespace, checks the live
+service, archives the report, then deletes the cluster. A failed build still
+archives its verification report. The app runs on an isolated loopback port
+forward; the temporary Service is never exposed outside the agent.
+
+The worker AMI installs Skopeo and blocks forwarded container traffic to the
+EC2 instance metadata address. The verification pod has no service-account
+token, drops Linux capabilities, disallows privilege escalation, and runs in a
+Pod Security `baseline` namespace. The host is a one-build agent and is
+terminated after the job. Jenkins must continue to restrict the
+`trusted-docker` label to trusted managed jobs; labels alone do not enforce
+authorization.
+
+The generated Jenkinsfile embeds the reviewed verifier source from this
+repository, so no hand-installed script or Kubernetes configuration file is
+needed on the worker. The build receives only the repository, PR, environment,
+container port, immutable image reference, digest, run ID, and successful CI
+build URL. The source PR Jenkinsfile is not used for deployment.
+
+The generated Jenkinsfile for a repository with a root Dockerfile accepts
+`BANKAI_RUN_ID` and `BANKAI_COMMIT_SHA`. Its artifact stage runs after tests,
+publishes the image, and archives both manifests. Existing repositories need
+the equivalent reviewed stage on the default branch. Jenkins agents need read
+access to the image registry and CI artifacts; keep registry credentials in
+the Jenkins credential store, never in build parameters.
+
+In project Jenkins settings, an administrator enables deployment, selects a
+non-production environment name, and enters the app's container port (default
+8080). The container must serve HTTP on that port and return its full Git SHA at `/version`, `ready` at `/ready`,
+and `ok` at `/smoke`. Use an isolated synthetic test image and data. The current
+sample security-test repository only runs Maven tests and does not build a
+long-running deployable application, so it cannot pass this flow until it adds
+a reviewed Dockerfile and the three endpoints.
+
+Apply the verification attempt history migration before rolling out the
+backend. The first live acceptance needs the trusted Jenkins fleet, registry
+read access, a deployable test image, and an active Desktop reconciliation
+agent. No pre-existing Kubernetes installation or cluster is required.

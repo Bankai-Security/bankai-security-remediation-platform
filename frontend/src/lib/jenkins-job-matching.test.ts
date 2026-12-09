@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findPullRequestJob, isJobNestedUnder } from "./jenkins-job-matching";
+import { configuredDeploymentJob, findPullRequestJob, isJobNestedUnder } from "./jenkins-job-matching";
 
 describe("isJobNestedUnder", () => {
   it("matches multibranch PR jobs nested through a Jenkins view", () => {
@@ -71,3 +71,13 @@ describe("findPullRequestJob", () => {
   });
 });
 
+
+it("only resolves a standalone deployment executor", () => {
+  const root = {name: "ci", url: "https://jenkins/job/ci/", isMultibranch: true};
+  const branch = {name: "main", url: root.url + "job/main/"};
+  const executor = {name: "verify", url: "https://jenkins/job/verify/"};
+  const jobs = [root, branch, executor];
+  expect(configuredDeploymentJob(jobs, root.url)).toBeUndefined();
+  expect(configuredDeploymentJob(jobs, branch.url)).toBeUndefined();
+  expect(configuredDeploymentJob(jobs, executor.url)).toBe(executor.url);
+});

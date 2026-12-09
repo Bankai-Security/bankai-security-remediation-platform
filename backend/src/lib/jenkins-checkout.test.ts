@@ -15,7 +15,7 @@ function mock(visibility="public", changed=false) {
       expect(JSON.parse(String(init.body))).toEqual({repository_ids:[7], permissions:{contents:"read"}});
       value = {token:"installation-token"};
     } else if (path.includes("/git/trees/")) value = {tree:[{path:"Jenkinsfile", mode:"100644", sha:"trusted"}]};
-    else if (path.includes("/git/blobs/")) value = {encoding:"utf-8",content:"pipeline{}"};
+    else if (path.includes("/git/blobs/")) value = {encoding:"utf-8",content:"pipeline { agent any; stages { stage('Test') { steps { echo 'test' } } } }"};
     else if (path.includes("/pulls/1/files")) value = changed ? [{filename:"Jenkinsfile",status:"modified"}] : [];
     else if (path.includes("/pulls/")) value = {state:"open",head:branch,base:branch};
     else value = {id:7,default_branch:"main",visibility};

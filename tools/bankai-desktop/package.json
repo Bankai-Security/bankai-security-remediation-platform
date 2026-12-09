@@ -21,6 +21,12 @@
   "build": {
     "appId": "security.bankai.desktop",
     "productName": "Bankai",
+    "extraResources": [
+      {
+        "from": "../../infrastructure/jenkins/verify-deployment.py",
+        "to": "jenkins/verify-deployment.py"
+      }
+    ],
     "protocols": [
       {
         "name": "Bankai Desktop",
@@ -34,6 +40,7 @@
     },
     "files": [
       "main.cjs",
+      "Jenkinsfile.verification",
       "jenkins-build-request.cjs",
       "jenkins-job-listing.cjs",
       "jenkins-indexing.cjs",

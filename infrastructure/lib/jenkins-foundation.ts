@@ -236,9 +236,22 @@ export class JenkinsFoundation extends Construct {
         'systemctl restart sshd',
       );
       if (docker) data.addCommands(
-        'dnf install -y docker',
+        'dnf install -y curl docker skopeo iptables',
         'systemctl enable --now docker',
         'usermod -aG docker ec2-user',
+        'iptables -C DOCKER-USER -d 169.254.169.254/32 -j DROP 2>/dev/null || iptables -I DOCKER-USER 1 -d 169.254.169.254/32 -j DROP',
+      );
+      if (label === 'trusted-docker') data.addCommands(
+        'curl --fail --location https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-arm64 --output /tmp/kind-linux-arm64',
+        'curl --fail --location https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-arm64.sha256sum --output /tmp/kind-linux-arm64.sha256sum',
+        'cd /tmp && sha256sum --check kind-linux-arm64.sha256sum',
+        'install -o root -g root -m 0755 /tmp/kind-linux-arm64 /usr/local/bin/kind',
+        'rm -f /tmp/kind-linux-arm64 /tmp/kind-linux-arm64.sha256sum',
+        'curl --fail --location https://dl.k8s.io/v1.37.3/bin/linux/arm64/kubectl --output /usr/local/bin/kubectl',
+        'curl --fail --location https://dl.k8s.io/v1.37.3/bin/linux/arm64/kubectl.sha256 --output /tmp/kubectl.sha256',
+        'printf \'%s  %s\\n\' "$(cat /tmp/kubectl.sha256)" /usr/local/bin/kubectl | sha256sum --check -',
+        'chmod 0755 /usr/local/bin/kubectl',
+        'rm -f /tmp/kubectl.sha256',
       );
       data.addCommands('install -d -o ec2-user -g ec2-user -m 750 /opt/jenkins-agent',
         `printf '%s' '${label}' > /etc/jenkins-agent-class`);

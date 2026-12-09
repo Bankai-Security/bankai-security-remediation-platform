@@ -622,7 +622,7 @@ export async function proposeJenkinsfile(req: Request, res: Response): Promise<v
   } catch {
     throw new HttpError(502, "Could not generate a repository-specific Jenkinsfile. Please try again.");
   }
-  const content = buildJenkinsfile(plan);
+  const content = buildJenkinsfile(plan, context.tree.some(entry => entry.path === "Dockerfile"));
   const validationError = validateJenkinsfile(content);
   if (validationError) throw new HttpError(502, "The generated Jenkinsfile did not pass validation. Please generate a new draft.");
   const assumptions = [...plan.assumptions];

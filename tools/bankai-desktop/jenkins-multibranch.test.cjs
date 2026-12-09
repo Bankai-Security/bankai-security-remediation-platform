@@ -8,7 +8,7 @@ test('names a multibranch job for the connected repository', () => {
   });
 });
 
-test('lists only the selected repository multibranch job and its child jobs', () => {
+test('lists only the selected repository multibranch job', () => {
   const jobs = [
     { name: 'bankai-owner-repo', url: 'http://jenkins/job/bankai-owner-repo/' },
     { name: 'PR-12', url: 'http://jenkins/job/bankai-owner-repo/job/PR-12/' },
@@ -17,7 +17,7 @@ test('lists only the selected repository multibranch job and its child jobs', ()
     { name: 'PR-1', url: 'http://jenkins/job/bankai-owner-other/job/PR-1/' },
     { name: 'bankai-owner-repo-extra', url: 'http://jenkins/job/bankai-owner-repo-extra/' },
   ];
-  assert.deepEqual(jobsForRepository(jobs, 'http://jenkins', 'owner/repo'), jobs.slice(0, 3));
+  assert.deepEqual(jobsForRepository(jobs, 'http://jenkins', 'owner/repo'), jobs.slice(0, 1));
 });
 
 test('keeps Jenkins context paths in the generated job URL', () => {
@@ -26,7 +26,7 @@ test('keeps Jenkins context paths in the generated job URL', () => {
 
 test('discovers pull requests at their head revision for exact commit verification', () => {
   const xml = pipelineConfigXml('owner', 'repo');
-  assert.match(xml, /OriginPullRequestDiscoveryTrait><strategyId>1<\/strategyId>/);
+  assert.match(xml, /OriginPullRequestDiscoveryTrait><strategyId>2<\/strategyId>/);
   assert.match(xml, /<credentialsId>bankai-repository-checkout<\/credentialsId>/);
   assert.match(xml, /ForkPullRequestDiscoveryTrait><strategyId>0<\/strategyId>/);
   assert.match(xml, /<scriptPath>Jenkinsfile<\/scriptPath>/);

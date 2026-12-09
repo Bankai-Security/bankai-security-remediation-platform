@@ -2,7 +2,7 @@ import type { Request, Response } from "express";
 import { recordActivity } from "../lib/activity.js";
 import { HttpError } from "../lib/http-error.js";
 import { requireRole } from "../lib/roles.js";
-import { createUserScopedSupabaseClient } from "../lib/supabase.js";
+import { createUserScopedSupabaseClient, supabaseAdmin } from "../lib/supabase.js";
 import { displayNameFromUser } from "../lib/user-display.js";
 
 type VerificationProvider = "none" | "jenkins" | "hosted_ci";
@@ -23,6 +23,14 @@ export async function setVerificationProvider(req: Request, res: Response): Prom
   const project = req.project!;
   requireRole(project.myRole, ["owner", "admin", "editor"]);
   const provider = req.body?.provider as VerificationProvider;
+  if (provider === "jenkins") {
+    const {data: saved, error: configError} = await supabaseAdmin.from("projects").select("jenkins_deployment_config").eq("id", project.id).single();
+    const config = saved?.jenkins_deployment_config;
+    if (configError) throw new HttpError(500, "Could not load the Jenkins environment configuration.");
+    if (config?.enabled && (!config.verificationEnabled || !config.jobUrl)) {
+      throw new HttpError(409, "Configure the managed isolated verification environment before enabling Jenkins deployment.");
+    }
+  }
   const supabase = userScopedClient(req);
   const { data: current } = await supabase.from("projects").select("ci_bootstrap_status,ci_bootstrap_pr_url")
     .eq("id", project.id).single();

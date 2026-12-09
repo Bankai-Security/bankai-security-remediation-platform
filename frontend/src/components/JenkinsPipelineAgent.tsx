@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 import { authorizeJenkinsRepository, heartbeatJenkinsPipeline, getJenkinsDeploymentSettings, type JenkinsDeploymentConfiguration, claimJenkinsPipeline, finishJenkinsPipeline, getGithubConnection, getJenkinsCheckoutSetup, getVerificationSettings, reportJenkinsSetupFailure, reportJenkinsDeployment, reportJenkinsDeploymentVerification, reportJenkinsPipelineProgress, validateJenkinsPullRequest } from "../lib/api";
 import { resumedJobUrl } from "../lib/jenkins-resume";
-import { deploymentJobForBranch } from "../lib/jenkins-job-matching";
 import { discoverRemediationJob } from "../lib/jenkins-pr-discovery";
 
 function recoveryMessage(reason: unknown): string {
@@ -38,16 +37,21 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
       let lastReadError: unknown;
       for (let attempt = 0; attempt < 12 && !stopped; attempt += 1) {
         try {
-            if (!activeDeploymentJobUrl) throw new Error("Bankai could not identify the pinned Jenkins deployment job.");
-            const verification = await desktop.getJenkinsDeploymentVerification(activeDeploymentJobUrl, buildUrl, expectedCommitSha, expectedEnvironment);
-            if (verification.state === "pending") { await new Promise((resolve) => window.setTimeout(resolve, verification.retryAfterMs ?? 5000)); continue; }
-            if (verification.state === "passed" && verification.report) {
+          if (!activeDeploymentJobUrl) throw new Error("Bankai could not identify the pinned Jenkins deployment job.");
+          const verification = await desktop.getJenkinsDeploymentVerification(activeDeploymentJobUrl, buildUrl, expectedCommitSha, expectedEnvironment);
+          if (verification.state === "pending") { await new Promise((resolve) => window.setTimeout(resolve, verification.retryAfterMs ?? 5000)); continue; }
+          if (verification.state === "passed" && verification.report) {
             const report = verification.report;
+            if (report.bankaiRunId !== runId || report.expectedCommitSha !== expectedCommitSha
+              || !activeRun?.artifactDigest || report.expectedArtifactDigest !== activeRun.artifactDigest) {
+              throw new Error("The archived verification report does not match this run, commit, or artifact.");
+            }
             const checks = report.checks ?? [];
             const hasFailedCheck = checks.some((check) => !check.passed);
             const outcome = report.deploymentOutcome ?? deploymentOutcome;
-            if (outcome === "passed") await reportJenkinsDeployment(projectId, runId, { deviceId: desktopId(), state: "passed", buildUrl,
-              checkedOutCommitSha: report.observedCommitSha, observedArtifactDigest: report.observedArtifactDigest, verificationEnvironment: expectedEnvironment, error: undefined });
+            await reportJenkinsDeployment(projectId, runId, { deviceId: desktopId(), state: outcome === "passed" ? "passed" : "failed", buildUrl,
+              checkedOutCommitSha: report.rolloutCommitSha ?? report.observedCommitSha, observedArtifactDigest: report.rolloutArtifactDigest ?? report.observedArtifactDigest,
+              verificationEnvironment: expectedEnvironment, error: outcome === "failed" ? "Trusted executor could not complete rollout." : undefined });
             await reportJenkinsDeploymentVerification(projectId, runId, { deviceId: desktopId(), state: outcome === "failed" || hasFailedCheck ? "failed" : "passed",
               environment: report.environment, buildUrl, observedArtifactDigest: report.observedArtifactDigest, observedCommitSha: report.observedCommitSha, deploymentOutcome: outcome,
               deploymentCompletedAt: report.deploymentCompletedAt ?? deploymentCompletedAt, checks });
@@ -58,6 +62,9 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
         // transitions to complete. Keep reading the same build during that gap.
         await new Promise((resolve) => window.setTimeout(resolve, 5000));
       }
+      if (stopped) return;
+      await reportJenkinsDeployment(projectId, runId, {deviceId: desktopId(), state: "needs_review",
+        error: "The executor did not publish a valid rollout report for this build."}).catch(() => undefined);
       await reportJenkinsDeploymentVerification(projectId, runId, { deviceId: desktopId(), state: "needs_review",
         environment: expectedEnvironment, buildUrl, deploymentOutcome, deploymentCompletedAt, checks: [],
         verificationError: lastReadError instanceof Error ? lastReadError.message.slice(0, 500) : "Jenkins did not publish bankai-verification.json after the deployment completed." }).catch(() => undefined);
@@ -102,6 +109,13 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
         }
         const scope = folder.url;
         deploymentConfiguration = (await getJenkinsDeploymentSettings(projectId)).configuration;
+          if (deploymentConfiguration?.enabled) {
+            const executor = await desktop.ensureVerificationExecutor(github.repo, deploymentConfiguration.environment);
+            if (executor.url.replace(/\/$/, "") !== deploymentConfiguration.jobUrl.replace(/\/$/, "")) {
+              await reportJenkinsSetupFailure(projectId, "The saved deployment executor differs from Bankai's managed executor. Save the deployment settings again.");
+              return;
+            }
+          }
         const readiness = await getJenkinsCheckoutSetup(projectId);
         if (!readiness.jenkinsfileReady) {
           await reportJenkinsSetupFailure(projectId, readiness.jenkinsfileMessage);
@@ -136,14 +150,16 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
           job = {url: child.url};
           activeRunJobUrl = job.url;
           if (stopped || (localStorage.getItem(`bankai-jenkins-choice:${projectId}`) !== "enabled" && (await getVerificationSettings(projectId)).verification_provider !== "jenkins")) throw new Error("Automatic verification stopped before queueing the build.");
-          if (run.manualRetry && !run.resume) {
+          if (deploymentConfiguration?.enabled && !run.resume) {
+            result = await desktop.runJenkinsJob(job.url, {BANKAI_RUN_ID: run.runId, BANKAI_COMMIT_SHA: run.commitSha}, run.runId);
+          } else if (run.manualRetry && !run.resume) {
             result = await desktop.runJenkinsJob(job.url, {}, run.runId);
           } else {
             // Jenkins indexing owns normal CI scheduling. Observing its build
             // avoids a second POST racing the automatic branch-source trigger.
             let prior = null;
             for (let attempt = 0; attempt < 40 && !stopped; attempt++) {
-              prior = await desktop.findRecentJenkinsBuild(job.url, run.buildSearchSince ?? "1970-01-01T00:00:00Z", run.commitSha);
+              prior = await desktop.findRecentJenkinsBuild(job.url, run.buildSearchSince ?? "1970-01-01T00:00:00Z", run.commitSha, deploymentConfiguration?.enabled ? run.runId : undefined);
               if (prior) break;
               await new Promise(resolve => window.setTimeout(resolve, 3000));
             }
@@ -154,12 +170,16 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
         const state = result.state === "success" ? "passed" : result.state === "aborted" ? "cancelled" : "failed";
         const failureLog = state === "failed" && result.buildUrl ? await desktop.getJenkinsBuildLog(result.buildUrl).catch(() => "Jenkins build failed; console output could not be retrieved.") : undefined;
         terminalReports.add(run.runId);
-        let artifact: {commitSha:string;digest:string;uri:string} | undefined;
+        let artifact: unknown;
+        let registryManifest: string | null = null;
         if (state === "passed" && result.buildUrl) {
           const manifest = await desktop.getJenkinsArtifact(result.buildUrl, "bankai-artifact.json");
-          if (manifest) artifact = JSON.parse(manifest);
+          if (manifest) {
+            artifact = JSON.parse(manifest);
+            registryManifest = await desktop.getJenkinsArtifact(result.buildUrl, "artifacts/oci-manifest.json");
+          }
         }
-        completion = await finishJenkinsPipeline(projectId, run.runId, { artifact, deviceId: desktopId(), state, jobUrl: result.jobUrl ?? job.url, buildUrl: result.buildUrl ?? job.url,
+        completion = await finishJenkinsPipeline(projectId, run.runId, { artifact, registryManifest, deviceId: desktopId(), state, jobUrl: result.jobUrl ?? job.url, buildUrl: result.buildUrl ?? job.url,
           buildNumber: result.number, commitSha: result.commitSha, failureLog });
         }
         activeRun = null;
@@ -179,11 +199,12 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
             if (deploymentConfiguration.verificationEnabled && run.verificationStatus !== "passed") await submitVerificationReport(run.runId, run.deploymentBuildUrl, run.commitSha);
             return;
           }
-          if (run.deploymentStatus === "running" && !run.deploymentBuildUrl) {
+          if (run.deploymentStatus === "needs_review" && !run.deploymentBuildUrl) return;
+          if (run.deploymentStatus === "running" && !run.deploymentBuildUrl && !run.resume) {
             // An accepted submission may have lost its response. Never deploy
             // again merely because the original queue/build URL is unavailable.
             if (!run.deploymentJobUrl || !run.deploymentSearchSince) return;
-            const prior = await desktop.findRecentJenkinsBuild(run.deploymentJobUrl, run.deploymentSearchSince, run.commitSha);
+            const prior = await desktop.findRecentJenkinsBuild(run.deploymentJobUrl, run.deploymentSearchSince, run.commitSha, run.runId);
             if (!prior) return;
             run.deploymentBuildUrl = prior.url;
           }
@@ -205,10 +226,9 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
           }
           let targetDeploymentJobUrl = deploymentJobUrl;
           try {
-            const jobs = await desktop.listJenkinsJobs();
-            const branchJobUrl = deploymentJobForBranch(jobs, deploymentJobUrl, run.branch);
-            if (!branchJobUrl) throw new Error(`Jenkins has no discovered job for remediation branch ${run.branch}. Refresh Jenkins job discovery and retry.`);
-            targetDeploymentJobUrl = branchJobUrl;
+            const executor = await desktop.ensureVerificationExecutor(folder.repo, deploymentConfiguration.environment);
+            if (executor.url.replace(/\/$/, "") !== deploymentJobUrl.replace(/\/$/, "")) throw new Error("Save the managed executor in verification settings.");
+            targetDeploymentJobUrl = executor.url;
           } catch (reason) {
             await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "needs_review", error: recoveryMessage(reason) });
             return;
@@ -225,13 +245,18 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
             const values: Record<string, string> = { ...deploymentConfiguration?.parameters };
             const environment = deploymentConfiguration?.environment || "staging";
             try {
-            if (!jobParameters.parameters.some((parameter) => parameter.name === "BANKAI_COMMIT_SHA")) throw new Error("The selected deployment job must accept BANKAI_COMMIT_SHA and check out that exact PR commit.");
+            if (!jobParameters.parameters.some((parameter) => parameter.name === "BANKAI_COMMIT_SHA")) throw new Error("The selected deployment job must accept BANKAI_COMMIT_SHA and verify the artifact for that commit.");
             if (!run.artifactDigest || !run.artifactUri) throw new Error("CI must archive bankai-artifact.json with its immutable image digest before deployment.");
-            for (const name of ["BANKAI_ARTIFACT_URI","BANKAI_ARTIFACT_DIGEST","BANKAI_RUN_ID","BANKAI_ENVIRONMENT"]) {
+            for (const name of ["BANKAI_REPOSITORY","BANKAI_CONTAINER_PORT","BANKAI_CI_BUILD_URL","BANKAI_PULL_REQUEST","BANKAI_ARTIFACT_URI","BANKAI_ARTIFACT_DIGEST","BANKAI_RUN_ID","BANKAI_ENVIRONMENT"]) {
               if (!jobParameters.parameters.some(parameter => parameter.name === name)) throw new Error(`The trusted deployment job must accept ${name}.`);
             }
+            if (!run.buildUrl) throw new Error("CI build identity is missing.");
+            values.BANKAI_CI_BUILD_URL = run.buildUrl;
+            values.BANKAI_REPOSITORY = folder.repo;
+            values.BANKAI_CONTAINER_PORT = String(deploymentConfiguration?.containerPort ?? 8080);
             values.BANKAI_ARTIFACT_URI = run.artifactUri;
             values.BANKAI_ARTIFACT_DIGEST = run.artifactDigest;
+            values.BANKAI_PULL_REQUEST = String(run.pullRequestNumber);
             values.BANKAI_RUN_ID = run.runId;
             values.BANKAI_ENVIRONMENT = environment;
             values.BANKAI_COMMIT_SHA = run.commitSha;

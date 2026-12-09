@@ -1,0 +1,31 @@
+pipeline {
+  agent { label 'trusted-docker' }
+  options {
+    skipDefaultCheckout()
+    disableConcurrentBuilds()
+    timeout(time: 20, unit: 'MINUTES')
+  }
+  parameters {
+    string(name: 'BANKAI_RUN_ID')
+    string(name: 'BANKAI_REPOSITORY')
+    string(name: 'BANKAI_PULL_REQUEST')
+    string(name: 'BANKAI_CI_BUILD_URL')
+    string(name: 'BANKAI_COMMIT_SHA')
+    string(name: 'BANKAI_ARTIFACT_URI')
+    string(name: 'BANKAI_ARTIFACT_DIGEST')
+    string(name: 'BANKAI_ENVIRONMENT')
+    string(name: 'BANKAI_CONTAINER_PORT')
+  }
+  stages {
+    stage('Deploy and verify') {
+      steps {
+        deleteDir()
+        writeFile file: 'verify-deployment.py', text: new String(java.util.Base64.getDecoder().decode('BANKAI_VERIFIER_SOURCE_BASE64'), 'UTF-8')
+        sh 'python3 verify-deployment.py'
+      }
+    }
+  }
+  post {
+    always { archiveArtifacts artifacts: 'bankai-verification.json', fingerprint: true }
+  }
+}

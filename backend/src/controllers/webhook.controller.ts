@@ -6,6 +6,7 @@ import { getPullRequest, upsertHostedCiEvidenceComment } from "../lib/github.js"
 import { issueRepositoryAppCredentials } from "../lib/github-app-token.js";
 import { logger } from "../lib/logger.js";
 import { supabaseAdmin } from "../lib/supabase.js";
+import type { JenkinsDeploymentConfiguration } from "./jenkins-settings.controller.js";
 import {
   loadGithubCreds,
   markTicketPrClosedWithoutMerge,
@@ -18,6 +19,7 @@ interface WebhookProjectRow {
   github_webhook_secret_enc: string | null;
   github_connected_at: string | null;
   verification_provider?: string | null;
+  jenkins_deployment_config?: JenkinsDeploymentConfiguration | null;
   ci_bootstrap_status?: string | null;
   ci_bootstrap_pr_url?: string | null;
 }
@@ -82,7 +84,7 @@ export async function handleGithubWebhook(req: Request, res: Response): Promise<
 
   const { data, error } = await supabaseAdmin
     .from("projects")
-    .select("github_repo, github_default_branch, github_webhook_secret_enc, github_connected_at, verification_provider, ci_bootstrap_status, ci_bootstrap_pr_url")
+    .select("github_repo, github_default_branch, github_webhook_secret_enc, github_connected_at, verification_provider, jenkins_deployment_config, ci_bootstrap_status, ci_bootstrap_pr_url")
     .eq("id", projectId)
     .maybeSingle();
 
@@ -314,12 +316,13 @@ async function handlePullRequestEvent(projectId: string, project: WebhookProject
           // Ensure the run exists on repeated webhook deliveries too. This
           // repairs partial failures where the ticket SHA update succeeded but
           // the run insert failed and GitHub retried the same event.
-          let { data: run, error: runError } = await supabaseAdmin.from("pipeline_runs").select("status,conclusion,failure_summary")
+          let { data: run, error: runError } = await supabaseAdmin.from("pipeline_runs").select("status,conclusion,failure_summary,automation_version,workflow_configuration")
             .eq("ticket_id", ticket.id).eq("project_id", projectId).eq("commit_sha", currentHeadSha).maybeSingle();
           if (!run && !runError) {
             const { error: queueError } = await supabaseAdmin.from("pipeline_runs").upsert({
               ticket_id: ticket.id, project_id: projectId, workflow_file: "Jenkinsfile", head_branch: branch,
               commit_sha: currentHeadSha, pull_request_number: payload.number, retry_count: 0, status: "queued", updated_at: now,
+              automation_version: project.jenkins_deployment_config?.enabled ? 1 : 0, workflow_configuration: project.jenkins_deployment_config,
             }, { onConflict: "ticket_id,commit_sha", ignoreDuplicates: true });
             if (queueError) {
               logger.error({ err: queueError, projectId, ticketId: ticket.id, headSha: currentHeadSha }, "Could not queue Jenkins verification for the updated PR");
@@ -328,7 +331,7 @@ async function handlePullRequestEvent(projectId: string, project: WebhookProject
               res.status(500).end();
               return;
             }
-            ({ data: run, error: runError } = await supabaseAdmin.from("pipeline_runs").select("status,conclusion,failure_summary")
+            ({ data: run, error: runError } = await supabaseAdmin.from("pipeline_runs").select("status,conclusion,failure_summary,automation_version,workflow_configuration")
               .eq("ticket_id", ticket.id).eq("project_id", projectId).eq("commit_sha", currentHeadSha).maybeSingle());
           }
           if (runError || !run) {
@@ -337,6 +340,11 @@ async function handlePullRequestEvent(projectId: string, project: WebhookProject
               .eq("id", ticket.id).eq("project_id", projectId).eq("github_fix_commit_sha", currentHeadSha);
             res.status(500).end();
             return;
+          }
+          if (project.jenkins_deployment_config?.enabled && run.automation_version !== 1) {
+            await supabaseAdmin.from("pipeline_runs").update({automation_version: 1, workflow_configuration: project.jenkins_deployment_config})
+              .eq("ticket_id", ticket.id).eq("project_id", projectId).eq("commit_sha", currentHeadSha)
+              .eq("status", "queued").is("conclusion", null);
           }
           const ciStatus = run.status === "queued" ? "queued" : run.status === "in_progress" ? "running"
             : run.status === "needs_review" ? "needs_review" : run.status === "cancelled" ? "cancelled"

@@ -65,9 +65,11 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
     const { commitSha } = await commitFileToBranch(github.creds, {
       branch: row.github_branch_name, baseSha: headSha, message: `fix: address Jenkins feedback for PR #${row.github_pr_number}\n\n${fix.summary}`, files,
     });
+    const {data: project} = await supabaseAdmin.from("projects").select("jenkins_deployment_config").eq("id", input.projectId).single();
     const { data: newRun, error: insertError } = await supabaseAdmin.from("pipeline_runs").insert({ ticket_id: input.ticketId, project_id: input.projectId,
       workflow_file: "Jenkinsfile", head_branch: row.github_branch_name, commit_sha: commitSha, pull_request_number: row.github_pr_number,
-      retry_count: input.retryCount, status: "queued" }).select("id").single();
+      retry_count: input.retryCount, status: "queued", automation_version: project?.jenkins_deployment_config?.enabled ? 1 : 0,
+      workflow_configuration: project?.jenkins_deployment_config }).select("id").single();
     if (insertError) throw insertError;
     const { data: updatedTicket } = await supabaseAdmin.from("tickets").update({ github_fix_commit_sha: commitSha, ci_status: "queued", ci_error: null, ci_run_url: null })
       .eq("id", input.ticketId).eq("project_id", input.projectId).eq("ci_status", "retrying").select("id").maybeSingle();

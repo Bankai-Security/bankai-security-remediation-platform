@@ -24,28 +24,11 @@ export function isJobNestedUnder(parentUrl: string, candidateUrl: string): boole
   }
 }
 
-/** Resolve a selected multibranch child to the child for this remediation's branch. */
-export function deploymentJobForBranch<T extends JenkinsJobCandidate>(jobs: T[], selectedUrl: string, branchName: string): string | undefined {
-  const selected = jobs.find((job) => sameJobUrl(job.url, selectedUrl));
-  if (!selected || !branchName.trim()) return undefined;
-
-  const multibranchParent = selected.isMultibranch
-    ? selected
-    : jobs.find((job) => job.isMultibranch && isJobNestedUnder(job.url, selectedUrl))
-      ?? jobs.find((job) => job.supportsPullRequests && isJobNestedUnder(job.url, selectedUrl));
-  if (!multibranchParent) return selected.url;
-
-  // Deploy through the origin remediation branch job, not PR-<number>, which
-  // is the CI child and must remain an independent execution.
-  const candidates = jobs.filter((job) => !job.supportsPullRequests && job.pullRequestNumber == null
-    && isJobNestedUnder(multibranchParent.url, job.url));
-  const branchKey = branchName.toLowerCase();
-  const match = candidates.find((job) => {
-    if (job.branchName?.toLowerCase() === branchKey) return true;
-    try { return decodeURIComponent(job.name).toLowerCase() === branchKey; }
-    catch { return job.name.toLowerCase() === branchKey; }
-  });
-  return match?.url;
+export function configuredDeploymentJob(jobs: JenkinsJobCandidate[], selectedUrl: string): string | undefined {
+  const job = jobs.find(candidate => sameJobUrl(candidate.url, selectedUrl));
+  if (!job || job.isMultibranch || job.supportsPullRequests || job.branchName || job.pullRequestNumber != null) return undefined;
+  if (jobs.some(parent => parent.isMultibranch && isJobNestedUnder(parent.url, job.url))) return undefined;
+  return job.url;
 }
 
 function pullRequestNumberFromJobUrl(jobUrl: string): number | undefined {

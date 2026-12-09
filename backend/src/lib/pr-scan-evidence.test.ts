@@ -6,6 +6,9 @@ const { upsertPullRequestScanEvidenceComment, loadGithubCreds, maybeSingle } = v
   maybeSingle: vi.fn(),
 }));
 vi.mock("./github.js", () => ({ upsertPullRequestScanEvidenceComment }));
+vi.mock("./github-app-token.js", () => ({
+  issueRepositoryAppCredentials: vi.fn(async () => ({creds: {repo: "owner/repo", token: "installation-token"}, authorLogin: "bankai[bot]"})),
+}));
 vi.mock("./ticketing.js", () => ({ loadGithubCreds }));
 vi.mock("./supabase.js", () => ({ supabaseAdmin: { from: vi.fn(() => ({ select: vi.fn(() => ({ eq: vi.fn(() => ({ eq: vi.fn(() => ({ maybeSingle })) })) })) })) } }));
 

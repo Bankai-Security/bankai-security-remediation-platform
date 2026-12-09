@@ -553,11 +553,12 @@ export async function processFixPrJob(job: Job<FixPrJobData>): Promise<void> {
       })
       .eq("id", ticketId);
     if (headSha) {
-      const { data: verification } = await supabase.from("projects").select("verification_provider,ci_bootstrap_status").eq("id", projectId).maybeSingle();
+      const { data: verification } = await supabase.from("projects").select("verification_provider,ci_bootstrap_status,jenkins_deployment_config").eq("id", projectId).maybeSingle();
       if (verification?.verification_provider === "jenkins") {
         const { error: pipelineError } = await supabase.from("pipeline_runs").upsert({
           ticket_id: ticketId, project_id: projectId, workflow_file: "Jenkinsfile", head_branch: branch,
           commit_sha: headSha, pull_request_number: pr.number, status: "queued", retry_count: 0,
+          automation_version: verification.jenkins_deployment_config?.enabled ? 1 : 0, workflow_configuration: verification.jenkins_deployment_config,
         }, { onConflict: "ticket_id,commit_sha", ignoreDuplicates: true });
         if (pipelineError) {
           logger.error({ err: pipelineError, ticketId, projectId }, "Could not queue Jenkins verification for remediation PR");

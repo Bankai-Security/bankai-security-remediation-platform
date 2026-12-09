@@ -114,6 +114,12 @@ async function jenkinsFetch(credentials, url, options = {}) {
 function jenkinsApiUrl(base, relative) {
   return `${base.replace(/\/$/, '')}/${relative.replace(/^\//, '')}`;
 }
+function escapeXml(value) {
+  return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+}
+function unescapeXml(value) {
+  return value.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&amp;/g, '&');
+}
 function validateJenkinsResourceUrl(credentials, rawUrl) {
   const target = new URL(rawUrl);
   const base = new URL(credentials.url);
@@ -124,6 +130,43 @@ function validateJenkinsResourceUrl(credentials, rawUrl) {
   target.hash = '';
   return target;
 }
+async function ensureVerificationExecutor(credentials, repo, environment) {
+  const {owner, repository} = repositoryName(repo);
+  if (!/^[a-z][a-z0-9-]{0,39}$/.test(environment) || /^(prod|production)(-|$)/.test(environment)) throw new Error('Choose a non-production verification environment.');
+  const binding = require('node:crypto').createHash('sha256').update(repo.toLowerCase() + '/' + environment).digest('hex').slice(0, 24);
+  const name = 'bankai-verify-' + binding;
+  const url = jenkinsApiUrl(credentials.url, 'job/' + name + '/');
+  const template = await fs.readFile(path.join(__dirname, 'Jenkinsfile.verification'), 'utf8');
+  const verifierPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'jenkins', 'verify-deployment.py')
+    : path.join(__dirname, '..', '..', 'infrastructure', 'jenkins', 'verify-deployment.py');
+  const verifierSource = await fs.readFile(verifierPath, 'utf8');
+  const script = template.replace('BANKAI_VERIFIER_SOURCE_BASE64', Buffer.from(verifierSource, 'utf8').toString('base64')).replace(/\r\n/g, '\n').trim();
+  const inspect = () => jenkinsFetch(credentials, url + 'config.xml');
+  let config = await inspect();
+  if (config.status === 404) {
+    const crumbResponse = await jenkinsFetch(credentials, jenkinsApiUrl(credentials.url, 'crumbIssuer/api/json'));
+    const crumb = crumbResponse.ok ? await crumbResponse.json() : null;
+    const parameters = [...script.matchAll(/string\(name: '([A-Z_]+)'\)/g)].map(([, parameter]) =>
+      '<hudson.model.StringParameterDefinition><name>' + parameter + '</name></hudson.model.StringParameterDefinition>').join('');
+    const xml = '<flow-definition><description>Bankai verification for ' + escapeXml(owner + '/' + repository) + '</description>' +
+      '<properties><hudson.model.ParametersDefinitionProperty><parameterDefinitions>' + parameters +
+      '</parameterDefinitions></hudson.model.ParametersDefinitionProperty></properties><definition class="org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition">' +
+      '<script>' + escapeXml(script) + '</script><sandbox>true</sandbox></definition><disabled>false</disabled></flow-definition>';
+    const created = await jenkinsFetch(credentials, jenkinsApiUrl(credentials.url, 'createItem?name=' + name), {
+      method: 'POST', headers: {...jenkinsCrumbHeaders(crumb), 'Content-Type':'application/xml'}, body: xml
+    });
+    if (!created.ok) throw new Error('Jenkins could not provision the verification executor.');
+    config = await inspect();
+  }
+  if (!config.ok) throw new Error('Jenkins could not inspect the trusted verification executor.');
+  const xml = await config.text();
+  const installedMatch = xml.match(/<script>([\s\S]*?)<\/script>/);
+  const installed = installedMatch ? unescapeXml(installedMatch[1]).replace(/\r\n/g, '\n').trim() : undefined;
+  if (installed !== script || !xml.includes('class="org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition"')) throw new Error('The executor definition differs from the managed verification pipeline.');
+  return {url, name};
+}
+
 async function getJenkinsJobParameters(credentials, jobUrl) {
   const target = validateJenkinsResourceUrl(credentials, jobUrl);
   const response = await jenkinsFetch(credentials, `${target.toString().replace(/\/$/, '')}/api/json?tree=property[parameterDefinitions[name,type,description,defaultParameterValue[value],choices]]`);
@@ -455,20 +498,24 @@ async function resumeJenkinsJob(event, jobUrl, existingBuildUrl) {
   }
   throw new Error('The existing Jenkins build is still running. Open Jenkins to check its status.');
 }
-async function findRecentJenkinsBuild(jobUrl, since, expectedCommitSha) {
+async function findRecentJenkinsBuild(jobUrl, since, expectedCommitSha, runId) {
   const credentials = await readJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins before checking for an existing build.');
   const job = validateJenkinsResourceUrl(credentials, jobUrl);
   const threshold = Date.parse(since || '');
   if (!Number.isFinite(threshold)) return null;
   if (typeof expectedCommitSha !== 'string' || !/^[a-f0-9]{40}$/i.test(expectedCommitSha)) return null;
-  const response = await jenkinsFetch(credentials, `${job.toString().replace(/\/$/, '')}/api/json?tree=builds[number,url,timestamp,building,result,actions[revision[pullHash],lastBuiltRevision[SHA1]]]&{0,30}`);
+  const response = await jenkinsFetch(credentials, `${job.toString().replace(/\/$/, '')}/api/json?tree=builds[number,url,timestamp,building,result,actions[parameters[name,value],revision[pullHash],lastBuiltRevision[SHA1]]]&{0,30}`);
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Could not inspect recent Jenkins builds (HTTP ${response.status}).`);
   const history = await response.json();
   for (const build of history.builds || []) {
     const timestamp = Number(build.timestamp);
-    if (!build.url || !Number.isFinite(timestamp) || timestamp < threshold - 10_000 || getJenkinsBuildCommit(build) !== expectedCommitSha.toLowerCase()) continue;
+    const params = (build.actions ?? []).flatMap(action => action.parameters ?? []);
+    const matches = runId ? params.some(p => p.name === 'BANKAI_RUN_ID' && p.value === runId)
+      && params.some(p => p.name === 'BANKAI_COMMIT_SHA' && p.value === expectedCommitSha)
+      : getJenkinsBuildCommit(build) === expectedCommitSha.toLowerCase();
+    if (!build.url || !Number.isFinite(timestamp) || timestamp < threshold - 10_000 || !matches) continue;
     const target = validateJenkinsResourceUrl(credentials, build.url);
     if (target.origin !== job.origin || !target.pathname.startsWith(`${job.pathname.replace(/\/$/, '')}/`)) throw new Error('Jenkins returned a recent build outside the selected pull request job.');
     return { url: target.toString(), timestamp, building: build.building === true };
@@ -728,9 +775,15 @@ ipcMain.handle('bankai:jenkins-disconnect', async (event) => {
   await fs.rm(JENKINS_STORE(), { force: true });
   return { connected: false };
 });
+ipcMain.handle('bankai:jenkins-ensure-executor', async (event, repo, environment) => {
+  assertBankaiSender(event);
+  const credentials = await readJenkinsCredentials();
+  if (!credentials) throw new Error('Connect to Jenkins first.');
+  return ensureVerificationExecutor(credentials, repo, environment);
+});
 ipcMain.handle('bankai:jenkins-run-job', (event, url, parameters, correlationId) => { assertBankaiSender(event); return runJenkinsJob(event, url, parameters, correlationId); });
 ipcMain.handle('bankai:jenkins-resume-job', (event, jobUrl, buildUrl) => { assertBankaiSender(event); return resumeJenkinsJob(event, jobUrl, buildUrl); });
-ipcMain.handle('bankai:jenkins-find-recent-build', (event, jobUrl, since, expectedCommitSha) => { assertBankaiSender(event); return findRecentJenkinsBuild(jobUrl, since, expectedCommitSha); });
+ipcMain.handle('bankai:jenkins-find-recent-build', (event, jobUrl, since, expectedCommitSha, runId) => { assertBankaiSender(event); return findRecentJenkinsBuild(jobUrl, since, expectedCommitSha, runId); });
 ipcMain.handle('bankai:jenkins-build-log', (event, url) => { assertBankaiSender(event); return getJenkinsBuildLog(url); });
 ipcMain.handle('bankai:jenkins-cancel-build', (event, url) => { assertBankaiSender(event); return cancelJenkinsBuild(url); });
 ipcMain.handle('bankai:jenkins-get-job-parameters', async (event, url) => {

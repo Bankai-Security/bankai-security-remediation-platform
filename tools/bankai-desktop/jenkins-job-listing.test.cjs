@@ -36,7 +36,7 @@ test('recognizes a discovered PR-10 job when Jenkins omits its branch metadata',
   assert.equal(jobs[1].branchName, 'PR-10');
 });
 
-test('scopes a repository listing to its multibranch parent and PR child', async () => {
+test('scopes a repository listing to its multibranch parent', async () => {
   const responses = new Map([
     ['https://jenkins.example/', { jobs: [
       { name: 'bankai-owner-repo', url: 'https://jenkins.example/job/bankai-owner-repo/', _class: 'org.jenkinsci.plugins.workflow.multibranch.WorkflowMultiBranchProject' },
@@ -50,5 +50,5 @@ test('scopes a repository listing to its multibranch parent and PR child', async
     ] }],
   ]);
   const jobs = await listJenkinsJobs({ url: 'https://jenkins.example/' }, async (url) => responses.get(url), 'owner/repo');
-  assert.deepEqual(jobs.map((job) => job.name), ['bankai-owner-repo', 'PR-42']);
+  assert.deepEqual(jobs.map((job) => job.name), ['bankai-owner-repo']);
 });

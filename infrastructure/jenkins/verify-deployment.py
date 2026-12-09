@@ -1,0 +1,208 @@
+"""Create an isolated kind cluster, deploy the exact CI image, and verify it."""
+import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+KIND_CLUSTER = "bankai-verification"
+KIND_NODE_IMAGE = "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def command(args, *, timeout=120, input_text=None):
+    return subprocess.check_output(args, timeout=timeout, input=input_text, text=True,
+                                   stderr=subprocess.STDOUT)
+
+
+def safe_url(value, jenkins_url):
+    target = urllib.parse.urlsplit(value)
+    base = urllib.parse.urlsplit(jenkins_url)
+    if (target.scheme != "https" or target.netloc != base.netloc or target.username or target.password
+            or target.query or target.fragment or not target.path.startswith(base.path.rstrip("/") + "/job/")):
+        raise ValueError("CI build is outside the connected HTTPS Jenkins server")
+    return value.rstrip("/")
+
+
+def find_available_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def run():
+    env = os.environ
+    sha = env.get("BANKAI_COMMIT_SHA", "")
+    digest = env.get("BANKAI_ARTIFACT_DIGEST", "")
+    image = env.get("BANKAI_ARTIFACT_URI", "")
+    repo = env.get("BANKAI_REPOSITORY", "")
+    run_id = env.get("BANKAI_RUN_ID", "")
+    environment = env.get("BANKAI_ENVIRONMENT", "")
+    pr_text = env.get("BANKAI_PULL_REQUEST", "")
+    port_text = env.get("BANKAI_CONTAINER_PORT", "")
+    report = dict(schemaVersion=1, bankaiRunId=run_id, repository=repo, expectedCommitSha=sha,
+                  expectedArtifactDigest=digest, environment=environment, deploymentOutcome="failed",
+                  checks=[dict(name=name, passed=False, observedAt=now()) for name in (
+                      "artifact-provenance", "cluster-provisioned", "rollout-ready", "artifact-matches",
+                      "version-matches", "health-endpoint", "smoke")], startedAt=now(),
+                  jenkinsBuildUrl=env.get("BANKAI_CI_BUILD_URL", ""),
+                  pullRequest=int(pr_text) if pr_text.isdigit() else 0, observedCommitSha=None)
+    context = "kind-" + KIND_CLUSTER
+    namespace = "bankai-review-" + hashlib.sha256((repo.lower() + "/" + environment).encode()).hexdigest()[:16]
+    deployment = "app"
+    container = "app"
+    service = "app"
+    port_forward = None
+
+    def check(name, passed):
+        entry = next((item for item in report["checks"] if item["name"] == name), None)
+        if entry is None:
+            entry = dict(name=name, passed=False, observedAt=now())
+            report["checks"].append(entry)
+        entry.update(passed=bool(passed), observedAt=now())
+
+    def kubectl(*args, timeout=120, input_text=None):
+        return command(["kubectl", "--context", context, *args], timeout=timeout, input_text=input_text)
+
+    def probe(path):
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *args):
+                return None
+        url = "http://127.0.0.1:" + str(local_port) + path
+        with urllib.request.build_opener(NoRedirect).open(url, timeout=8) as response:
+            return response.read(4097)
+
+    try:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+            raise ValueError("Invalid repository identity")
+        if not re.fullmatch(r"[0-9a-f]{40}", sha) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+            raise ValueError("Invalid revision or artifact digest")
+        if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", run_id, re.I):
+            raise ValueError("Invalid Bankai run identifier")
+        if not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", environment) or re.match(r"^prod(?:uction)?(?:-|$)", environment):
+            raise ValueError("Verification environment must be non-production")
+        if not pr_text.isdigit() or int(pr_text) < 1 or not port_text.isdigit() or not 1 <= int(port_text) <= 65535:
+            raise ValueError("Invalid pull request or application port")
+        if not re.fullmatch(r"[a-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9_./-]+@sha256:[a-f0-9]{64}", image, re.I):
+            raise ValueError("Artifact reference must be an immutable registry digest")
+        if image.rsplit("@", 1)[1] != digest:
+            raise ValueError("Artifact URI and digest do not match")
+
+        jenkins_url = env.get("JENKINS_URL", "")
+        build = safe_url(report["jenkinsBuildUrl"], jenkins_url)
+        build_path = urllib.parse.urlsplit(build).path
+        if not re.search(r"/job/PR-" + re.escape(pr_text) + r"/[1-9][0-9]*$", build_path):
+            raise ValueError("CI build is not the matching pull request child")
+
+        manifest = command(["skopeo", "inspect", "--raw", "docker://" + image], timeout=60)
+        if "sha256:" + hashlib.sha256(manifest.encode()).hexdigest() != digest:
+            raise ValueError("Registry manifest failed digest verification")
+        manifest_data = json.loads(manifest)
+        if "manifests" in manifest_data:
+            raise ValueError("This executor requires a single-platform image manifest")
+        config_digest = manifest_data.get("config", {}).get("digest", "")
+        if not re.fullmatch(r"sha256:[a-f0-9]{64}", config_digest):
+            raise ValueError("Registry manifest has no valid image configuration digest")
+        check("ci-build-binding", True)
+        check("registry-manifest-digest", True)
+
+        local_image = "bankai-verification/" + hashlib.sha256(repo.lower().encode()).hexdigest()[:12] + ":" + run_id[:12]
+        command(["skopeo", "copy", "docker://" + image, "docker-daemon:" + local_image], timeout=180)
+        local_config_digest = command(["docker", "image", "inspect", "--format={{.Id}}", local_image]).strip()
+        if local_config_digest != config_digest:
+            raise ValueError("Downloaded image configuration does not match the verified registry manifest")
+
+        command(["kind", "delete", "cluster", "--name", KIND_CLUSTER], timeout=60)
+        command(["kind", "create", "cluster", "--name", KIND_CLUSTER, "--image", KIND_NODE_IMAGE, "--wait", "180s"], timeout=240)
+        command(["kind", "load", "docker-image", local_image, "--name", KIND_CLUSTER], timeout=180)
+        check("cluster-provisioned", True)
+
+        kubectl("create", "namespace", namespace)
+        kubectl("label", "namespace", namespace, "pod-security.kubernetes.io/enforce=baseline", "--overwrite")
+        container_port = int(port_text)
+        app = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": deployment, "namespace": namespace},
+               "spec": {"replicas": 1, "selector": {"matchLabels": {"app": deployment}}, "template": {"metadata": {"labels": {"app": deployment}},
+                   "spec": {"automountServiceAccountToken": False, "containers": [{"name": container, "image": local_image,
+                       "imagePullPolicy": "Never", "ports": [{"containerPort": container_port}],
+                       "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]},
+                           "seccompProfile": {"type": "RuntimeDefault"}}}]}}}}
+        svc = {"apiVersion": "v1", "kind": "Service", "metadata": {"name": service, "namespace": namespace},
+               "spec": {"type": "ClusterIP", "selector": {"app": deployment}, "ports": [{"name": "http", "port": container_port,
+                   "targetPort": container_port, "protocol": "TCP"}]}}
+        kubectl("apply", "-f", "-", input_text=json.dumps({"apiVersion": "v1", "kind": "List", "items": [app, svc]}))
+        kubectl("rollout", "status", "deployment/" + deployment, "--timeout=120s", timeout=130)
+        live = json.loads(kubectl("get", "deployment", deployment, "-o", "json"))
+        report["deploymentId"] = live["metadata"]["uid"] + "/" + str(live["metadata"]["generation"])
+        if not any(c["name"] == container and c["image"] == local_image for c in live["spec"]["template"]["spec"]["containers"]):
+            raise ValueError("Rollout did not select the image copied from the verified artifact")
+
+        pods = json.loads(kubectl("get", "pods", "-l", "app=" + deployment, "-o", "json"))["items"]
+        ready = bool(pods) and all(any(c["type"] == "Ready" and c["status"] == "True"
+                                        for c in p["status"].get("conditions", [])) for p in pods)
+        check("rollout-ready", ready)
+        identical = bool(pods) and all(any(c["name"] == container and c["imageID"].split("@")[-1].endswith(config_digest)
+                                            for c in p["status"].get("containerStatuses", [])) for p in pods)
+        check("artifact-matches", identical)
+        report["deploymentOutcome"] = "passed" if ready and identical else "failed"
+        report["rolloutCommitSha"] = sha
+        report["rolloutArtifactDigest"] = digest if identical else None
+        report["observedArtifactDigest"] = digest if identical else None
+        report["deploymentCompletedAt"] = now()
+
+        if report["deploymentOutcome"] == "passed":
+            local_port = find_available_port()
+            port_forward = subprocess.Popen(["kubectl", "--context", context, "--namespace", namespace, "port-forward",
+                "service/" + service, str(local_port) + ":" + str(container_port), "--address=127.0.0.1"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            forwarded = False
+            for _ in range(100):
+                if port_forward.poll() is not None:
+                    break
+                try:
+                    with socket.create_connection(("127.0.0.1", local_port), timeout=0.2):
+                        forwarded = True
+                        break
+                except OSError:
+                    time.sleep(0.2)
+            if not forwarded:
+                raise ValueError("Could not open a private local port-forward to the verification Service")
+            observed_sha = probe("/version").decode().strip()
+            report["observedCommitSha"] = observed_sha
+            check("version-matches", observed_sha == sha)
+            check("health-endpoint", probe("/ready").strip() == b"ready")
+            check("smoke", probe("/smoke").strip() == b"ok")
+    except Exception as error:
+        if report["deploymentOutcome"] != "passed":
+            report["failureCode"] = type(error).__name__
+        report["failureSummary"] = "Trusted verification could not complete: " + type(error).__name__
+    finally:
+        if port_forward is not None:
+            port_forward.terminate()
+            try:
+                port_forward.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                port_forward.kill()
+        try:
+            command(["kind", "delete", "cluster", "--name", KIND_CLUSTER], timeout=60)
+        except Exception:
+            pass
+        report["completedAt"] = now()
+        Path("bankai-verification.json").write_text(json.dumps(report))
+    return report
+
+
+if __name__ == "__main__":
+    result = run()
+    if result["deploymentOutcome"] != "passed" or any(not item["passed"] for item in result["checks"]):
+        raise SystemExit(1)

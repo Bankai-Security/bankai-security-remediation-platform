@@ -572,7 +572,7 @@ export function reassignFindingService(projectId: string, findingId: string, ser
 export interface Ticket {
   pipeline?: {ready:boolean;reason:string;commitSha:string|null;deploymentConfigured:boolean;
     evidence:Array<{destination:string;status:string;url:string|null;error:string|null}>;
-    history:Array<{runId:string;commitSha:string|null;ci:string|null;deployment:string|null;verification:string|null;artifactDigest:string|null;buildUrl:string|null;superseded:boolean}>};
+    history:Array<{runId:string;commitSha:string|null;ci:string|null;deployment:string|null;verification:string|null;artifactDigest:string|null;buildUrl:string|null;verificationBuildUrl?:string|null;superseded:boolean}>};
   id: string;
   key: string;
   title: string;
@@ -615,7 +615,7 @@ export interface JenkinsPipelineClaim {
   deploymentStatus?: string | null; deploymentBuildUrl?: string | null; deploymentJobUrl?: string | null; verificationStatus?: string | null;
 }
 export interface JenkinsDeploymentConfiguration {
-  enabled: boolean; verificationEnabled: boolean; environment: string; jobUrl: string; parameters: Record<string, string>;
+  enabled: boolean; verificationEnabled: boolean; environment: string; jobUrl: string; containerPort?: number; parameters: Record<string, string>;
 }
 export function getJenkinsDeploymentSettings(projectId: string): Promise<{configuration: JenkinsDeploymentConfiguration | null}> {
   return apiFetch(`/projects/${projectId}/pipeline/deployment-settings`);
@@ -633,7 +633,7 @@ export function reportJenkinsSetupFailure(projectId: string, error: string): Pro
   return apiFetch(`/projects/${projectId}/pipeline/setup-failure`, { method: "POST", body: JSON.stringify({ error }) });
 }
 export function finishJenkinsPipeline(projectId: string, runId: string, input: {
-  artifact?: {commitSha:string;digest:string;uri:string};
+  artifact?: unknown; registryManifest?: string | null;
   deviceId: string; state: "passed" | "failed" | "cancelled" | "needs_review"; jobUrl?: string; buildUrl?: string; buildNumber?: number | null;
   commitSha?: string | null; failureLog?: string;
 }): Promise<{ ciStatus: string; retrying: boolean }> {
@@ -662,7 +662,7 @@ export function retryJenkinsVerification(projectId: string, ticketId: string): P
   return apiFetch(`/projects/${projectId}/pipeline/tickets/${ticketId}/retry`, { method: "POST" });
 }
 export function retryJenkinsDeployment(projectId: string, ticketId: string, input: { deviceId: string; jobUrl: string; targetJobUrl: string; verificationEnvironment?: string | null }): Promise<{
-  runId: string; commitSha: string; artifactDigest: string | null; artifactUri: string | null; jobUrl: string; verificationEnvironment: string | null;
+  runId: string; commitSha: string; ciBuildUrl: string; artifactDigest: string | null; artifactUri: string | null; jobUrl: string; verificationEnvironment: string | null;
 }> {
   return apiFetch(`/projects/${projectId}/pipeline/tickets/${ticketId}/deployment-retry`, { method: "POST", body: JSON.stringify(input) });
 }

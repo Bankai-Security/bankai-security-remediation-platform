@@ -81,7 +81,7 @@ function commandStep(command: string): string {
   return `        script {\n          if (isUnix()) {\n            ${unix}\n          } else {\n            ${windows}\n          }\n        }`;
 }
 
-export function buildJenkinsfile(plan: GeneratedPlan): string {
+export function buildJenkinsfile(plan: GeneratedPlan, ociArtifact = false): string {
   const byStage = new Map<PipelineStage, string[]>();
   for (const step of plan.steps) byStage.set(step.stage, [...(byStage.get(step.stage) ?? []), step.command]);
   const order: PipelineStage[] = ["Install", "Build", "Test"];
@@ -94,7 +94,17 @@ export function buildJenkinsfile(plan: GeneratedPlan): string {
   if (plan.steps.length === 0) {
     stages.push("    stage('Configuration needed') {\n      steps {\n        error('No safe build or test command was detected. Add the repository commands to this Jenkinsfile before running it.')\n      }\n    }");
   }
-  return `pipeline {\n  agent any\n\n  options {\n    timestamps()\n  }\n\n  stages {\n${stages.join("\n\n")}\n  }\n}\n`;
+  if (ociArtifact) {
+    stages.push(`    stage('Publish verification artifact') {
+      when { expression { return params.BANKAI_RUN_ID?.trim() } }
+      steps {
+        sh 'python3 /opt/bankai/build-oci.py'
+        archiveArtifacts artifacts: 'bankai-artifact.json,artifacts/oci-manifest.json', fingerprint: true
+      }
+    }`);
+  }
+  const parameters = ociArtifact ? "\n  parameters {\n    string(name: 'BANKAI_RUN_ID', defaultValue: '')\n    string(name: 'BANKAI_COMMIT_SHA', defaultValue: '')\n  }\n" : "";
+  return `pipeline {\n  agent ${ociArtifact ? "{ label 'bankai-isolated-ci' }" : "any"}\n${parameters}\n  options {\n    timestamps()\n  }\n\n  stages {\n${stages.join("\n\n")}\n  }\n}\n`;
 }
 
 /** Basic syntax and safety checks for the generated/edited declarative pipeline. */
