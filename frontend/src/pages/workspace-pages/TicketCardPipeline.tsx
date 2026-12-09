@@ -38,13 +38,14 @@ export function PipelineHeadline({ ticket, action, compact = false }: { ticket: 
       <div className="tcp-headline-row">
         <HeadlineIcon tone={headline.tone} />
         <span className="tcp-headline-text">{headline.text}</span>
-        {action && <span className="tcp-headline-action">{action}</span>}
+        {action && compact && <span className="tcp-headline-action">{action}</span>}
       </div>
       {!compact && headline.tone === 'active' && !ticket.githubPrNumber && (
         <p className="tcp-headline-detail">Bankai is writing the change and will open a pull request for you to review.</p>
       )}
       {headline.detail && <p className="tcp-headline-detail tcp-headline-detail--clamp" title={headline.detail}>{headline.detail}</p>}
       {facts && headline.tone === 'done' && <p className="tcp-headline-facts tcp-mono">{facts}</p>}
+      {action && !compact && <div className="tcp-headline-foot">{action}</div>}
     </div>
   );
 }

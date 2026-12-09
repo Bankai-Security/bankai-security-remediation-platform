@@ -342,9 +342,31 @@
 .tcp-headline-detail--clamp { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .tcp-headline-facts { margin: 0 0 0 22px; color: var(--color-text-faint); font-size: 10.5px; letter-spacing: .01em; }
 
-.tcp-retry { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; white-space: nowrap; overflow-wrap: normal; padding: 3px 9px; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-surface); color: var(--color-blue-text, var(--color-blue)); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
-.tcp-retry:hover:not(:disabled) { border-color: var(--color-border-strong); background: var(--color-surface-alt); }
-.tcp-retry:disabled { opacity: .6; cursor: wait; }
+/* The card's one forward action: a compact primary pill, matching .ws-btn-primary. */
+.tcp-headline-foot { display: flex; margin: 6px 0 0 22px; }
+.tcp-retry {
+  display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
+  height: 28px; padding: 0 13px 0 11px; border: 1px solid transparent; border-radius: 999px;
+  background: var(--color-blue); color: #fff;
+  font: inherit; font-size: 12px; font-weight: 600; line-height: 1; white-space: nowrap; overflow-wrap: normal;
+  cursor: pointer; transition: background 160ms ease, transform 120ms ease;
+  --tcp-retry-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 12a9 9 0 1 1-2.64-6.36'/%3E%3Cpath d='M21 4v5h-5'/%3E%3C/svg%3E");
+}
+.tcp-retry::before {
+  content: ""; width: 13px; height: 13px; flex-shrink: 0; background: currentColor;
+  -webkit-mask: var(--tcp-retry-icon) center / contain no-repeat; mask: var(--tcp-retry-icon) center / contain no-repeat;
+}
+.tcp-retry:hover:not(:disabled) { background: var(--color-blue-dark); }
+.tcp-retry:active:not(:disabled) { transform: scale(.97); }
+.tcp-retry:disabled { opacity: .75; cursor: wait; }
+.tcp-retry:disabled::before { animation: tcp-spin 900ms linear infinite; }
+.tcp-retry--quiet { height: 26px; padding: 0 11px; border-color: var(--color-border-strong); background: var(--color-surface); color: var(--color-text-muted); }
+.tcp-retry--quiet::before { content: none; }
+.tcp-retry--quiet:hover:not(:disabled) { background: var(--color-surface-alt); color: var(--color-text); }
+/* Dark theme's blue is light, so the label goes dark for contrast. */
+@media (prefers-color-scheme: dark) { .tcp-retry:not(.tcp-retry--quiet) { color: #0b1324; } }
+@keyframes tcp-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .tcp-retry:disabled::before { animation: none; } .tcp-retry { transition: none; } }
 .tcp-retry:focus-visible, .tickets-card-details > summary:focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; }
 
 .tickets-kanban-card .tickets-kanban-card-meta { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -389,7 +411,6 @@
 .tcp-problem { margin: 0; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--color-error) 9%, transparent); color: var(--color-text); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
 .tcp-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .tcp-actions:empty { display: none; }
-.tcp-retry--quiet { color: var(--color-text-muted); }
 .tcp-history > summary { color: var(--color-text-muted); font-size: 11.5px; font-weight: 500; cursor: pointer; }
 .tcp-history ul { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
 .tcp-history li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; color: var(--color-text-muted); font-size: 11px; }
