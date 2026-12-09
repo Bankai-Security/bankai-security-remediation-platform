@@ -541,7 +541,7 @@
 .tcp-rail { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin: 0; padding: 0; list-style: none; }
 .tcp-stage { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .tcp-bar { position: relative; display: block; height: 4px; overflow: hidden; border-radius: 2px; background: var(--color-fill); }
-.tcp-stage-label { overflow: hidden; color: var(--color-text-faint); font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; text-overflow: ellipsis; white-space: nowrap; }
+.tcp-stage-label { overflow: hidden; color: var(--color-text-faint); font-family: inherit; font-size: 10.5px; font-weight: 600; letter-spacing: 0; text-overflow: ellipsis; white-space: nowrap; }
 .tcp-stage--done .tcp-bar { background: var(--color-success); }
 .tcp-stage--done .tcp-stage-label { color: var(--color-text-muted); }
 .tcp-stage--error .tcp-bar { background: var(--color-error); }
