@@ -13,8 +13,13 @@ import urllib.parse
 import urllib.request
 
 
-KIND_CLUSTER = "bankai-verification"
+
 KIND_NODE_IMAGE = "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
+
+
+def resource_suffix(repo, pr, sha, run_id, environment, build_url):
+    identity = [repo.lower(), pr, sha, run_id, environment, build_url]
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:20]
 
 
 def now():
@@ -58,8 +63,11 @@ def run():
                       "version-matches", "health-endpoint", "smoke")], startedAt=now(),
                   jenkinsBuildUrl=env.get("BANKAI_CI_BUILD_URL", ""),
                   pullRequest=int(pr_text) if pr_text.isdigit() else 0, observedCommitSha=None)
-    context = "kind-" + KIND_CLUSTER
-    namespace = "bankai-review-" + hashlib.sha256((repo.lower() + "/" + environment).encode()).hexdigest()[:16]
+    suffix = resource_suffix(repo, pr_text, sha, run_id, environment, env.get("BUILD_URL", ""))
+    cluster = "bankai-" + suffix
+    cluster_attempted = False
+    context = "kind-" + cluster
+    namespace = "bankai-review-" + suffix
     deployment = "app"
     container = "app"
     service = "app"
@@ -117,15 +125,15 @@ def run():
         check("ci-build-binding", True)
         check("registry-manifest-digest", True)
 
-        local_image = "bankai-verification/" + hashlib.sha256(repo.lower().encode()).hexdigest()[:12] + ":" + run_id[:12]
+        local_image = "bankai-verification/" + hashlib.sha256(repo.lower().encode()).hexdigest()[:12] + ":" + suffix
         command(["skopeo", "copy", "docker://" + image, "docker-daemon:" + local_image], timeout=180)
         local_config_digest = command(["docker", "image", "inspect", "--format={{.Id}}", local_image]).strip()
         if local_config_digest != config_digest:
             raise ValueError("Downloaded image configuration does not match the verified registry manifest")
 
-        command(["kind", "delete", "cluster", "--name", KIND_CLUSTER], timeout=60)
-        command(["kind", "create", "cluster", "--name", KIND_CLUSTER, "--image", KIND_NODE_IMAGE, "--wait", "180s"], timeout=240)
-        command(["kind", "load", "docker-image", local_image, "--name", KIND_CLUSTER], timeout=180)
+        cluster_attempted = True
+        command(["kind", "create", "cluster", "--name", cluster, "--image", KIND_NODE_IMAGE, "--wait", "180s"], timeout=240)
+        command(["kind", "load", "docker-image", local_image, "--name", cluster], timeout=180)
         check("cluster-provisioned", True)
 
         kubectl("create", "namespace", namespace)
@@ -141,13 +149,13 @@ def run():
                "spec": {"type": "ClusterIP", "selector": {"app": deployment}, "ports": [{"name": "http", "port": container_port,
                    "targetPort": container_port, "protocol": "TCP"}]}}
         kubectl("apply", "-f", "-", input_text=json.dumps({"apiVersion": "v1", "kind": "List", "items": [app, svc]}))
-        kubectl("rollout", "status", "deployment/" + deployment, "--timeout=120s", timeout=130)
-        live = json.loads(kubectl("get", "deployment", deployment, "-o", "json"))
+        kubectl("--namespace", namespace, "rollout", "status", "deployment/" + deployment, "--timeout=120s", timeout=130)
+        live = json.loads(kubectl("--namespace", namespace, "get", "deployment", deployment, "-o", "json"))
         report["deploymentId"] = live["metadata"]["uid"] + "/" + str(live["metadata"]["generation"])
         if not any(c["name"] == container and c["image"] == local_image for c in live["spec"]["template"]["spec"]["containers"]):
             raise ValueError("Rollout did not select the image copied from the verified artifact")
 
-        pods = json.loads(kubectl("get", "pods", "-l", "app=" + deployment, "-o", "json"))["items"]
+        pods = json.loads(kubectl("--namespace", namespace, "get", "pods", "-l", "app=" + deployment, "-o", "json"))["items"]
         ready = bool(pods) and all(any(c["type"] == "Ready" and c["status"] == "True"
                                         for c in p["status"].get("conditions", [])) for p in pods)
         check("rollout-ready", ready)
@@ -194,7 +202,8 @@ def run():
             except subprocess.TimeoutExpired:
                 port_forward.kill()
         try:
-            command(["kind", "delete", "cluster", "--name", KIND_CLUSTER], timeout=60)
+            if cluster_attempted:
+                command(["kind", "delete", "cluster", "--name", cluster], timeout=60)
         except Exception:
             pass
         report["completedAt"] = now()

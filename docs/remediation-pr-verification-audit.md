@@ -1,0 +1,24 @@
+# Remediation PR verification audit
+
+Static review of the checkout on 2026-12-09. Severity describes the effect if the condition occurs.
+
+| Area | Failure and location | Visible effect | Severity |
+|---|---|---|---|
+| Connect | Jenkinsfile.verification requires trusted-docker and a Unix shell with Python, kind, Docker, skopeo and kubectl | Fresh controller queues indefinitely or fails at execution until someone provisions an agent | High |
+| Authorization | RepositoryCredentials.getPassword requires a reachable Bankai broker and valid enrollment | Checkout fails with repository authorization unavailable | High |
+| CSRF | Desktop main.cjs tolerates non-success crumb responses on some provisioning paths and rejects them on trigger paths | Setup can report a downstream POST failure without the crumb failure | Medium |
+| Queue and triggers | Desktop recovery includes a lastBuild lookup | A burst of builds can hide an earlier completion from that lookup | High |
+| Job layout | safe_url and PR child pattern require HTTPS and a PR-number child | Plain HTTP local controllers and alternate job naming fail verification | High |
+| Identity | Registry manifest is read as text and re-encoded for hashing | Newline conversion can reject valid bytes | Medium |
+| Deployment | Fixed kind name is deleted before and after every attempt, including invalid requests | Jobs sharing Docker can destroy each other's cluster | Critical |
+| Rollout | Objects are created in the review namespace but rollout and reads use the context default | A healthy deployment can report a timeout or failed lookup | High |
+| Verification | artifact-provenance starts false and is never updated | Even matching runtime checks produce a failed verifier exit | High |
+| Health | Strict version, ready and smoke bodies and no probe retry | Apps without the contract fail, transient errors look permanent | High |
+| Evidence | Report written by Python finally and archived from workspace | Abrupt termination can leave no artifact to reconcile | High |
+| Publication | ticket-state loads only 2000 project-wide deliveries and 1000 runs | Older evidence or the entire ticket run can disappear from readiness | High |
+| State | Verifier collapses failures to exception class, cleanup errors are swallowed | Infrastructure failures are hard to distinguish from a bad image or application | High |
+| Trust | Expected values are Jenkins parameters and CI binding checks a URL shape | Correct attribution depends on restricted job-build permission and authenticated dispatch | High |
+| Status | ticket-state uses stored head and substitutes passed when deployment configuration is disabled | A stale head or missing check can influence displayed readiness | Critical |
+| Finding coverage | Runtime probes check image identity and application responses | A green run supplies no evidence specific to the original vulnerability | High |
+
+Fork isolation, least privilege, webhook replay, cancellation, private registry access, plugin upgrades, proxy behavior, and partial GitHub/Jira publication require additional verification. No live-run evidence is recorded here.
