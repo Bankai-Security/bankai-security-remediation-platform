@@ -441,6 +441,8 @@ export interface CreatedPullRequest {
   // those apart. Always false for createPullRequest (a PR is never merged
   // the instant it's created), meaningful for lookups after a 422.
   merged: boolean;
+  /** Head branch lives outside the base repository (or its fork was deleted). Never deploy it with privileged credentials. */
+  fromFork?: boolean;
 }
 
 interface GithubPullRequestApiBody {
@@ -448,7 +450,8 @@ interface GithubPullRequestApiBody {
   html_url: string;
   state: string;
   merged?: boolean;
-  head?: { ref?: string; sha?: string };
+  head?: { ref?: string; sha?: string; repo?: { full_name?: string } | null };
+  base?: { repo?: { full_name?: string } | null };
 }
 
 function toCreatedPullRequest(body: GithubPullRequestApiBody): CreatedPullRequest {
@@ -459,6 +462,8 @@ function toCreatedPullRequest(body: GithubPullRequestApiBody): CreatedPullReques
     headRef: body.head?.ref ?? null,
     headSha: body.head?.sha ?? null,
     merged: body.merged ?? false,
+    fromFork: Boolean(body.base?.repo?.full_name)
+      && body.head?.repo?.full_name?.toLowerCase() !== body.base?.repo?.full_name?.toLowerCase(),
   };
 }
 

@@ -1,7 +1,7 @@
 import { supabaseAdmin } from "./supabase.js";
 import { getPullRequest } from "./github.js";
 import { loadGithubCreds } from "./ticketing.js";
-import { pipelineReadiness } from "./pipeline-readiness.js";
+import { deriveVerificationState, vulnerabilityRecheck } from "./remediation-verification-state.js";
 
 export async function loadPipelineTicketStates(projectId: string) {
   const {data:project,error:projectError} = await supabaseAdmin.from("projects")
@@ -16,7 +16,7 @@ export async function loadPipelineTicketStates(projectId: string) {
     })().catch(() => null) : null;
     const liveSha = pr?.headSha ?? null;
     const ticketRuns = () => supabaseAdmin.from("pipeline_runs")
-      .select("id,ticket_id,commit_sha,status,conclusion,deployment_status,verification_status,verification_report,artifact_digest,artifact_manifest_digest,verification_artifact_digest,verification_commit_sha,jenkins_build_url,html_url,verification_build_url,created_at")
+      .select("id,ticket_id,commit_sha,status,conclusion,deployment_status,verification_status,verification_report,artifact_digest,artifact_manifest_digest,verification_artifact_digest,verification_commit_sha,jenkins_build_url,html_url,verification_build_url,created_at,claimed_at,completed_at,deployment_started_at,deployment_completed_at,verification_started_at,verification_completed_at,verification_state,verification_state_deadline_at,verification_state_reason,vulnerability_recheck")
       .eq("project_id",projectId).eq("ticket_id",ticket.id);
     const [recent, revision] = await Promise.all([
       ticketRuns().order("created_at",{ascending:false}).limit(20),
@@ -34,13 +34,23 @@ export async function loadPipelineTicketStates(projectId: string) {
     const jira = evidence.find(item=>item.destination==="jira");
     const jiraRequired = Boolean(project?.jira_connected_at && ticket.jira_issue_key);
     const deploymentReady = Boolean(project?.jenkins_deployment_config?.enabled);
-    const readiness = pipelineReadiness({currentSha:liveSha,runSha:current?.commit_sha??null,
-      prOpen:pr?.state==="open",ci:current?.conclusion??null,deployment:current?.deployment_status??null,
-      verification:current?.verification_report?.verificationState === "limited" ? "limited" : current?.verification_status??null,artifactDigest:current?.artifact_digest??null,
-      observedDigest:current?.verification_artifact_digest??null,observedSha:current?.verification_commit_sha??null,
-      githubEvidence:github?.status??null,jiraRequired,jiraEvidence:jira?.status??null,
-      artifactProvenance:current?.artifact_manifest_digest??null});
-    return { ...readiness, ...(!pr && ticket.github_pr_number ? {reason:"Could not confirm the current PR revision"} : {}), commitSha:liveSha,
+    const decision = !ticket.github_pr_number
+      ? {state:"queued" as const, label:"Waiting for a remediation pull request", reason:"No remediation pull request yet", deadlineAt:null, nextAction:undefined}
+      : deriveVerificationState({now:new Date(),
+      pr:pr ? {open:pr.state === "open", headSha:liveSha, fromFork:pr.fromFork === true} : null, run:current ?? null,
+      deploymentConfigured:deploymentReady, verificationConfigured:project?.jenkins_deployment_config?.verificationEnabled === true,
+      githubEvidence:github?.status ?? null, jiraRequired, jiraEvidence:jira?.status ?? null});
+    if (current && (current.verification_state !== decision.state || current.verification_state_deadline_at !== decision.deadlineAt
+      || current.verification_state_reason !== decision.reason)) {
+      // Compare-and-set on the loaded state so concurrent readers never overwrite a newer transition.
+      let write = supabaseAdmin.from("pipeline_runs").update({verification_state:decision.state, verification_state_deadline_at:decision.deadlineAt,
+        verification_state_reason:decision.reason, verification_state_changed_at:new Date().toISOString()}).eq("id", current.id);
+      write = current.verification_state == null ? write.is("verification_state", null) : write.eq("verification_state", current.verification_state);
+      await write;
+    }
+    return { ready:decision.state === "ready", reason:decision.reason, verificationState:decision.state, verificationLabel:decision.label,
+      deadlineAt:decision.deadlineAt, nextAction:decision.nextAction ?? null,
+      vulnerabilityRecheck:current ? vulnerabilityRecheck(current.commit_sha, current.vulnerability_recheck ?? null) : "untested", commitSha:liveSha,
       deploymentConfigured:deploymentReady,
       evidence:evidence.map(item=>({destination:item.destination,status:item.status,url:item.external_url,error:item.last_error})),
       history:history.slice(0,20).map(run=>({runId:run.id,commitSha:run.commit_sha,ci:run.conclusion??run.status,

@@ -130,8 +130,10 @@ function PipelineStatus({ ticket, onCancel, onRetry, retrying = false, compact =
     {reviewHint && <span className="tickets-pipeline-review-hint">{reviewHint}</span>}
     <StatusDetails message={ticket.ciError} compact={compact} />
     {ticket.pipeline && <div className="tickets-pipeline-review-hint">
-      <strong>{ticket.pipeline.reason}</strong>
+      <strong>{ticket.pipeline.verificationLabel && ticket.pipeline.verificationLabel !== ticket.pipeline.reason ? `${ticket.pipeline.verificationLabel}: ` : ''}{ticket.pipeline.reason}</strong>
       {ticket.pipeline.commitSha && <span> · {ticket.pipeline.commitSha.slice(0,12)}</span>}
+      {ticket.pipeline.nextAction && <div>{ticket.pipeline.nextAction}</div>}
+      {ticket.pipeline.vulnerabilityRecheck && <div>Vulnerability re-check: {ticket.pipeline.vulnerabilityRecheck === 'passed' ? 'passed on this revision' : ticket.pipeline.vulnerabilityRecheck}</div>}
       {ticket.pipeline.evidence.map(item => <div key={item.destination}>
         {item.url ? <a href={item.url} target="_blank" rel="noreferrer">{item.destination} evidence: {item.status}</a> : <span>{item.destination} evidence: {item.status}</span>}
         {item.error && <span role="status"> · {item.error}</span>}
