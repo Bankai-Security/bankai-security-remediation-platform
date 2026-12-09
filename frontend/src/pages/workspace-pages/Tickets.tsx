@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { deploymentPendingText } from '../../lib/deployment-pending-text';
 import { canRetryJenkinsVerification } from '../../lib/jenkins-retry';
+import { desktopPipelineId } from '../../lib/desktop-device-id';
 import { Link } from 'react-router-dom';
 import WorkspaceBreadcrumb from '../../components/WorkspaceBreadcrumb';
 import GithubIcon from '../../components/GithubIcon';
@@ -28,13 +29,6 @@ function statusColor(status: TicketStatus) {
   if (status === 'In Progress') return { dot: 'var(--color-blue)', color: 'var(--color-blue-text)' };
   if (status === 'In Review') return { dot: 'var(--color-warning-dot)', color: 'var(--color-yellow-text)' };
   return { dot: 'var(--color-green)', color: 'var(--color-green-text)' };
-}
-
-function desktopPipelineId(): string {
-  const key = 'bankai-pipeline-device-id';
-  let id = localStorage.getItem(key);
-  if (!id) { id = crypto.randomUUID(); localStorage.setItem(key, id); }
-  return id;
 }
 
 function formatDue(dueDate: string | null): string {

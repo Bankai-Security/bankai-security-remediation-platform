@@ -40,4 +40,22 @@ describe('JenkinsPipelineAgent', () => {
     expect(deployment).not.toHaveBeenCalledWith('p1', runId, expect.objectContaining({ state: 'needs_review' }));
     view.unmount();
   });
+
+  it('keeps the same device ID across restarts so it can finish its own runs', async () => {
+    localStorage.setItem('bankai-pipeline-device-id', 'stable-device-1234');
+    vi.spyOn(api, 'getVerificationSettings').mockResolvedValue({ verification_provider: 'jenkins' } as never);
+    vi.spyOn(api, 'getGithubConnection').mockResolvedValue({ connected: true, repo: 'owner/app' } as never);
+    vi.spyOn(api, 'authorizeJenkinsRepository').mockResolvedValue({} as never);
+    vi.spyOn(api, 'getJenkinsDeploymentSettings').mockResolvedValue({ configuration: null } as never);
+    vi.spyOn(api, 'getJenkinsCheckoutSetup').mockResolvedValue({ jenkinsfileReady: true, jenkinsfileMessage: '' } as never);
+    const claim = vi.spyOn(api, 'claimJenkinsPipeline').mockResolvedValue(null as never);
+    (window as { bankaiDesktop?: unknown }).bankaiDesktop = {
+      getJenkinsConnection: () => Promise.resolve({ connected: true, url: 'http://localhost:8080' }),
+      ensureJenkinsPipeline: () => Promise.resolve({ pipeline: { url: 'http://localhost:8080/job/bankai-repository-1/' } }),
+      onJenkinsJobProgress: () => () => undefined,
+    };
+    const view = render(<JenkinsPipelineAgent projectId="p1" />);
+    await waitFor(() => expect(claim).toHaveBeenCalledWith('p1', expect.objectContaining({ deviceId: 'stable-device-1234' })));
+    view.unmount();
+  });
 });

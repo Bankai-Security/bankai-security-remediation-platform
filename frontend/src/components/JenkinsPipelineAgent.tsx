@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { authorizeJenkinsRepository, heartbeatJenkinsPipeline, getJenkinsDeploymentSettings, type JenkinsDeploymentConfiguration, claimJenkinsPipeline, finishJenkinsPipeline, getGithubConnection, getJenkinsCheckoutSetup, getVerificationSettings, reportJenkinsSetupFailure, reportJenkinsDeployment, reportJenkinsDeploymentVerification, reportJenkinsPipelineProgress, validateJenkinsPullRequest } from "../lib/api";
 import { resumedJobUrl } from "../lib/jenkins-resume";
 import { discoverRemediationJob } from "../lib/jenkins-pr-discovery";
+import { desktopPipelineId } from "../lib/desktop-device-id";
 
 function recoveryMessage(reason: unknown): string {
   const message = reason instanceof Error ? reason.message : String(reason ?? "");
@@ -20,7 +21,8 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
   useEffect(() => {
     const desktop = window.bankaiDesktop;
     if (!desktop) return;
-    const workerId = crypto.randomUUID();
+    // Stable across restarts: the backend hands a run's verification to the device holding its claim.
+    const workerId = desktopPipelineId();
     const desktopId = () => workerId;
     let leaseRunId: string | null = null;
     let stopped = false;
