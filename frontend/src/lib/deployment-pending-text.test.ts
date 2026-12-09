@@ -16,3 +16,15 @@ describe('deploymentPendingText', () => {
     expect(deploymentPendingText('running', 'ci_running')).toBe('Deployment waiting for CI');
   });
 });
+
+describe('verificationStatusLabel', () => {
+  it('says pending, not "not configured", while a deployed run waits for verification', async () => {
+    const { verificationStatusLabel } = await import('./deployment-pending-text');
+    expect(verificationStatusLabel(null, 'deployed')).toBe('pending');
+    expect(verificationStatusLabel(null, 'verifying')).toBe('pending');
+    expect(verificationStatusLabel(null, 'not_configured')).toBe('not configured');
+    expect(verificationStatusLabel(null, undefined)).toBe('not configured');
+    expect(verificationStatusLabel('passed', 'ready')).toBe('passed');
+    expect(verificationStatusLabel('needs_review', 'infra_error')).toBe('needs review');
+  });
+});
