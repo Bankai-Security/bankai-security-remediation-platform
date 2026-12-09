@@ -20,6 +20,7 @@ export function pipelineReadiness(input: ReadinessInput): {ready: boolean; reaso
   if (input.ci !== "passed") return {ready:false,reason:"CI has not passed"};
   if (!/^sha256:[a-f0-9]{64}$/.test(input.artifactProvenance ?? "")) return {ready:false,reason:"Artifact provenance has not been verified"};
   if (input.deployment !== "passed") return {ready:false,reason:"Deployment has not passed"};
+  if (input.verification === "limited") return {ready:false,reason:"Limited verification"};
   if (input.verification !== "passed") return {ready:false,reason:"Verification has not passed"};
   if (input.observedSha?.toLowerCase() !== input.runSha.toLowerCase()) return {ready:false,reason:"The deployed revision does not match"};
   if (!input.artifactDigest || !/^sha256:[a-f0-9]{64}$/.test(input.artifactDigest)

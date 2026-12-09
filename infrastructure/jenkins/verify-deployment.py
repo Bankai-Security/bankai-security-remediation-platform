@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import random
 import socket
 import subprocess
 import tempfile
@@ -51,6 +52,35 @@ def find_available_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+
+
+def fetch_probe(port, path):
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+    for attempt in range(4):
+        try:
+            with opener.open(f"http://127.0.0.1:{port}{path}", timeout=8) as response:
+                return response.read(4097).strip()
+        except urllib.error.HTTPError as error:
+            if error.code not in (502, 503) or attempt == 3:
+                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionRefusedError) as error:
+            cause = getattr(error, "reason", error)
+            if not isinstance(cause, (TimeoutError, ConnectionRefusedError)) or attempt == 3:
+                raise
+        time.sleep(random.uniform(0, min(2, 0.5 * 2**attempt)))
+
+
+def application_probe(port, path, expected):
+    try:
+        return fetch_probe(port, path) == expected, False
+    except urllib.error.HTTPError as error:
+        if error.code != 404 or path not in ("/ready", "/smoke"):
+            raise
+    fetch_probe(port, "/")
+    return True, True
 
 
 def save_report(report):
@@ -100,14 +130,6 @@ def run():
 
     def kubectl(*args, timeout=120, input_text=None):
         return command(["kubectl", "--context", context, *args], timeout=timeout, input_text=input_text)
-
-    def probe(path):
-        class NoRedirect(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, *args):
-                return None
-        url = "http://127.0.0.1:" + str(local_port) + path
-        with urllib.request.build_opener(NoRedirect).open(url, timeout=8) as response:
-            return response.read(4097)
 
     try:
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
@@ -206,11 +228,20 @@ def run():
                     time.sleep(0.2)
             if not forwarded:
                 raise ValueError("Could not open a private local port-forward to the verification Service")
-            observed_sha = probe("/version").decode().strip()
+            observed_sha = fetch_probe(local_port, "/version").decode().strip()
             report["observedCommitSha"] = observed_sha
             check("version-matches", observed_sha == sha)
-            check("health-endpoint", probe("/ready").strip() == b"ready")
-            check("smoke", probe("/smoke").strip() == b"ok")
+            missing = []
+            for name, path, expected in (("health-endpoint", "/ready", b"ready"), ("smoke", "/smoke", b"ok")):
+                passed, fallback = application_probe(local_port, path, expected)
+                if fallback:
+                    missing.append(path)
+                    check("http-root-for-" + name, passed)
+                check(name, passed and not fallback)
+            if missing and observed_sha == sha and all(item["passed"] for item in report["checks"]
+                    if item["name"] not in ({"report-complete"} | {"health-endpoint" if p == "/ready" else "smoke" for p in missing})):
+                report["verificationState"] = "limited"
+                report["missingCoverage"] = missing
     except DigestMismatch as error:
         report["failureCode"] = error.code
         report["failureSummary"] = str(error)

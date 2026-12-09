@@ -16,7 +16,7 @@ export async function loadPipelineTicketStates(projectId: string) {
     })().catch(() => null) : null;
     const liveSha = pr?.headSha ?? null;
     const ticketRuns = () => supabaseAdmin.from("pipeline_runs")
-      .select("id,ticket_id,commit_sha,status,conclusion,deployment_status,verification_status,artifact_digest,artifact_manifest_digest,verification_artifact_digest,verification_commit_sha,jenkins_build_url,html_url,verification_build_url,created_at")
+      .select("id,ticket_id,commit_sha,status,conclusion,deployment_status,verification_status,verification_report,artifact_digest,artifact_manifest_digest,verification_artifact_digest,verification_commit_sha,jenkins_build_url,html_url,verification_build_url,created_at")
       .eq("project_id",projectId).eq("ticket_id",ticket.id);
     const [recent, revision] = await Promise.all([
       ticketRuns().order("created_at",{ascending:false}).limit(20),
@@ -36,7 +36,7 @@ export async function loadPipelineTicketStates(projectId: string) {
     const deploymentReady = Boolean(project?.jenkins_deployment_config?.enabled);
     const readiness = pipelineReadiness({currentSha:liveSha,runSha:current?.commit_sha??null,
       prOpen:pr?.state==="open",ci:current?.conclusion??null,deployment:current?.deployment_status??null,
-      verification:current?.verification_status??null,artifactDigest:current?.artifact_digest??null,
+      verification:current?.verification_report?.verificationState === "limited" ? "limited" : current?.verification_status??null,artifactDigest:current?.artifact_digest??null,
       observedDigest:current?.verification_artifact_digest??null,observedSha:current?.verification_commit_sha??null,
       githubEvidence:github?.status??null,jiraRequired,jiraEvidence:jira?.status??null,
       artifactProvenance:current?.artifact_manifest_digest??null});

@@ -836,7 +836,16 @@ export async function reportJenkinsDeploymentVerification(req: Request, res: Res
     deploymentOutcome: deploymentOutcome === "failed" ? "failed" : "passed",
     deploymentCompletedAt: typeof deploymentCompletedAt === "string" ? new Date(deploymentCompletedAt).toISOString() : null,
     checks: checks.map((check: any) => ({ name: check.name.trim(), passed: check.passed, ...(typeof check.detail === "string" ? { detail: redact(check.detail).slice(0, 500) } : {}) })) };
-  const safeVerificationError = typeof verificationError === "string" ? redact(verificationError.trim()).slice(0, 500) : null;
+  const missingCoverage = [["health-endpoint", "/ready"], ["smoke", "/smoke"]].flatMap(([name, path]) =>
+    report.checks.some((check: {name:string;passed:boolean}) => check.name === name && !check.passed) &&
+    report.checks.some((check: {name:string;passed:boolean}) => check.name === "http-root-for-" + name && check.passed) ? [path!] : []);
+  const limited = missingCoverage.length > 0 && run.deployment_status === "passed" && report.deploymentOutcome === "passed"
+    && report.observedCommitSha === run.commit_sha && report.observedArtifactDigest === run.artifact_digest
+    && requiredDeploymentChecks.every(name => report.checks.some((c: {name:string}) => c.name === name))
+    && report.checks.every((c: {name:string;passed:boolean}) => c.passed ||
+      (c.name === "health-endpoint" && missingCoverage.includes("/ready")) || (c.name === "smoke" && missingCoverage.includes("/smoke")));
+  if (limited) Object.assign(report, {verificationState:"limited", missingCoverage});
+  const safeVerificationError = limited ? "Limited verification. Missing coverage: " + missingCoverage.join(", ") : typeof verificationError === "string" ? redact(verificationError.trim()).slice(0, 500) : null;
   let requestedBuildUrl: string;
   try {
     requestedBuildUrl = validateJenkinsJobUrl(req.body?.buildUrl);
@@ -851,6 +860,7 @@ export async function reportJenkinsDeploymentVerification(req: Request, res: Res
   }
   if (typeof req.body?.buildUrl !== "string" || !req.body.buildUrl.trim()) throw new HttpError(400, "A Jenkins deployment build URL is required.");
   const result = run.deployment_status === "failed" || report.deploymentOutcome === "failed" ? "failed"
+    : limited ? "needs_review"
     : state === "failed" || report.checks.some((check: any) => !check.passed) ? "failed"
     : state === "passed" && report.observedCommitSha?.toLowerCase() === run.commit_sha.toLowerCase()
     && (!run.workflow_configuration?.enabled || (!!run.artifact_digest && report.observedArtifactDigest === run.artifact_digest))
