@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   addIssueToSprint,
   buildFindingDescription,
+  createIssue,
   getTargetSprintId,
   searchIssuesInProject,
   type FindingSummary,
@@ -196,5 +197,45 @@ describe("searchIssuesInProject Repo parsing", () => {
       expect.objectContaining({ key: "TT2-7", fingerprint: "sig:src/auth.ts|CWE-79|10", repo: "anubhavgpta/js-test-repo-2" }),
       expect.objectContaining({ key: "TT2-8", fingerprint: "sig:legacy|CWE-89|1", repo: null }),
     ]);
+  });
+});
+
+describe("formatted Jira descriptions", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("writes a structured document and still reconciles the issue it created", async () => {
+    const description = buildFindingDescription(minimalFinding({
+      component: "org.apache.logging.log4j:log4j-core",
+      affectedPackages: "org.apache.logging.log4j:log4j-core",
+      fixedVersions: "2.25.4",
+      cves: "CVE-2026-34479",
+      description: "The XmlLayout fails to escape characters.",
+    }));
+    let written: unknown;
+    mockJiraFetch((path, init) => {
+      if (path === "/rest/api/3/issue") {
+        written = JSON.parse(String(init?.body)).fields.description;
+        return jsonResponse({ key: "TT2-9" });
+      }
+      return jsonResponse({ isLast: true, issues: [{ key: "TT2-9", fields: { summary: "[svc] XSS in auth", description: written } }] });
+    });
+
+    await createIssue(CREDS, { projectKey: "TT2", title: "[svc] XSS in auth", description, severity: "High", dueDate: null }).catch(() => undefined);
+    const types = JSON.stringify(written);
+    expect(types).toContain('"type":"heading"');
+    expect(types).toContain('"type":"table"');
+    expect(types).toContain('"type":"panel"');
+
+    const [issue] = await searchIssuesInProject(CREDS, "TT2");
+    expect(issue).toEqual(expect.objectContaining({
+      fingerprint: "sig:src/auth.ts|CWE-79|10",
+      repo: "anubhavgpta/js-test-repo-2",
+      severity: "High",
+      affectedPackages: "org.apache.logging.log4j:log4j-core",
+      fixedVersions: "2.25.4",
+      description: "The XmlLayout fails to escape characters.",
+    }));
   });
 });

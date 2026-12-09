@@ -1,5 +1,6 @@
 import type { Severity } from "./finding-types.js";
 import type { TicketStatus } from "./ticket-status-sync.js";
+import { adfToPlainText, findingDescriptionToAdf, markdownToAdf } from "./adf.js";
 
 export interface JiraCredentials {
   site: string;
@@ -72,23 +73,10 @@ export async function upsertPipelineEvidenceComment(creds: JiraCredentials, issu
     if (start === 900 || page.comments.length === 0) throw new JiraApiError("Jira evidence history exceeds the safe reconciliation limit.");
   }
   const response = await jiraFetch(creds, existing ? `${root}/${encodeURIComponent(existing)}` : root,
-    {method:existing ? "PUT":"POST",body:JSON.stringify({body:toADF(`${marker}\n${markdown}`)})});
+    {method:existing ? "PUT":"POST",body:JSON.stringify({body:markdownToAdf(`${marker}\n${markdown}`)})});
   if (!response.ok) throw new JiraApiError("Jira evidence could not be saved.", response.status);
   const result = await response.json() as {id:string};
   return {external_id:result.id,external_url:`${baseUrl(creds.site)}/browse/${encodeURIComponent(issueKey)}?focusedCommentId=${encodeURIComponent(result.id)}`};
-}
-
-// Jira API v3 requires the `description` field as Atlassian Document
-// Format, not plain text — this wraps each non-empty line as a paragraph.
-function toADF(text: string) {
-  return {
-    type: "doc",
-    version: 1,
-    content: text
-      .split("\n")
-      .filter((line) => line.trim().length > 0)
-      .map((line) => ({ type: "paragraph", content: [{ type: "text", text: line }] })),
-  };
 }
 
 // Default Jira Cloud priority scheme.
@@ -359,7 +347,7 @@ export async function createIssue(creds: JiraCredentials, input: CreateIssueInpu
         project: { key: input.projectKey },
         summary: limitJiraSummary(input.title),
         issuetype: { name: "Bug" },
-        description: toADF(input.description),
+        description: findingDescriptionToAdf(input.description),
         priority: { name: SEVERITY_TO_PRIORITY[input.severity] },
         ...(input.dueDate ? { duedate: input.dueDate } : {}),
       },
@@ -530,7 +518,7 @@ export async function updateIssue(creds: JiraCredentials, issueKey: string, inpu
       body: JSON.stringify({
         fields: {
           summary: limitJiraSummary(input.title),
-          description: toADF(input.description),
+          description: findingDescriptionToAdf(input.description),
           priority: { name: SEVERITY_TO_PRIORITY[input.severity] },
           duedate: input.dueDate,
         },
@@ -672,19 +660,6 @@ function parseSummary(summary: string): { service: string | null; title: string 
   if (!match) return { service: null, title: summary.trim() };
   const service = match[1]!.trim();
   return { service: service === "Unassigned" ? null : service, title: match[2]!.trim() };
-}
-
-// Best-effort ADF -> plain text, just enough to recover the "Label: value"
-// lines buildFindingDescription() writes — not a general ADF renderer.
-function adfToPlainText(node: unknown): string {
-  if (!node || typeof node !== "object") return "";
-  const n = node as { type?: string; text?: string; content?: unknown[] };
-  if (n.type === "text") return n.text ?? "";
-  if (Array.isArray(n.content)) {
-    const inner = n.content.map(adfToPlainText).join("");
-    return n.type === "paragraph" ? `${inner}\n` : inner;
-  }
-  return "";
 }
 
 // Lists every issue in the connected Jira project along with the
