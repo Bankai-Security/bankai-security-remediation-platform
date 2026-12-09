@@ -33,7 +33,8 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
     let activeDeploymentJobUrl: string | null = null;
     let deploymentConfiguration: JenkinsDeploymentConfiguration | null = null;
     const terminalReports = new Set<string>();
-    const submitVerificationReport = async (runId: string, buildUrl: string, expectedCommitSha: string, expectedEnvironment = deploymentConfiguration?.environment || "staging", deploymentOutcome: "passed" | "failed" = "passed", deploymentCompletedAt = new Date().toISOString()) => {
+    // The run's artifact digest is passed in: activeRun only lives through the CI stage.
+    const submitVerificationReport = async (runId: string, buildUrl: string, expectedCommitSha: string, expectedArtifactDigest: string | null | undefined, expectedEnvironment = deploymentConfiguration?.environment || "staging", deploymentOutcome: "passed" | "failed" = "passed", deploymentCompletedAt = new Date().toISOString()) => {
       let lastReadError: unknown;
       for (let attempt = 0; attempt < 12 && !stopped; attempt += 1) {
         try {
@@ -43,7 +44,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
           if (verification.state === "passed" && verification.report) {
             const report = verification.report;
             if (report.bankaiRunId !== runId || report.expectedCommitSha !== expectedCommitSha
-              || !activeRun?.artifactDigest || report.expectedArtifactDigest !== activeRun.artifactDigest) {
+              || !expectedArtifactDigest || report.expectedArtifactDigest !== expectedArtifactDigest) {
               throw new Error("The archived verification report does not match this run, commit, or artifact.");
             }
             const checks = report.checks ?? [];
@@ -196,7 +197,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
           if (run.deploymentStatus === "passed" && run.deploymentBuildUrl && run.deploymentJobUrl) {
             activeDeploymentRunId = run.runId;
             activeDeploymentJobUrl = run.deploymentJobUrl;
-            if (deploymentConfiguration.verificationEnabled && run.verificationStatus !== "passed") await submitVerificationReport(run.runId, run.deploymentBuildUrl, run.commitSha);
+            if (deploymentConfiguration.verificationEnabled && run.verificationStatus !== "passed") await submitVerificationReport(run.runId, run.deploymentBuildUrl, run.commitSha, run.artifactDigest);
             return;
           }
           if (run.deploymentStatus === "needs_review" && !run.deploymentBuildUrl) return;
@@ -214,7 +215,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
             const resumedDeployment = await desktop.resumeJenkinsJob(run.deploymentJobUrl, run.deploymentBuildUrl);
             if (resumedDeployment.state === "success" || resumedDeployment.state === "running") {
               if (resumedDeployment.state === "running") return;
-              if (deploymentConfiguration.verificationEnabled) await submitVerificationReport(run.runId, run.deploymentBuildUrl, run.commitSha);
+              if (deploymentConfiguration.verificationEnabled) await submitVerificationReport(run.runId, run.deploymentBuildUrl, run.commitSha, run.artifactDigest);
               else await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "passed", buildUrl: run.deploymentBuildUrl,
                 buildNumber: resumedDeployment.number, checkedOutCommitSha: resumedDeployment.commitSha,
                 observedArtifactDigest: resumedDeployment.bankaiArtifactDigest ?? undefined });
@@ -266,7 +267,7 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
 
             const deployment = await desktop.runJenkinsJob(targetDeploymentJobUrl, values, run.runId);
               if (deployment.state === "success" && deployment.buildUrl) {
-                if (deploymentConfiguration?.verificationEnabled) await submitVerificationReport(run.runId, deployment.buildUrl, run.commitSha, environment);
+                if (deploymentConfiguration?.verificationEnabled) await submitVerificationReport(run.runId, deployment.buildUrl, run.commitSha, run.artifactDigest, environment);
                 else await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "passed", buildUrl: deployment.buildUrl,
                   buildNumber: deployment.number, checkedOutCommitSha: deployment.commitSha,
                   observedArtifactDigest: deployment.bankaiArtifactDigest ?? undefined, targetUrl: deployment.targetUrl });
