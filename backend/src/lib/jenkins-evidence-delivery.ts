@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { supabaseAdmin } from "./supabase.js";
 import { loadGithubCreds, loadJiraCreds } from "./ticketing.js";
-import { issueRepositoryAppToken } from "./github-app-token.js";
-import { getPullRequest } from "./github.js";
+import { issueRepositoryAppCredentials, issueRepositoryAppToken } from "./github-app-token.js";
+import { getPullRequest, upsertJenkinsEvidenceComment } from "./github.js";
 import { upsertPipelineEvidenceComment } from "./jira.js";
 import { logger } from "./logger.js";
 
@@ -54,6 +54,12 @@ async function githubCheck(projectId: string, runId: string, payload: z.infer<ty
     output:{title:current ? "Remediation verification" : "Superseded remediation revision",summary:payload.markdown}};
   const result = z.object({id:z.number(),html_url:z.string()}).parse(await request(existing ? `/check-runs/${existing.id}` : "/check-runs",
     {method:existing ? "PATCH":"POST",body:JSON.stringify(body)}));
+  // Checks sit in the merge box; the comment puts the same evidence in the PR conversation where reviewers read.
+  // One comment per PR, updated in place, and only for the revision the PR currently points at.
+  if (current) {
+    const commenter = await issueRepositoryAppCredentials(github.creds, undefined, payload.pr);
+    await upsertJenkinsEvidenceComment(commenter.creds, payload.pr, payload.markdown, commenter.authorLogin);
+  }
   return {external_id:String(result.id),external_url:result.html_url};
 }
 

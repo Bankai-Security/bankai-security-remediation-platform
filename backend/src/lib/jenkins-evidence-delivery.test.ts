@@ -1,10 +1,10 @@
-import { beforeEach,expect,it,vi } from "vitest";
-const mocks=vi.hoisted(()=>({rpc:vi.fn(),from:vi.fn(),github:vi.fn(),jira:vi.fn(),issue:vi.fn(),comment:vi.fn(),pr:vi.fn(),token:vi.fn()}));
+import { afterEach,beforeEach,expect,it,vi } from "vitest";
+const mocks=vi.hoisted(()=>({rpc:vi.fn(),from:vi.fn(),github:vi.fn(),jira:vi.fn(),issue:vi.fn(),comment:vi.fn(),pr:vi.fn(),token:vi.fn(),appCreds:vi.fn()}));
 vi.mock('./supabase.js',()=>({supabaseAdmin:{rpc:mocks.rpc,from:mocks.from}}));
 vi.mock('./ticketing.js',()=>({loadGithubCreds:mocks.github,loadJiraCreds:mocks.jira}));
 vi.mock('./jira.js',()=>({upsertPipelineEvidenceComment:mocks.issue}));
 vi.mock('./github.js',()=>({getPullRequest:mocks.pr,upsertJenkinsEvidenceComment:mocks.comment}));
-vi.mock('./github-app-token.js',()=>({issueRepositoryAppToken:mocks.token}));
+vi.mock('./github-app-token.js',()=>({issueRepositoryAppToken:mocks.token,issueRepositoryAppCredentials:mocks.appCreds}));
 vi.mock('./logger.js',()=>({logger:{warn:vi.fn()}}));
 import { deliverNextPipelineEvidence } from './jenkins-evidence-delivery.js';
 const payload={ticketId:'11111111-1111-4111-8111-111111111111',pr:1,sha:'a'.repeat(40),markdown:'Evidence',conclusion:'success',issueKey:'TEST-1'};
@@ -36,4 +36,28 @@ it('does no provider work when another worker owns all deliveries',async()=>{
   expect(await deliverNextPipelineEvidence()).toBe(false);
   expect(mocks.from).not.toHaveBeenCalled();
   expect(mocks.jira).not.toHaveBeenCalled();
+});
+
+function githubDelivery(headSha:string){
+  mocks.rpc.mockResolvedValue({data:[{id:'delivery',run_id:'run',project_id:'project',destination:'github',payload,payload_hash:'hash',lease_token:'lease',attempts:0}],error:null});
+  mocks.github.mockResolvedValue({creds:{repo:'o/r',token:'oauth'}});
+  mocks.token.mockResolvedValue({repository:{full_name:'o/r'},token:'checks-token'});
+  mocks.appCreds.mockResolvedValue({creds:{repo:'o/r',token:'issues-token'},authorLogin:'bankai[bot]'});
+  mocks.pr.mockResolvedValue({state:'open',headSha});
+  mocks.comment.mockResolvedValue('https://github.com/o/r/pull/1#issuecomment-9');
+  vi.stubGlobal('fetch',vi.fn(async(_url:string,init?:RequestInit)=>new Response(JSON.stringify(
+    init?.method==='POST'?{id:5,html_url:'https://github.com/o/r/runs/5'}:{check_runs:[]}),{status:200})));
+}
+afterEach(()=>vi.unstubAllGlobals());
+it('posts the evidence as a pull request comment alongside the check',async()=>{
+  githubDelivery('a'.repeat(40));
+  await deliverNextPipelineEvidence();
+  expect(mocks.comment).toHaveBeenCalledWith({repo:'o/r',token:'issues-token'},1,'Evidence','bankai[bot]');
+  expect(updates[0]).toMatchObject({status:'published',external_id:'5'});
+});
+it('leaves the pull request comment alone for a superseded revision',async()=>{
+  githubDelivery('b'.repeat(40));
+  await deliverNextPipelineEvidence();
+  expect(mocks.comment).not.toHaveBeenCalled();
+  expect(updates[0]).toMatchObject({status:'published'});
 });
