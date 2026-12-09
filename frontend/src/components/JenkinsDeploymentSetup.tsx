@@ -123,7 +123,7 @@ export default function JenkinsDeploymentSetup({ projectId }: { projectId: strin
         <span>Serve HTTP on this port. <code>/version</code> must return the full commit SHA, <code>/ready</code> must return <code>ready</code>, and <code>/smoke</code> must return <code>ok</code>.</span>
         <span>On Bankai-managed Jenkins, Bankai automatically starts a single-use trusted Docker worker when the run is queued. That worker creates the temporary Kubernetes cluster and is removed after verification; users do not install Kubernetes or add Jenkins nodes.</span>
         {localController
-          ? <span role="alert">This project is connected to local Jenkins. It has no automatically provisioned trusted worker, so verification will queue until a trusted-docker cloud is configured. Bankai will not run it on the controller. Connect to Bankai-managed Jenkins to have workers provisioned automatically.</span>
+          ? <span>This project is connected to local Jenkins. When you connect, Bankai Desktop starts the verification agent and the CI agent in Docker on this computer, so keep Docker running. Bankai will not run verification on the Jenkins controller.</span>
           : <span>Self-hosted Jenkins must provide a trusted-docker cloud capable of provisioning isolated workers. Bankai will not run this verification on the Jenkins controller or its built-in node.</span>}
       </div>
       {executor && <p className="jenkins-deployment-executor">Managed executor <code>{executor}</code></p>}
