@@ -29,3 +29,4 @@ Fork isolation, least privilege, webhook replay, cancellation, private registry 
 |---|---|---|
 | 0 Docker engine | Fixed on this host | Docker version failed on the missing Desktop Linux pipe before startup. After docker desktop start, docker --context default version reported Docker Desktop 4.80.0, Engine 29.6.1, linux/amd64. |
 | 1 Artifact provenance | Fixed but unverified live | test_matching_manifest_exits_zero and test_digest_mismatches_fail_closed exercised the Python entry point with simulated tools. Registry hashing now uses raw bytes. Item 0 commit 9e21f6b. |
+| 2 Status | Fixed but unverified live | rechecks the PR at each readiness decision exercised open, changed, closed and unreachable results. Both readiness paths use pipelineReadiness. Item 1 commit ce1f743. |

@@ -64,10 +64,10 @@ export async function listTickets(req: Request, res: Response): Promise<void> {
   const tickets = data as TicketRow[];
   const pipelineState = await loadPipelineTicketStates(req.project!.id);
 
-  res.status(200).json({ tickets: tickets.map((ticket) => ({
+  res.status(200).json({ tickets: await Promise.all(tickets.map(async (ticket) => ({
     ...toPublicTicket(ticket),
-    pipeline: pipelineState(ticket),
-  })) });
+    pipeline: await pipelineState(ticket),
+  }))) });
 }
 
 export async function createTickets(req: Request, res: Response): Promise<void> {

@@ -1,0 +1,44 @@
+import { expect, it, vi } from "vitest";
+import { loadPipelineTicketStates } from "./pipeline-ticket-state.js";
+
+const db = vi.hoisted(() => vi.fn());
+const readPr = vi.hoisted(() => vi.fn());
+vi.mock("./supabase.js", () => ({supabaseAdmin:{from:db}}));
+vi.mock("./github.js", () => ({getPullRequest:readPr}));
+vi.mock("./ticketing.js", () => ({loadGithubCreds:async () => ({creds:{}})}));
+
+const sha = "a".repeat(40);
+const digest = "sha256:" + "b".repeat(64);
+const ticket = {id:"ticket",github_pr_number:3,github_pr_state:"open",github_fix_commit_sha:sha,jira_issue_key:null};
+function seed(unrelated = 0) {
+  const row = {id:"run",project_id:"project",ticket_id:"ticket",commit_sha:sha,conclusion:"passed",
+    deployment_status:"passed",verification_status:"passed",artifact_digest:digest,artifact_manifest_digest:digest,
+    verification_commit_sha:sha,verification_artifact_digest:digest};
+  const receipt = {project_id:"project",run_id:"run",destination:"github",status:"published"};
+  const tables: Record<string, Record<string, unknown>[]> = {
+    projects:[{id:"project",jenkins_deployment_config:{enabled:false}}],
+    pipeline_runs:[row], pipeline_evidence_deliveries:[
+      ...Array.from({length:unrelated}, (_,i)=>({...receipt,run_id:String(i)})), receipt],
+  };
+  db.mockImplementation((name:string) => {
+    let rows = tables[name] ?? [];
+    const query = {select:()=>query,order:()=>query,
+      eq:(key:string,value:unknown)=>{rows=rows.filter(r=>r[key]===value);return query;},
+      limit:(n:number)=>{rows=rows.slice(0,n);return query;},
+      single:async()=>({data:rows[0]}),maybeSingle:async()=>({data:rows[0]??null}),
+      then:(resolve:(value:unknown)=>void)=>resolve({data:rows})};
+    return query;
+  });
+}
+it("rechecks the PR at each readiness decision", async () => {
+  seed();
+  const decide = await loadPipelineTicketStates("project");
+  readPr.mockResolvedValue({headSha:sha,state:"open"});
+  expect((await decide(ticket)).ready).toBe(true);
+  readPr.mockResolvedValue({headSha:"c".repeat(40),state:"open"});
+  expect((await decide(ticket)).ready).toBe(false);
+  readPr.mockResolvedValue({headSha:sha,state:"closed"});
+  expect((await decide(ticket)).ready).toBe(false);
+  readPr.mockRejectedValue(new Error("offline"));
+  expect((await decide(ticket)).ready).toBe(false);
+});
