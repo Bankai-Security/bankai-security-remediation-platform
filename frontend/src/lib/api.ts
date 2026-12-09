@@ -570,7 +570,7 @@ export function reassignFindingService(projectId: string, findingId: string, ser
 // ---------------------------------------------------------------------
 
 export interface Ticket {
-  pipeline?: {ready:boolean;reason:string;commitSha:string|null;deploymentConfigured:boolean;
+  pipeline?: {ready:boolean;reason:string;commitSha:string|null;deploymentConfigured:boolean;ciRebuildable?:boolean;
     verificationState?:string;verificationLabel?:string;deadlineAt?:string|null;nextAction?:string|null;
     vulnerabilityRecheck?:'passed'|'failed'|'pending'|'untested';
     evidence:Array<{destination:string;status:string;url:string|null;error:string|null}>;

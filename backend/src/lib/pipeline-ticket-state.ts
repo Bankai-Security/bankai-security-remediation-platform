@@ -1,7 +1,7 @@
 import { supabaseAdmin } from "./supabase.js";
 import { getPullRequest } from "./github.js";
 import { loadGithubCreds } from "./ticketing.js";
-import { deriveVerificationState, vulnerabilityRecheck } from "./remediation-verification-state.js";
+import { canRebuildWithoutImage, deriveVerificationState, vulnerabilityRecheck } from "./remediation-verification-state.js";
 
 export async function loadPipelineTicketStates(projectId: string) {
   const {data:project,error:projectError} = await supabaseAdmin.from("projects")
@@ -52,6 +52,8 @@ export async function loadPipelineTicketStates(projectId: string) {
       deadlineAt:decision.deadlineAt, nextAction:decision.nextAction ?? null,
       vulnerabilityRecheck:current ? vulnerabilityRecheck(current.commit_sha, current.vulnerability_recheck ?? null) : "untested", commitSha:liveSha,
       deploymentConfigured:deploymentReady,
+      // Only meaningful while the ticket shows CI passed; the card combines it with ci_status.
+      ciRebuildable:canRebuildWithoutImage(deploymentReady, "passed", current ?? null),
       evidence:evidence.map(item=>({destination:item.destination,status:item.status,url:item.external_url,error:item.last_error})),
       history:history.slice(0,20).map(run=>({runId:run.id,commitSha:run.commit_sha,ci:run.conclusion??run.status,
         deployment:run.deployment_status,verification:run.verification_status,artifactDigest:run.artifact_digest,

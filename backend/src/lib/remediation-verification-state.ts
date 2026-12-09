@@ -50,6 +50,20 @@ function result(state: VerificationState, reason: string, extra: Partial<StateRe
   return {state, label:LABELS[state], reason, terminal:true, deadlineAt:null, ...extra};
 }
 
+type ImageFields = Pick<StateRun, "automation_version" | "artifact_digest" | "artifact_manifest_digest" | "artifact_uri">;
+
+/** Bankai Desktop only deploys runs that recorded artifact provenance (see claim_jenkins_followup). */
+export function lacksDeployableImage(run: ImageFields): boolean {
+  return run.automation_version !== 1 || !run.artifact_digest || !run.artifact_manifest_digest || !run.artifact_uri;
+}
+
+/** A passing run with no image can never be deployed, so its CI may be rebuilt even though deployment is enabled. */
+export function canRebuildWithoutImage(deploymentEnabled: boolean, ciStatus: string | null,
+  run: (ImageFields & Pick<StateRun, "status" | "conclusion" | "deployment_status">) | null): boolean {
+  return deploymentEnabled && ciStatus === "passed" && !!run && run.status === "completed" && run.conclusion === "passed"
+    && run.deployment_status == null && lacksDeployableImage(run);
+}
+
 export function deriveVerificationState(input: StateInput): StateResult {
   const {pr, run, now} = input;
   if (!pr) return result("infra_error", "Could not confirm the current PR revision", {nextAction:"Check the GitHub connection for this project."});
@@ -85,9 +99,9 @@ export function deriveVerificationState(input: StateInput): StateResult {
     case null:
       if (!input.deploymentConfigured) return result("not_configured", "Deployment verification is not configured", {nextAction:"Finish Jenkins deployment setup for this project."});
       // Bankai Desktop only claims runs whose CI recorded artifact provenance (claim_jenkins_followup); say so instead of waiting forever.
-      if (run.automation_version !== 1 || !run.artifact_digest || !run.artifact_manifest_digest || !run.artifact_uri)
+      if (lacksDeployableImage(run))
         return result("not_configured", "This CI run recorded no built image, so Bankai cannot deploy it",
-          {nextAction:"Push a new commit to the pull request so CI builds an image Bankai can deploy."});
+          {nextAction:"Retry CI to build an image. The repository needs a Dockerfile, and its Jenkinsfile needs Bankai's image publish stage."});
       return timed("ci_passed", run.completed_at, "CI passed. Waiting for deployment");
     case "running": return timed("deploying", run.deployment_started_at, "Deploying");
     case "passed": break;

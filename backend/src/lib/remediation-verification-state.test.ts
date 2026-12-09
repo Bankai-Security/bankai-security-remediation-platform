@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deriveVerificationState, vulnerabilityRecheck, type StateInput, type StateRun } from "./remediation-verification-state.js";
+import { canRebuildWithoutImage, deriveVerificationState, vulnerabilityRecheck, type StateInput, type StateRun } from "./remediation-verification-state.js";
 
 const sha = "a".repeat(40);
 const digest = "sha256:" + "b".repeat(64);
@@ -43,7 +43,7 @@ describe("deriveVerificationState", () => {
       const result = state({now:new Date(at(0))}, {...pending,...missing});
       expect(result, JSON.stringify(missing)).toMatchObject({state:"not_configured",terminal:true,deadlineAt:null});
       expect(result.reason).toContain("no built image");
-      expect(result.nextAction).toContain("new commit");
+      expect(result.nextAction).toContain("Retry CI");
     }
     expect(state({now:new Date(at(0))}, pending).state).toBe("ci_passed");
   });
@@ -103,5 +103,21 @@ describe("vulnerabilityRecheck", () => {
     expect(vulnerabilityRecheck(sha, {status:"passed",commitSha:"c".repeat(40),findingId:"f1"})).toBe("untested");
     expect(vulnerabilityRecheck(sha, {status:"passed",commitSha:sha})).toBe("untested");
     expect(vulnerabilityRecheck(sha, {status:"failed",commitSha:sha,findingId:"f1"})).toBe("failed");
+  });
+});
+
+describe("canRebuildWithoutImage", () => {
+  const passedNoImage = {...verifiedRun, deployment_status:null, verification_status:null, artifact_digest:null};
+  it("allows a CI rebuild only for a passing, undeployed run that recorded no image", () => {
+    expect(canRebuildWithoutImage(true, "passed", passedNoImage)).toBe(true);
+    expect(canRebuildWithoutImage(true, "passed", {...passedNoImage, artifact_digest:digest, automation_version:0})).toBe(true);
+  });
+  it("refuses everything else", () => {
+    expect(canRebuildWithoutImage(false, "passed", passedNoImage)).toBe(false);
+    expect(canRebuildWithoutImage(true, "failed", passedNoImage)).toBe(false);
+    expect(canRebuildWithoutImage(true, "passed", null)).toBe(false);
+    expect(canRebuildWithoutImage(true, "passed", {...passedNoImage, conclusion:"failed"})).toBe(false);
+    expect(canRebuildWithoutImage(true, "passed", {...passedNoImage, deployment_status:"running"})).toBe(false);
+    expect(canRebuildWithoutImage(true, "passed", {...passedNoImage, artifact_digest:digest})).toBe(false);
   });
 });

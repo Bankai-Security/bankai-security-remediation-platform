@@ -9,6 +9,7 @@ import { enqueueJenkinsRetry } from "../lib/queue.js";
 import { publishJenkinsEvidence } from "../lib/jenkins-evidence.js";
 import { getBranchHeadSha, getPullRequest, GithubApiError } from "../lib/github.js";
 import { loadGithubCreds } from "../lib/ticketing.js";
+import { canRebuildWithoutImage } from "../lib/remediation-verification-state.js";
 
 const MAX_RETRIES = 2;
 const JENKINS_RUN_STALE_MS = 2 * 60_000;
@@ -942,9 +943,7 @@ export async function retryJenkinsVerification(req: Request, res: Response): Pro
   if (verification?.verification_provider !== "jenkins") {
     throw new HttpError(409, "Manual verification retries are available only when Jenkins is the selected provider.");
   }
-  if (verification.jenkins_deployment_config?.enabled) {
-    throw new HttpError(409, "Retry this configured artifact pipeline from the Deployment stage.");
-  }
+  const deploymentConfig = verification.jenkins_deployment_config;
   const ticketId = Array.isArray(req.params.ticketId) ? req.params.ticketId[0] : req.params.ticketId;
   if (!ticketId) throw new HttpError(400, "A ticket ID is required.");
 
@@ -953,7 +952,19 @@ export async function retryJenkinsVerification(req: Request, res: Response): Pro
     .eq("id", ticketId).eq("project_id", req.project!.id).maybeSingle();
   if (ticketError) throw new HttpError(500, "Could not load the remediation pull request.");
   if (!ticket) throw new HttpError(404, "Ticket not found.");
-  if (ticket.ci_status !== "needs_review" && ticket.ci_status !== "failed") throw new HttpError(409, "Only a failed Jenkins verification can be retried.");
+  const { data: currentRun, error: currentRunError } = ticket.github_fix_commit_sha ? await supabaseAdmin.from("pipeline_runs")
+    .select("status,conclusion,deployment_status,automation_version,artifact_digest,artifact_manifest_digest,artifact_uri")
+    .eq("ticket_id", ticketId).eq("project_id", req.project!.id).eq("commit_sha", ticket.github_fix_commit_sha).maybeSingle() : {data:null,error:null};
+  if (currentRunError) throw new HttpError(500, "Could not load the Jenkins run for retry.");
+  // A passing run that recorded no image can never be deployed, so its CI is rebuilt to produce one.
+  const rebuild = canRebuildWithoutImage(deploymentConfig?.enabled === true, ticket.ci_status, currentRun);
+  if (deploymentConfig?.enabled && !rebuild && ticket.ci_status === "passed") {
+    throw new HttpError(409, "Retry this configured artifact pipeline from the Deployment stage.");
+  }
+  if (!rebuild && ticket.ci_status !== "needs_review" && ticket.ci_status !== "failed") throw new HttpError(409, "Only a failed Jenkins verification can be retried.");
+  // Every requeued run follows the current deployment settings, as webhook-created runs do.
+  const runConfiguration = {automation_version: deploymentConfig?.enabled ? 1 : 0, workflow_configuration: deploymentConfig ?? null};
+  const clearedImage = {artifact_digest: null, artifact_manifest_digest: null, artifact_uri: null};
   if (ticket.github_pr_state !== "open" || !ticket.github_pr_number) throw new HttpError(409, "The remediation pull request must still be open to retry verification.");
 
   const { data: active, error: activeError } = await supabaseAdmin.from("pipeline_runs").select("id")
@@ -1009,13 +1020,13 @@ export async function retryJenkinsVerification(req: Request, res: Response): Pro
       jenkins_job_url: null, html_url: resumeRecordedBuild ? run!.jenkins_build_url : null,
       jenkins_build_url: resumeRecordedBuild ? run!.jenkins_build_url : null,
       jenkins_build_number: resumeRecordedBuild ? run!.jenkins_build_number : null,
-      failure_summary: null, updated_at: now, manual_retry_requested: !resumeRecordedBuild,
+      failure_summary: null, updated_at: now, manual_retry_requested: !resumeRecordedBuild, ...runConfiguration, ...clearedImage,
     }).eq("id", run!.id).in("status", ["needs_review", "completed"]).select("id").maybeSingle();
     if (queueError) throw new HttpError(500, "Could not queue the Jenkins verification retry.");
     if (!queued) throw new HttpError(409, "This Jenkins run changed before the retry could be queued.");
     const { error: updateTicketError } = await supabaseAdmin.from("tickets").update({ ci_status: "queued", ci_error: null,
       ci_run_url: resumeRecordedBuild ? run!.jenkins_build_url : null })
-      .eq("id", ticketId).eq("project_id", req.project!.id).eq("github_fix_commit_sha", ticket.github_fix_commit_sha).in("ci_status", ["needs_review", "failed"]);
+      .eq("id", ticketId).eq("project_id", req.project!.id).eq("github_fix_commit_sha", ticket.github_fix_commit_sha).in("ci_status", rebuild ? ["passed"] : ["needs_review", "failed"]);
     if (updateTicketError) throw new HttpError(500, "The Jenkins retry was queued, but the ticket status could not be updated.");
   } else {
     // The PR advanced after Bankai recorded the original fix. Validate the
@@ -1025,7 +1036,7 @@ export async function retryJenkinsVerification(req: Request, res: Response): Pro
     const { error: queueError } = await supabaseAdmin.from("pipeline_runs").upsert({
       ticket_id: ticketId, project_id: req.project!.id, workflow_file: "Jenkinsfile", head_branch: ticket.github_branch_name,
       commit_sha: headSha, pull_request_number: ticket.github_pr_number, retry_count: 0, status: "queued", updated_at: now,
-      manual_retry_requested: true,
+      manual_retry_requested: true, ...runConfiguration,
     }, { onConflict: "ticket_id,commit_sha", ignoreDuplicates: true });
     if (queueError) throw new HttpError(500, "Could not queue Jenkins verification for the latest pull request commit.");
     const { data: latestRun, error: latestRunError } = await supabaseAdmin.from("pipeline_runs").select("id,status")
@@ -1036,7 +1047,7 @@ export async function retryJenkinsVerification(req: Request, res: Response): Pro
       const { data: requeued, error: requeueError } = await supabaseAdmin.from("pipeline_runs").update({
         status: "queued", conclusion: null, claimed_by: null, claimed_at: null, started_at: null, completed_at: null,
         jenkins_job_url: null, html_url: null, jenkins_build_url: null, jenkins_build_number: null, failure_summary: null,
-        manual_retry_requested: true, updated_at: now,
+        manual_retry_requested: true, updated_at: now, ...runConfiguration, ...clearedImage,
       }).eq("id", latestRun.id).in("status", ["needs_review", "completed", "cancelled"]).select("id").maybeSingle();
       if (requeueError) throw new HttpError(500, "Could not requeue Jenkins verification for the latest pull request commit.");
       if (!requeued) throw new HttpError(409, "The Jenkins run changed before it could be retried.");
@@ -1048,7 +1059,7 @@ export async function retryJenkinsVerification(req: Request, res: Response): Pro
       ? updateTicketQuery.eq("github_fix_commit_sha", ticket.github_fix_commit_sha)
       : updateTicketQuery.is("github_fix_commit_sha", null);
     const { data: updatedTicket, error: updateError } = await updateTicketQuery
-      .in("ci_status", ["needs_review", "failed"]).select("id").maybeSingle();
+      .in("ci_status", rebuild ? ["passed"] : ["needs_review", "failed"]).select("id").maybeSingle();
     if (updateError) throw new HttpError(500, "The Jenkins run was queued, but the ticket status could not be updated.");
     if (!updatedTicket) throw new HttpError(409, "The ticket changed before the latest pull request commit could be queued. Refresh and retry.");
     if (ticket.github_fix_commit_sha) {

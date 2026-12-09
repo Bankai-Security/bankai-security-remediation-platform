@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { deploymentPendingText } from '../../lib/deployment-pending-text';
+import { canRetryJenkinsVerification } from '../../lib/jenkins-retry';
 import { Link } from 'react-router-dom';
 import WorkspaceBreadcrumb from '../../components/WorkspaceBreadcrumb';
 import GithubIcon from '../../components/GithubIcon';
@@ -93,10 +94,6 @@ function BranchIcon({ size }: { size: number }) {
       <path d="M18 18v-2a4 4 0 0 0-4-4H10a4 4 0 0 1-4-4V6" />
     </svg>
   );
-}
-
-function canRetryJenkinsVerification(ticket: Ticket): boolean {
-  return ['failed', 'needs_review'].includes(ticket.ciStatus ?? '') && ticket.githubPrState === 'open';
 }
 
 function StatusDetails({ message, compact = false }: { message: string | null | undefined; compact?: boolean }) {
