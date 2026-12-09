@@ -65,11 +65,12 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
-def command(args, *, timeout=120, input_text=None, raw=False):
+def command(args, *, timeout=120, input_text=None, raw=False, env=None):
+    extra = {"env": env} if env is not None else {}
     if raw:
-        return subprocess.check_output(args, timeout=timeout, stderr=subprocess.PIPE)
+        return subprocess.check_output(args, timeout=timeout, stderr=subprocess.PIPE, **extra)
     return subprocess.check_output(args, timeout=timeout, input=input_text, text=True,
-                                   stderr=subprocess.STDOUT)
+                                   stderr=subprocess.STDOUT, **extra)
 
 
 def infra(code, action, args, *, timeout=120, attempts=3, raw=False, before_retry=None):
@@ -215,8 +216,20 @@ def run():
         entry.update(passed=bool(passed), observedAt=now())
         save_report(report)
 
-    def kubectl(*args, timeout=120, input_text=None):
-        return command(["kubectl", "--context", context, *args], timeout=timeout, input_text=input_text)
+    # Registry traffic may need the corporate proxy; the local review cluster never does.
+    bypass = [item for item in (env.get("NO_PROXY") or env.get("no_proxy") or "").split(",") if item]
+    bypass += [cluster + "-control-plane", "127.0.0.1", "localhost"]
+    kube_env = {**env, "NO_PROXY": ",".join(bypass), "no_proxy": ",".join(bypass)}
+
+    def kubectl(*args, timeout=120, input_text=None, raw_errors=False):
+        try:
+            return command(["kubectl", "--context", context, *args], timeout=timeout, input_text=input_text, env=kube_env)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            if raw_errors:
+                raise
+            raise InfraError("cluster_unreachable", f"kubectl {args[0] if args[0] != '--namespace' else args[2]} failed: "
+                             + redact(getattr(error, "output", None) or error),
+                             "Check that the verification agent can reach its local kind cluster without a proxy.") from None
 
     def classify(failure_class, code, summary, action):
         if "failureCode" not in report:
@@ -318,7 +331,7 @@ def run():
                    "targetPort": container_port, "protocol": "TCP"}]}}
         kubectl("apply", "-f", "-", input_text=json.dumps({"apiVersion": "v1", "kind": "List", "items": [app, svc]}))
         try:
-            kubectl("--namespace", namespace, "rollout", "status", "deployment/" + deployment, "--timeout=120s", timeout=130)
+            kubectl("--namespace", namespace, "rollout", "status", "deployment/" + deployment, "--timeout=120s", timeout=130, raw_errors=True)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
             raise CodeFailure("rollout_failed", "The deployment did not become ready within 120 seconds: "
                               + redact(getattr(error, "output", "") or "")) from None
@@ -373,7 +386,7 @@ def run():
                 forward_state["port"] = find_available_port()
                 port_forward = subprocess.Popen(["kubectl", "--context", context, "--namespace", namespace, "port-forward",
                     "service/" + service, str(forward_state["port"]) + ":" + str(container_port), "--address=127.0.0.1"],
-                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
+                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True, env=kube_env)
                 for _ in range(100):
                     if port_forward.poll() is not None:
                         break

@@ -1,0 +1,20 @@
+jenkins:
+  numExecutors: 0          # never run verification on the controller
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: admin
+          password: ${LIVE_JENKINS_ADMIN_PASSWORD}
+  authorizationStrategy: loggedInUsersCanDoAnything
+  nodes:
+    - permanent:
+        name: trusted-docker-1
+        labelString: trusted-docker
+        mode: EXCLUSIVE        # only jobs that ask for trusted-docker run here
+        remoteFS: /home/jenkins/agent
+        launcher: inbound
+  slaveAgentPort: 50000
+unclassified:
+  location:
+    url: http://localhost:8080/

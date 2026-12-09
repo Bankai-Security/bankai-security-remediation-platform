@@ -93,6 +93,29 @@ class PortForward(VerifierProvenance):
         self.assertEqual((report["failureClass"], report["failureCode"]), ("infrastructure", "port_forward_failed"))
 
 
+class CorporateProxy(VerifierProvenance):
+    def test_cluster_traffic_bypasses_the_proxy(self):
+        envs = []
+        def hook(args, options):
+            if args[0] == "kubectl":
+                envs.append(options.get("env") or {})
+        code, report = self.execute(hook=hook, extra_env={"HTTPS_PROXY": "http://proxy:3128", "NO_PROXY": "jenkins"})
+        self.assertEqual(code, 0, report)
+        self.assertTrue(envs)
+        for env in envs:
+            entries = env["NO_PROXY"].split(",")
+            self.assertIn("jenkins", entries)
+            self.assertTrue(any(e.endswith("-control-plane") for e in entries))
+            self.assertEqual(env["NO_PROXY"], env["no_proxy"])
+
+    def test_unreachable_cluster_is_infrastructure(self):
+        def hook(args, options):
+            if args[0] == "kubectl" and "namespace" in args:
+                fail(args)
+        code, report = self.execute(hook=hook)
+        self.assertEqual((report["failureClass"], report["failureCode"]), ("infrastructure", "cluster_unreachable"))
+
+
 class ContainerAgent(VerifierProvenance):
     def test_containerized_agent_joins_the_kind_network_and_uses_internal_kubeconfig(self):
         calls = []
