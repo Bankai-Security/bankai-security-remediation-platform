@@ -1,4 +1,4 @@
-const {readCrumbs} = require('./jenkins-preflight.cjs');
+const {readCrumbs, withCrumbs} = require('./jenkins-preflight.cjs');
 const { pipelineConfigXml, pipelineUrl, repositoryName } = require('./jenkins-multibranch.cjs');
 const { createHash } = require('node:crypto');
 
@@ -191,6 +191,8 @@ async function ensureBankaiCredentialsPlugin(credentials, fetchJenkins, getPlugi
 async function ensureManagedRepository(credentials, input, fetchJenkins, getPlugin) {
   validateEnrollment(input);
   await ensureBankaiCredentialsPlugin(credentials, fetchJenkins, getPlugin);
+  // Read the crumb after any plugin restart so it belongs to the running controller.
+  fetchJenkins = withCrumbs(credentials, fetchJenkins);
   const plugins = await pluginInventory(credentials, fetchJenkins);
   const installed = new Set(plugins.filter(p => p.active).map(p => p.shortName));
   const missing = ['github-branch-source','workflow-multibranch','cloudbees-folder'].filter(p => !installed.has(p));

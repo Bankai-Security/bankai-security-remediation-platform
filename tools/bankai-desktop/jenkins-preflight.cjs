@@ -11,6 +11,16 @@ async function readCrumbs(credentials, request) {
   }
 }
 
+/** Wrap a Jenkins fetch so every POST carries a crumb and a crumb failure is reported as one. */
+function withCrumbs(credentials, request) {
+  let crumbs;
+  return async (target, url, options = {}) => {
+    if ((options.method || 'GET').toUpperCase() !== 'POST') return request(target, url, options);
+    crumbs ??= readCrumbs(credentials, request);
+    return request(target, url, {...options, headers:{...(await crumbs), ...(options.headers || {})}});
+  };
+}
+
 async function controllerPreflight(credentials, request) {
   async function read(path) {
     const response = await request(credentials, credentials.url.replace(/\/$/, '') + '/' + path);
@@ -26,10 +36,12 @@ async function controllerPreflight(credentials, request) {
         !plugins.some(p => p.active && p.shortName === id));
       return missing.length ? missing.map(id=>'Install or enable ' + id + '.').join('\n') : true;
     }],
-    ['Verification agent: bring a trusted-docker executor online.', async () => {
-      const label = await read('label/trusted-docker/api/json?tree=totalExecutors');
-      return label.totalExecutors > 0;
-    }],
+    // A cloud-backed label has no executors while idle, so a cloud that can provision it also counts.
+    ...[['trusted-docker', 'Verification agent: bring a trusted-docker executor online or add a cloud that provisions it (see infrastructure/jenkins/agent).'],
+      ['pr-container', 'CI build agent: bring a pr-container executor online or add a cloud that provisions it.']].map(([name, fix]) => [fix, async () => {
+      const label = await read('label/' + name + '/api/json?tree=totalExecutors,clouds[name]');
+      return label.totalExecutors > 0 || (Array.isArray(label.clouds) && label.clouds.length > 0);
+    }]),
   ];
   const results = await Promise.all(checks.map(async ([fix, check]) => {
     try {
@@ -40,4 +52,4 @@ async function controllerPreflight(credentials, request) {
   const failures = results.filter(Boolean);
   if (failures.length) throw new Error(failures.join('\n'));
 }
-module.exports = {readCrumbs, controllerPreflight};
+module.exports = {readCrumbs, withCrumbs, controllerPreflight};

@@ -1,3 +1,4 @@
+const { withCrumbs } = require('./jenkins-preflight.cjs');
 const { directPullRequestJobName, directPullRequestPipelineConfigXml, pipelineUrl } = require('./jenkins-multibranch.cjs');
 
 function folderName(repo) { return directPullRequestJobName(repo) + '-checks'; }
@@ -22,6 +23,7 @@ async function ensureFolder(credentials, repo, fetchJenkins) {
 async function prepareJob(credentials, input, fetchJenkins) {
   const {repo, pr, sha, token} = input;
   if (!Number.isSafeInteger(pr) || pr < 1 || !/^[a-f0-9]{40}$/.test(sha) || !(token === null || typeof token === 'string' && /^[A-Za-z0-9_.-]{8,2048}$/.test(token))) throw new Error('Invalid direct checkout.');
+  fetchJenkins = withCrumbs(credentials, fetchJenkins);
   const folder = await ensureFolder(credentials, repo, fetchJenkins);
   const id = 'bankai-checkout';
   if (token !== null) {
