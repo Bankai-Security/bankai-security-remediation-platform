@@ -16,7 +16,8 @@ if not re.fullmatch("[0-9a-f]{40}", sha) or sha != env["BANKAI_COMMIT_SHA"]:
     raise SystemExit("CI checkout differs from the current PR revision")
 repository = policy["imageRepository"]
 ref = repository + ":build-" + run_id
-subprocess.run(["buildah", "bud", "--format", "oci", "-t", ref, "."], check=True)
+subprocess.run(["buildah", "bud", "--format", "oci", "--build-arg", "BANKAI_COMMIT_SHA=" + sha,
+                "--label", "org.opencontainers.image.revision=" + sha, "-t", ref, "."], check=True)
 Path("artifacts").mkdir(exist_ok=True)
 subprocess.run(["buildah", "push", "--digestfile", "artifacts/image.digest", ref, "docker://" + ref], check=True)
 digest = Path("artifacts/image.digest").read_text().strip()

@@ -104,7 +104,7 @@ export function buildJenkinsfile(plan: GeneratedPlan, ociArtifact = false): stri
     }`);
   }
   const parameters = ociArtifact ? "\n  parameters {\n    string(name: 'BANKAI_RUN_ID', defaultValue: '')\n    string(name: 'BANKAI_COMMIT_SHA', defaultValue: '')\n  }\n" : "";
-  return `pipeline {\n  agent ${ociArtifact ? "{ label 'bankai-isolated-ci' }" : "any"}\n${parameters}\n  options {\n    timestamps()\n  }\n\n  stages {\n${stages.join("\n\n")}\n  }\n}\n`;
+  return `pipeline {\n  agent ${ociArtifact ? "{ label 'pr-container' }" : "any"}\n${parameters}\n  options {\n    timestamps()\n    skipDefaultCheckout(true)\n  }\n\n  stages {\n${stages.join("\n\n")}\n  }\n}\n`;
 }
 
 /** Basic syntax and safety checks for the generated/edited declarative pipeline. */
