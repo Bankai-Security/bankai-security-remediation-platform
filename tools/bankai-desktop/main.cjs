@@ -1,5 +1,6 @@
 const {readCrumbs, controllerPreflight} = require('./jenkins-preflight.cjs');
 const {ensureRequiredPlugins, ensureLocalVerificationAgent, ensureRootUrl} = require('./jenkins-provision.cjs');
+const {syncVerificationJob} = require('./jenkins-executor.cjs');
 const { ensureManagedRepository } = require('./jenkins-managed.cjs');
 const { getJenkinsBuildCommit, findMatchingBuild } = require('./jenkins-revision.cjs');
 const { prepareJob } = require('./jenkins-direct.cjs');
@@ -116,12 +117,6 @@ async function jenkinsFetch(credentials, url, options = {}) {
 function jenkinsApiUrl(base, relative) {
   return `${base.replace(/\/$/, '')}/${relative.replace(/^\//, '')}`;
 }
-function escapeXml(value) {
-  return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
-}
-function unescapeXml(value) {
-  return value.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&amp;/g, '&');
-}
 function validateJenkinsResourceUrl(credentials, rawUrl) {
   const target = new URL(rawUrl);
   const base = new URL(credentials.url);
@@ -151,28 +146,7 @@ async function ensureVerificationExecutor(credentials, repo, environment) {
     : path.join(__dirname, '..', '..', 'infrastructure', 'jenkins', 'verify-deployment.py');
   const verifierSource = await fs.readFile(verifierPath, 'utf8');
   const script = template.replace('BANKAI_VERIFIER_SOURCE_BASE64', Buffer.from(verifierSource, 'utf8').toString('base64')).replace(/\r\n/g, '\n').trim();
-  const inspect = () => jenkinsFetch(credentials, url + 'config.xml');
-  let config = await inspect();
-  if (config.status === 404) {
-    const csrfHeaders = await readCrumbs(credentials, jenkinsFetch);
-    const parameters = [...script.matchAll(/string\(name: '([A-Z_]+)'\)/g)].map(([, parameter]) =>
-      '<hudson.model.StringParameterDefinition><name>' + parameter + '</name></hudson.model.StringParameterDefinition>').join('');
-    const xml = '<flow-definition><description>Bankai verification for ' + escapeXml(owner + '/' + repository) + '</description>' +
-      '<properties><hudson.model.ParametersDefinitionProperty><parameterDefinitions>' + parameters +
-      '</parameterDefinitions></hudson.model.ParametersDefinitionProperty></properties><definition class="org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition">' +
-      '<script>' + escapeXml(script) + '</script><sandbox>true</sandbox></definition><disabled>false</disabled></flow-definition>';
-    const created = await jenkinsFetch(credentials, jenkinsApiUrl(credentials.url, 'createItem?name=' + name), {
-      method: 'POST', headers: {...csrfHeaders, 'Content-Type':'application/xml'}, body: xml
-    });
-    if (!created.ok) throw new Error('Jenkins could not provision the verification executor.');
-    config = await inspect();
-  }
-  if (!config.ok) throw new Error('Jenkins could not inspect the trusted verification executor.');
-  const xml = await config.text();
-  const installedMatch = xml.match(/<script>([\s\S]*?)<\/script>/);
-  const installed = installedMatch ? unescapeXml(installedMatch[1]).replace(/\r\n/g, '\n').trim() : undefined;
-  if (installed !== script || !xml.includes('class="org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition"')) throw new Error('The executor definition differs from the managed verification pipeline.');
-  return {url, name};
+  return syncVerificationJob(credentials, jenkinsFetch, {url, name, script, description: 'Bankai verification for ' + owner + '/' + repository});
 }
 
 async function getJenkinsJobParameters(credentials, jobUrl) {

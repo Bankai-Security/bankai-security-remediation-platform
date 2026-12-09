@@ -52,6 +52,7 @@
       "jenkins-managed.cjs",
       "jenkins-preflight.cjs",
       "jenkins-provision.cjs",
+      "jenkins-executor.cjs",
       "jenkins-direct.cjs",
       "jenkins-verification.cjs",
       "jenkins-revision.cjs",
