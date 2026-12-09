@@ -19,9 +19,13 @@ OTHER = "sha256:" + "c" * 64
 
 
 class VerifierProvenance(unittest.TestCase):
-    def execute(self, mismatch=None, checkpoint=None):
+    def execute(self, mismatch=None, checkpoint=None, hook=None, probes=(SHA.encode(), b"ready", b"ok"), extra_env=None):
         deployment = {}
         def output(args, **options):
+            if hook:
+                handled = hook(args, options)
+                if handled is not None:
+                    return handled
             if args[:2] == ["skopeo", "inspect"]:
                 data = MANIFEST + (b" " if mismatch == "registry" else b"")
                 return data.decode() if options.get("text") else data
@@ -42,15 +46,16 @@ class VerifierProvenance(unittest.TestCase):
                    BANKAI_ARTIFACT_URI="registry/app@" + (OTHER if mismatch == "ci" else EXPECTED),
                    BANKAI_REPOSITORY="owner/app", BANKAI_RUN_ID="aaaaaaaa-0000-4000-8000-000000000000",
                    BANKAI_ENVIRONMENT="review", BANKAI_PULL_REQUEST="1", BANKAI_CONTAINER_PORT="8080",
-                   JENKINS_URL="https://ci.example", BANKAI_CI_BUILD_URL="https://ci.example/job/PR-1/1/")
+                   JENKINS_URL="https://ci.example", BANKAI_CI_BUILD_URL="https://ci.example/job/PR-1/1/", **(extra_env or {}))
         with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory), patch.dict(os.environ, env), patch(
             "subprocess.check_output", side_effect=output), patch("subprocess.Popen") as process, patch(
             "socket.create_connection"), patch("urllib.request.build_opener") as opener:
             process.return_value.poll.return_value = None
-            opener.return_value.open.side_effect = [io.BytesIO(value) for value in (SHA.encode(), b"ready", b"ok")]
+            opener.return_value.open.side_effect = [io.BytesIO(value) for value in probes]
             code = 0
             try:
-                runpy.run_path(str(SCRIPT), run_name="__main__")
+                with patch("time.sleep"):
+                    runpy.run_path(str(SCRIPT), run_name="__main__")
             except SystemExit as error:
                 code = error.code
             return code, json.loads(Path("bankai-verification.json").read_text())

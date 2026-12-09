@@ -6,8 +6,11 @@ import os
 from pathlib import Path
 import re
 import random
+import signal
 import socket
 import subprocess
+import sys
+import threading
 import tempfile
 import time
 import urllib.error
@@ -19,10 +22,38 @@ import urllib.request
 KIND_NODE_IMAGE = "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
 
 
-class DigestMismatch(ValueError):
-    def __init__(self, source, message):
+class CodeFailure(ValueError):
+    """The artifact or application under review behaved incorrectly. Never retried automatically."""
+    def __init__(self, code, message):
         super().__init__(message)
-        self.code = source + "_digest_mismatch"
+        self.code = code
+
+
+class DigestMismatch(CodeFailure):
+    def __init__(self, source, message):
+        super().__init__(source + "_digest_mismatch", message)
+
+
+class InfraError(RuntimeError):
+    """A prerequisite of the verification agent failed after capped retries."""
+    def __init__(self, code, message, action):
+        super().__init__(message)
+        self.code = code
+        self.action = action
+
+
+class Aborted(BaseException):
+    pass
+
+
+CODE_ACTION = "Push a fix to the pull request. Bankai verifies the new revision automatically."
+SECRET_PATTERN = re.compile(r"(?i)(authorization|bearer|token|password|passwd|secret|api[_-]?key|crumb)([\"']?\s*[:=]\s*|\s+)[^\s,;\"']+")
+
+
+def redact(text):
+    text = re.sub(r"(?i)(https?://)[^/@\s]+@", r"\1[redacted]@", str(text))
+    text = re.sub(r"(?i)(authorization\s*[:=]\s*)[^\r\n]+", r"\1[redacted]", text)
+    return SECRET_PATTERN.sub(lambda m: m.group(1) + m.group(2) + "[redacted]", text)[:500]
 
 
 def resource_suffix(repo, pr, sha, run_id, environment, build_url):
@@ -34,9 +65,55 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
-def command(args, *, timeout=120, input_text=None):
+def command(args, *, timeout=120, input_text=None, raw=False):
+    if raw:
+        return subprocess.check_output(args, timeout=timeout, stderr=subprocess.PIPE)
     return subprocess.check_output(args, timeout=timeout, input=input_text, text=True,
                                    stderr=subprocess.STDOUT)
+
+
+def infra(code, action, args, *, timeout=120, attempts=3, raw=False, before_retry=None):
+    """Run an agent prerequisite with capped exponential backoff and jitter, then classify the failure."""
+    for attempt in range(attempts):
+        try:
+            return command(args, timeout=timeout, raw=raw)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
+            detail = getattr(error, "stderr", None) or getattr(error, "output", None) or error
+            if isinstance(detail, bytes):
+                detail = detail.decode(errors="replace")
+            cause = f"{' '.join(args[:3])} failed after {attempt + 1} attempt(s): {redact(detail).strip()}"
+            print(cause, file=sys.stderr)
+            if attempt + 1 == attempts:
+                raise InfraError(code, cause, action) from None
+            if before_retry:
+                before_retry()
+            time.sleep(min(30, 2 * 2 ** attempt) * random.uniform(0.5, 1))
+
+
+def _created(value):
+    value = re.sub(r"(\.\d{6})\d*", r"\1", value.strip()).replace("Z", "+00:00")
+    return datetime.datetime.fromisoformat(value)
+
+
+def reap_orphan_clusters(max_age_hours=2):
+    """Delete Bankai review clusters left behind by killed agents. Returns cleanup errors instead of hiding them."""
+    errors = []
+    try:
+        names = command(["kind", "get", "clusters"], timeout=30).split()
+    except Exception as error:
+        return ["kind get clusters: " + redact(error)]
+    cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=max_age_hours)
+    for name in names:
+        if not re.fullmatch(r"bankai-[0-9a-f]{20}", name):
+            continue
+        try:
+            if _created(command(["docker", "inspect", "-f", "{{.Created}}", name + "-control-plane"], timeout=30)) < cutoff:
+                command(["kind", "delete", "cluster", "--name", name], timeout=60)
+        except Exception as error:
+            errors.append(f"orphan {name}: " + redact(error))
+    for error in errors:
+        print("Cleanup failed: " + error, file=sys.stderr)
+    return errors
 
 
 def safe_url(value, jenkins_url):
@@ -112,6 +189,9 @@ def run():
                   jenkinsBuildUrl=env.get("BANKAI_CI_BUILD_URL", ""),
                   pullRequest=int(pr_text) if pr_text.isdigit() else 0, observedCommitSha=None)
     save_report(report)
+    janitor_errors = reap_orphan_clusters(float(env.get("BANKAI_ORPHAN_MAX_AGE_HOURS", "2")))
+    if janitor_errors:
+        report["janitorErrors"] = janitor_errors
     suffix = resource_suffix(repo, pr_text, sha, run_id, environment, env.get("BUILD_URL", ""))
     cluster = "bankai-" + suffix
     cluster_attempted = False
@@ -132,6 +212,20 @@ def run():
 
     def kubectl(*args, timeout=120, input_text=None):
         return command(["kubectl", "--context", context, *args], timeout=timeout, input_text=input_text)
+
+    def classify(failure_class, code, summary, action):
+        if "failureCode" not in report:
+            report.update(failureClass=failure_class, failureCode=code, failureSummary=redact(summary), nextAction=action)
+
+    def abort(signum, frame):
+        raise Aborted()
+
+    handle_signals = threading.current_thread() is threading.main_thread()
+    if handle_signals:
+        previous = {sig: signal.signal(sig, abort) for sig in (signal.SIGTERM, signal.SIGINT)}
+
+    registry_action = "Check registry reachability and pull credentials on the verification agent."
+    docker_action = "Check that the verification agent's Docker engine is running with free CPU, memory and disk."
 
     try:
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
@@ -163,7 +257,7 @@ def run():
         if not matches_job:
             raise ValueError("CI build is not the matching pull request child")
 
-        manifest = subprocess.check_output(["skopeo", "inspect", "--raw", "docker://" + image], timeout=60, stderr=subprocess.PIPE)
+        manifest = infra("registry_unreachable", registry_action, ["skopeo", "inspect", "--raw", "docker://" + image], timeout=60, raw=True)
         if "sha256:" + hashlib.sha256(manifest).hexdigest() != digest:
             raise DigestMismatch("registry", "Registry manifest differs from the expected digest")
         manifest_data = json.loads(manifest)
@@ -176,14 +270,20 @@ def run():
         check("registry-manifest-digest", True)
 
         local_image = "bankai-verification/" + hashlib.sha256(repo.lower().encode()).hexdigest()[:12] + ":" + suffix
-        command(["skopeo", "copy", "docker://" + image, "docker-daemon:" + local_image], timeout=180)
-        local_config_digest = command(["docker", "image", "inspect", "--format={{.Id}}", local_image]).strip()
+        infra("image_pull_failed", registry_action, ["skopeo", "copy", "docker://" + image, "docker-daemon:" + local_image], timeout=180)
+        local_config_digest = infra("docker_unavailable", docker_action, ["docker", "image", "inspect", "--format={{.Id}}", local_image]).strip()
         if local_config_digest != config_digest:
-            raise ValueError("Downloaded image configuration does not match the verified registry manifest")
+            raise CodeFailure("image_config_mismatch", "Downloaded image configuration does not match the verified registry manifest")
 
         cluster_attempted = True
-        command(["kind", "create", "cluster", "--name", cluster, "--image", KIND_NODE_IMAGE, "--wait", "180s"], timeout=240)
-        command(["kind", "load", "docker-image", local_image, "--name", cluster], timeout=180)
+        def reset_cluster():
+            try:
+                command(["kind", "delete", "cluster", "--name", cluster], timeout=60)
+            except Exception as error:
+                print("Cleanup before retry failed: " + redact(error), file=sys.stderr)
+        infra("cluster_setup_failed", docker_action, ["kind", "create", "cluster", "--name", cluster, "--image", KIND_NODE_IMAGE,
+              "--wait", "180s"], timeout=240, before_retry=reset_cluster)
+        infra("cluster_setup_failed", docker_action, ["kind", "load", "docker-image", local_image, "--name", cluster], timeout=180)
         check("cluster-provisioned", True)
 
         kubectl("create", "namespace", namespace)
@@ -199,16 +299,22 @@ def run():
                "spec": {"type": "ClusterIP", "selector": {"app": deployment}, "ports": [{"name": "http", "port": container_port,
                    "targetPort": container_port, "protocol": "TCP"}]}}
         kubectl("apply", "-f", "-", input_text=json.dumps({"apiVersion": "v1", "kind": "List", "items": [app, svc]}))
-        kubectl("--namespace", namespace, "rollout", "status", "deployment/" + deployment, "--timeout=120s", timeout=130)
+        try:
+            kubectl("--namespace", namespace, "rollout", "status", "deployment/" + deployment, "--timeout=120s", timeout=130)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            raise CodeFailure("rollout_failed", "The deployment did not become ready within 120 seconds: "
+                              + redact(getattr(error, "output", "") or "")) from None
         live = json.loads(kubectl("--namespace", namespace, "get", "deployment", deployment, "-o", "json"))
         report["deploymentId"] = live["metadata"]["uid"] + "/" + str(live["metadata"]["generation"])
         if not any(c["name"] == container and c["image"] == local_image for c in live["spec"]["template"]["spec"]["containers"]):
-            raise ValueError("Rollout did not select the image copied from the verified artifact")
+            raise CodeFailure("rollout_image_mismatch", "Rollout did not select the image copied from the verified artifact")
 
         pods = json.loads(kubectl("--namespace", namespace, "get", "pods", "-l", "app=" + deployment, "-o", "json"))["items"]
         ready = bool(pods) and all(any(c["type"] == "Ready" and c["status"] == "True"
                                         for c in p["status"].get("conditions", [])) for p in pods)
         check("rollout-ready", ready)
+        if not ready:
+            raise CodeFailure("rollout_failed", "Pods of the deployment are not Ready")
         identical = bool(pods) and all(any(c["name"] == container and c.get("imageID", "").rsplit("@", 1)[-1] == digest
                                             for c in p["status"].get("containerStatuses", [])) for p in pods)
         check("artifact-matches", identical)
@@ -237,10 +343,14 @@ def run():
                 except OSError:
                     time.sleep(0.2)
             if not forwarded:
-                raise ValueError("Could not open a private local port-forward to the verification Service")
+                raise InfraError("port_forward_failed", "Could not open a private local port-forward to the verification Service",
+                                 "Check kubectl access from the verification agent to its local cluster, then retry.")
             observed_sha = fetch_probe(local_port, "/version").decode().strip()
             report["observedCommitSha"] = observed_sha
             check("version-matches", observed_sha == sha)
+            if observed_sha != sha:
+                classify("code", "version_mismatch", "The running application reports revision " + observed_sha[:40]
+                         + " instead of the pull request head", CODE_ACTION)
             missing = []
             for name, path, expected in (("health-endpoint", "/ready", b"ready"), ("smoke", "/smoke", b"ok")):
                 passed, fallback = application_probe(local_port, path, expected)
@@ -248,18 +358,28 @@ def run():
                     missing.append(path)
                     check("http-root-for-" + name, passed)
                 check(name, passed and not fallback)
+                if not passed:
+                    classify("code", name + "_failed", f"{path} returned an unexpected response", CODE_ACTION)
             if missing and observed_sha == sha and all(item["passed"] for item in report["checks"]
                     if item["name"] not in ({"report-complete"} | {"health-endpoint" if p == "/ready" else "smoke" for p in missing})):
                 report["verificationState"] = "limited"
                 report["missingCoverage"] = missing
-    except DigestMismatch as error:
-        report["failureCode"] = error.code
-        report["failureSummary"] = str(error)
+    except CodeFailure as error:
+        classify("code", error.code, str(error), CODE_ACTION)
+    except InfraError as error:
+        classify("infrastructure", error.code, str(error), error.action)
+    except (Aborted, KeyboardInterrupt):
+        classify("infrastructure", "aborted", "Verification was stopped before it finished",
+                 "Bankai reconciles the stopped build and starts a new verification attempt.")
+    except ValueError as error:
+        classify("configuration", "invalid_request", str(error), "Reconnect Jenkins in Bankai so it can resend valid parameters.")
     except Exception as error:
-        if report["deploymentOutcome"] != "passed":
-            report["failureCode"] = type(error).__name__
-        report["failureSummary"] = "Trusted verification could not complete: " + type(error).__name__
+        classify("infrastructure", "verifier_error", "Trusted verification could not complete: " + type(error).__name__,
+                 "Re-run verification. If it repeats, attach bankai-verification.json to a support request.")
     finally:
+        if handle_signals:
+            for sig in previous:
+                signal.signal(sig, signal.SIG_IGN)
         if port_forward is not None:
             port_forward.terminate()
             try:
@@ -269,11 +389,16 @@ def run():
         try:
             if cluster_attempted:
                 command(["kind", "delete", "cluster", "--name", cluster], timeout=60)
-        except Exception:
-            pass
+        except Exception as error:
+            message = f"kind delete cluster {cluster}: " + redact(getattr(error, "output", None) or error)
+            print("Cleanup failed: " + message, file=sys.stderr)
+            report.setdefault("cleanupErrors", []).append(message)
         report["completedAt"] = now()
         report["partial"] = False
         check("report-complete", True)
+        if handle_signals:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
     return report
 
 

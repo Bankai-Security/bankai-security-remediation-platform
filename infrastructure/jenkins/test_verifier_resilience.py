@@ -1,0 +1,109 @@
+"""Cleanup, abort, infrastructure retry and failure-class behaviour of the verifier."""
+import datetime
+import json
+import signal
+import subprocess
+import unittest
+from unittest.mock import patch
+from test_review_resources import verify
+from test_verifier_provenance import VerifierProvenance, SHA
+
+
+def fail(args):
+    raise subprocess.CalledProcessError(1, args, output="boom")
+
+
+class VerifierResilience(VerifierProvenance):
+    def test_cleanup_failure_is_recorded_not_swallowed(self):
+        def hook(args, options):
+            if args[:3] == ["kind", "delete", "cluster"]:
+                fail(args)
+        code, report = self.execute(hook=hook)
+        self.assertEqual(code, 0, "a leaked cluster is reaped later and does not invalidate the result")
+        self.assertEqual(len(report["cleanupErrors"]), 1)
+        self.assertIn("kind delete cluster", report["cleanupErrors"][0])
+
+    def test_abort_signal_still_cleans_up_and_reports(self):
+        deleted = []
+        def hook(args, options):
+            if args[:3] == ["kind", "load", "docker-image"]:
+                signal.raise_signal(signal.SIGTERM)
+            if args[:3] == ["kind", "delete", "cluster"]:
+                deleted.append(args[-1])
+                return ""
+        code, report = self.execute(hook=hook)
+        self.assertEqual(code, 1)
+        self.assertEqual(len(deleted), 1)
+        self.assertEqual(report["failureCode"], "aborted")
+        self.assertFalse(report["partial"])
+
+    def test_transient_infrastructure_failure_is_retried(self):
+        attempts = []
+        def hook(args, options):
+            if args[:3] == ["kind", "create", "cluster"]:
+                attempts.append(1)
+                if len(attempts) < 3:
+                    fail(args)
+                return ""
+        code, report = self.execute(hook=hook)
+        self.assertEqual((code, len(attempts)), (0, 3), report)
+
+    def test_persistent_infrastructure_failure_is_classified(self):
+        attempts = []
+        def hook(args, options):
+            if args[:3] == ["kind", "create", "cluster"]:
+                attempts.append(1)
+                fail(args)
+        code, report = self.execute(hook=hook)
+        self.assertEqual(code, 1)
+        self.assertEqual(len(attempts), 3)
+        self.assertEqual(report["failureClass"], "infrastructure")
+        self.assertEqual(report["failureCode"], "cluster_setup_failed")
+        self.assertTrue(report["nextAction"])
+
+    def test_old_revision_is_a_code_failure_without_retry(self):
+        code, report = self.execute(probes=(b"b" * 40, b"ready", b"ok"))
+        self.assertEqual(code, 1)
+        self.assertEqual(report["failureClass"], "code")
+        self.assertEqual(report["failureCode"], "version_mismatch")
+        self.assertEqual(report["observedCommitSha"], "b" * 40)
+
+    def test_digest_mismatch_is_a_code_failure(self):
+        code, report = self.execute("running")
+        self.assertEqual(report["failureClass"], "code")
+
+
+class SecretRedaction(VerifierProvenance):
+    def test_registry_credentials_do_not_reach_the_report(self):
+        def hook(args, options):
+            if args[:2] == ["skopeo", "inspect"]:
+                raise subprocess.CalledProcessError(1, args, stderr=b"GET https://bot:ghp_abcdefghijklmnopqrstuvwxyz@reg/v2 password=hunter2 Authorization: Bearer xyz")
+        code, report = self.execute(hook=hook)
+        text = json.dumps(report)
+        self.assertEqual(report["failureCode"], "registry_unreachable")
+        for secret in ("hunter2", "ghp_abcdefghijklmnopqrstuvwxyz", "xyz\"", "bot:"):
+            self.assertNotIn(secret, text)
+
+
+class OrphanJanitor(unittest.TestCase):
+    def test_reaps_only_old_bankai_clusters(self):
+        old = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=3)).isoformat()
+        young = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        names = {"bankai-" + "a" * 20: old, "bankai-" + "b" * 20: young, "mycluster": old}
+        deleted = []
+        def output(args, **options):
+            if args[:3] == ["kind", "get", "clusters"]:
+                return "\n".join(names)
+            if args[:2] == ["docker", "inspect"]:
+                return names[args[-1].removesuffix("-control-plane")]
+            if args[:3] == ["kind", "delete", "cluster"]:
+                deleted.append(args[-1])
+                return ""
+            raise AssertionError(args)
+        with patch("subprocess.check_output", side_effect=output):
+            errors = verify.reap_orphan_clusters(max_age_hours=2)
+        self.assertEqual((deleted, errors), (["bankai-" + "a" * 20], []))
+
+
+if __name__ == "__main__":
+    unittest.main()
