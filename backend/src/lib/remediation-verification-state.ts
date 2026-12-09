@@ -135,3 +135,12 @@ export function vulnerabilityRecheck(sha: string, evidence: RecheckEvidence | nu
   if (!evidence?.findingId || evidence.commitSha?.toLowerCase() !== sha.toLowerCase()) return "untested";
   return evidence.status === "passed" || evidence.status === "failed" || evidence.status === "pending" ? evidence.status : "untested";
 }
+
+/**
+ * The device holding the run's claim owns its verification report. claim_jenkins_followup moves the claim to another
+ * Desktop only after the previous holder's lease lapses, so a restarted Desktop can finish the run. The deployment must
+ * have been started with verification (verification_device_id set).
+ */
+export function ownsDeploymentVerification(run: {claimed_by: string | null; verification_device_id: string | null}, deviceId: string): boolean {
+  return run.verification_device_id != null && run.claimed_by === deviceId;
+}

@@ -121,3 +121,13 @@ describe("canRebuildWithoutImage", () => {
     expect(canRebuildWithoutImage(true, "passed", {...passedNoImage, artifact_digest:digest})).toBe(false);
   });
 });
+
+describe("ownsDeploymentVerification", () => {
+  it("lets the device holding the run's claim report verification, even after a Desktop restart", async () => {
+    const { ownsDeploymentVerification } = await import("./remediation-verification-state.js");
+    expect(ownsDeploymentVerification({claimed_by:"desk-a", verification_device_id:"desk-a"}, "desk-a")).toBe(true);
+    expect(ownsDeploymentVerification({claimed_by:"desk-b", verification_device_id:"desk-a"}, "desk-b")).toBe(true);
+    expect(ownsDeploymentVerification({claimed_by:"desk-b", verification_device_id:"desk-a"}, "desk-a")).toBe(false);
+    expect(ownsDeploymentVerification({claimed_by:"desk-a", verification_device_id:null}, "desk-a")).toBe(false);
+  });
+});

@@ -9,7 +9,7 @@ import { enqueueJenkinsRetry } from "../lib/queue.js";
 import { publishJenkinsEvidence } from "../lib/jenkins-evidence.js";
 import { getBranchHeadSha, getPullRequest, GithubApiError } from "../lib/github.js";
 import { loadGithubCreds } from "../lib/ticketing.js";
-import { canRebuildWithoutImage } from "../lib/remediation-verification-state.js";
+import { canRebuildWithoutImage, ownsDeploymentVerification } from "../lib/remediation-verification-state.js";
 
 const MAX_RETRIES = 2;
 const JENKINS_RUN_STALE_MS = 2 * 60_000;
@@ -830,7 +830,7 @@ export async function reportJenkinsDeploymentVerification(req: Request, res: Res
     .select("id,ticket_id,commit_sha,artifact_digest,automation_version,claimed_by,deployment_status,deployment_build_url,verification_status,verification_report,verification_expected_environment,verification_build_url,verification_device_id,workflow_configuration")
     .eq("id", req.params.runId).eq("project_id", req.project!.id).maybeSingle();
   if (error || !run || !run.workflow_configuration?.enabled || !run.commit_sha || !["passed", "failed"].includes(run.deployment_status ?? "")) throw new HttpError(409, "Verification requires a completed configured deployment for this pipeline run.");
-  if (run.claimed_by !== deviceId || run.verification_device_id !== deviceId) {
+  if (!ownsDeploymentVerification(run, deviceId)) {
     throw new HttpError(409, "This desktop does not own the deployment verification.");
   }
   const report = { observedArtifactDigest: observedArtifactDigest ?? null, environment: environment.trim(), observedCommitSha: observedCommitSha?.toLowerCase() ?? null,
