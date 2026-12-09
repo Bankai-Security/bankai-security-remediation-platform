@@ -42,3 +42,9 @@ it("rechecks the PR at each readiness decision", async () => {
   readPr.mockRejectedValue(new Error("offline"));
   expect((await decide(ticket)).ready).toBe(false);
 });
+it("finds current evidence behind 2501 unrelated deliveries", async () => {
+  seed(2501);
+  readPr.mockResolvedValue({headSha:sha,state:"open"});
+  const decide = await loadPipelineTicketStates("project");
+  expect((await decide(ticket)).ready).toBe(true);
+});

@@ -4,13 +4,9 @@ import { loadGithubCreds } from "./ticketing.js";
 import { pipelineReadiness } from "./pipeline-readiness.js";
 
 export async function loadPipelineTicketStates(projectId: string) {
-  const [{data:runs,error:runError},{data:deliveries,error:deliveryError},{data:project,error:projectError}] = await Promise.all([
-    supabaseAdmin.from("pipeline_runs").select("id,ticket_id,commit_sha,status,conclusion,deployment_status,verification_status,artifact_digest,artifact_manifest_digest,verification_artifact_digest,verification_commit_sha,jenkins_build_url,html_url,verification_build_url,created_at")
-      .eq("project_id",projectId).order("created_at",{ascending:false}).limit(1000),
-    supabaseAdmin.from("pipeline_evidence_deliveries").select("run_id,destination,status,external_url,last_error").eq("project_id",projectId).limit(2000),
-    supabaseAdmin.from("projects").select("jenkins_deployment_config,jira_connected_at").eq("id",projectId).single(),
-  ]);
-  if (runError || deliveryError || projectError) throw runError ?? deliveryError ?? projectError;
+  const {data:project,error:projectError} = await supabaseAdmin.from("projects")
+    .select("jenkins_deployment_config,jira_connected_at").eq("id",projectId).single();
+  if (projectError) throw projectError;
   let credentials: ReturnType<typeof loadGithubCreds> | undefined;
   return async (ticket: {id:string;github_pr_number:number|null;github_fix_commit_sha?:string|null;github_pr_state:string|null;jira_issue_key:string|null}) => {
     const pr = ticket.github_pr_number ? await (async () => {
@@ -19,9 +15,21 @@ export async function loadPipelineTicketStates(projectId: string) {
       return github ? getPullRequest(github.creds, ticket.github_pr_number!) : null;
     })().catch(() => null) : null;
     const liveSha = pr?.headSha ?? null;
-    const history = (runs ?? []).filter(run=>run.ticket_id===ticket.id);
-    const current = history.find(run=>run.commit_sha===liveSha);
-    const evidence = (deliveries ?? []).filter(item=>item.run_id===current?.id);
+    const ticketRuns = () => supabaseAdmin.from("pipeline_runs")
+      .select("id,ticket_id,commit_sha,status,conclusion,deployment_status,verification_status,artifact_digest,artifact_manifest_digest,verification_artifact_digest,verification_commit_sha,jenkins_build_url,html_url,verification_build_url,created_at")
+      .eq("project_id",projectId).eq("ticket_id",ticket.id);
+    const [recent, revision] = await Promise.all([
+      ticketRuns().order("created_at",{ascending:false}).limit(20),
+      liveSha ? ticketRuns().eq("commit_sha",liveSha).maybeSingle() : {data:null,error:null},
+    ]);
+    if (recent.error || revision.error) throw recent.error ?? revision.error;
+    const history = recent.data ?? [];
+    const current = revision.data;
+    const receipts = current ? await supabaseAdmin.from("pipeline_evidence_deliveries")
+      .select("run_id,destination,status,external_url,last_error").eq("project_id",projectId).eq("run_id",current.id)
+      : {data:[],error:null};
+    if (receipts.error) throw receipts.error;
+    const evidence = receipts.data ?? [];
     const github = evidence.find(item=>item.destination==="github");
     const jira = evidence.find(item=>item.destination==="jira");
     const jiraRequired = Boolean(project?.jira_connected_at && ticket.jira_issue_key);
