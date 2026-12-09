@@ -12,7 +12,8 @@ from unittest.mock import MagicMock, patch
 
 SCRIPT = Path(__file__).with_name("verify-deployment.py").resolve()
 SHA = "a" * 40
-CONFIG = "sha256:" + "b" * 64
+CONFIG_BYTES = b'{"architecture":"amd64","config":{}}'
+CONFIG = "sha256:" + hashlib.sha256(CONFIG_BYTES).hexdigest()
 MANIFEST = json.dumps({"schemaVersion": 2, "config": {"digest": CONFIG}, "layers": []}).encode()
 EXPECTED = "sha256:" + hashlib.sha256(MANIFEST).hexdigest()
 OTHER = "sha256:" + "c" * 64
@@ -26,21 +27,26 @@ class VerifierProvenance(unittest.TestCase):
                 handled = hook(args, options)
                 if handled is not None:
                     return handled
+            if args[:3] == ["skopeo", "inspect", "--config"]:
+                if checkpoint:
+                    checkpoint()
+                return CONFIG_BYTES if not options.get("text") else CONFIG_BYTES.decode()
             if args[:2] == ["skopeo", "inspect"]:
                 data = MANIFEST + (b" " if mismatch == "registry" else b"")
                 return data.decode() if options.get("text") else data
-            if args[:2] == ["docker", "image"]:
-                if checkpoint:
-                    checkpoint()
-                return CONFIG
             if "apply" in args:
                 deployment.update(json.loads(options["input"])["items"][0])
                 deployment["metadata"].update(uid="fixture", generation=1)
             if "get" in args and "deployment" in args:
                 return json.dumps(deployment)
+            if "crictl" in args:
+                # The runtime reports the running container's image ID, which is the config digest.
+                assert args[-1] == "9" * 64, args
+                return json.dumps({"status":{"imageId":OTHER if mismatch == "running" else CONFIG}})
             if "pods" in args:
                 return json.dumps({"items":[{"status":{"conditions":[{"type":"Ready","status":"True"}],
-                    "containerStatuses":[{"name":"app","imageID":"registry/app@" + (OTHER if mismatch == "running" else EXPECTED)}]}}]})
+                    "containerStatuses":[{"name":"app","containerID":"containerd://" + "9" * 64,
+                        "imageID":"docker.io/library/import-2026-12-09@sha256:" + "8" * 64}]}}]})
             return ""
         env = dict(BANKAI_COMMIT_SHA=SHA, BANKAI_ARTIFACT_DIGEST=EXPECTED,
                    BANKAI_ARTIFACT_URI="registry/app@" + (OTHER if mismatch == "ci" else EXPECTED),

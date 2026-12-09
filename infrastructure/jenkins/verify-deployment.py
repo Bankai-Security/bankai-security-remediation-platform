@@ -271,7 +271,9 @@ def run():
 
         local_image = "bankai-verification/" + hashlib.sha256(repo.lower().encode()).hexdigest()[:12] + ":" + suffix
         infra("image_pull_failed", registry_action, ["skopeo", "copy", "docker://" + image, "docker-daemon:" + local_image], timeout=180)
-        local_config_digest = infra("docker_unavailable", docker_action, ["docker", "image", "inspect", "--format={{.Id}}", local_image]).strip()
+        # Hash the config blob the daemon holds. `docker image inspect .Id` is the manifest digest on the containerd image store.
+        local_config = infra("docker_unavailable", docker_action, ["skopeo", "inspect", "--config", "--raw", "docker-daemon:" + local_image], raw=True)
+        local_config_digest = "sha256:" + hashlib.sha256(local_config).hexdigest()
         if local_config_digest != config_digest:
             raise CodeFailure("image_config_mismatch", "Downloaded image configuration does not match the verified registry manifest")
 
@@ -284,6 +286,16 @@ def run():
         infra("cluster_setup_failed", docker_action, ["kind", "create", "cluster", "--name", cluster, "--image", KIND_NODE_IMAGE,
               "--wait", "180s"], timeout=240, before_retry=reset_cluster)
         infra("cluster_setup_failed", docker_action, ["kind", "load", "docker-image", local_image, "--name", cluster], timeout=180)
+        if env.get("BANKAI_AGENT_IN_CONTAINER") == "1":
+            # kind publishes the API server on the Docker host's loopback, which a containerized agent cannot reach.
+            # Join the kind network and talk to the control plane by its container name instead.
+            try:
+                command(["docker", "network", "connect", "kind", socket.gethostname()], timeout=30)
+            except subprocess.CalledProcessError as error:
+                if "already exists" not in (error.output or ""):
+                    raise InfraError("cluster_setup_failed", "Could not attach the agent container to the kind network: "
+                                     + redact(error.output or error), "Run the agent container with access to the host Docker socket.") from None
+            infra("cluster_setup_failed", docker_action, ["kind", "export", "kubeconfig", "--name", cluster, "--internal"], timeout=30)
         check("cluster-provisioned", True)
 
         kubectl("create", "namespace", namespace)
@@ -315,8 +327,18 @@ def run():
         check("rollout-ready", ready)
         if not ready:
             raise CodeFailure("rollout_failed", "Pods of the deployment are not Ready")
-        identical = bool(pods) and all(any(c["name"] == container and c.get("imageID", "").rsplit("@", 1)[-1] == digest
-                                            for c in p["status"].get("containerStatuses", [])) for p in pods)
+        # A loaded image runs under kind's import reference, not the registry digest. Ask the node's runtime which image
+        # each running container uses: its image ID is the config digest that the verified registry manifest binds.
+        refs = [c.get("containerID", "") for p in pods for c in p["status"].get("containerStatuses", []) if c["name"] == container]
+        running_ids = set()
+        for ref in refs:
+            if not re.fullmatch(r"containerd://[a-f0-9]{64}", ref):
+                raise CodeFailure("running_digest_mismatch", "The running container has no containerd identity")
+            inspected = infra("cluster_setup_failed", docker_action, ["docker", "exec", cluster + "-control-plane", "crictl",
+                              "inspect", "-o", "json", ref.removeprefix("containerd://")], timeout=30)
+            running_ids.add(json.loads(inspected).get("status", {}).get("imageId"))
+        report["runningImageConfigDigests"] = sorted(str(item) for item in running_ids)
+        identical = bool(pods) and len(refs) == len(pods) and running_ids == {config_digest}
         check("artifact-matches", identical)
         if not identical:
             raise DigestMismatch("running", "Running container does not report the expected manifest digest")

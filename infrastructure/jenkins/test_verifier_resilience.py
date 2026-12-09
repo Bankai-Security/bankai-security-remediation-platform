@@ -73,6 +73,21 @@ class VerifierResilience(VerifierProvenance):
         self.assertEqual(report["failureClass"], "code")
 
 
+class ContainerAgent(VerifierProvenance):
+    def test_containerized_agent_joins_the_kind_network_and_uses_internal_kubeconfig(self):
+        calls = []
+        def hook(args, options):
+            calls.append(args)
+        with patch("socket.gethostname", return_value="agent123"):
+            code, report = self.execute(hook=hook, extra_env={"BANKAI_AGENT_IN_CONTAINER": "1"})
+        self.assertEqual(code, 0, report)
+        self.assertIn(["docker", "network", "connect", "kind", "agent123"], calls)
+        export = next(c for c in calls if c[:3] == ["kind", "export", "kubeconfig"])
+        self.assertIn("--internal", export)
+        create = next(i for i, c in enumerate(calls) if c[:3] == ["kind", "create", "cluster"])
+        self.assertLess(create, calls.index(export))
+
+
 class SecretRedaction(VerifierProvenance):
     def test_registry_credentials_do_not_reach_the_report(self):
         def hook(args, options):
