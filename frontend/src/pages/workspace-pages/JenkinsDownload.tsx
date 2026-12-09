@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { ApiError, authorizeJenkinsRepository, type JenkinsRepositoryEnrollment, createJenkinsfilePullRequest, generateJenkinsfileProposal, getGithubConnection, getJenkinsCheckoutSetup, getVerificationSettings, inspectJenkinsfile, recordJenkinsAuditAction, reportJenkinsSetupFailure, setVerificationProvider, updateJenkinsfilePullRequest, type JenkinsCheckoutSetup, type JenkinsfileInspection, type JenkinsfileProposal, type JenkinsfilePullRequest } from '../../lib/api';
-import jenkinsLogo from '../../assets/jenkins.svg';
 import { useProject } from '../../lib/project-context';
 import WorkspaceBreadcrumb from '../../components/WorkspaceBreadcrumb';
 import './JenkinsDownload.css';
@@ -104,7 +103,6 @@ declare global {
 
 function JenkinsHeader({ children }: { children?: ReactNode }) {
   return <header className="jk-header">
-    <span className="jk-header-markbox" aria-hidden="true"><img src={jenkinsLogo} className="jk-header-mark" alt="" /></span>
     <div className="jk-header-copy">
       <h1 className="jenkins-download-title">Jenkins</h1>
       <p>Bankai runs CI, deployment and verification for this repository’s fix pull requests on your Jenkins.</p>
