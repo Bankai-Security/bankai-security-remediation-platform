@@ -1,6 +1,6 @@
 {
   "name": "bankai-desktop",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "private": true,
   "description": "Bankai Desktop shell for local Jenkins workflows",
   "main": "main.cjs",
@@ -9,13 +9,13 @@
     "start:dev": "electron .",
     "start:local": "cross-env BANKAI_WEB_URL=http://localhost:5173 electron .",
     "test": "node --test *.test.cjs",
-    "package:win": "electron-builder --win nsis",
+    "package:win": "electron-builder --win nsis --publish never",
     "package:mac": "electron-builder --mac dmg",
     "package:linux": "electron-builder --linux AppImage"
   },
   "devDependencies": {
-    "electron": "^37.0.0",
     "cross-env": "^7.0.3",
+    "electron": "^37.0.0",
     "electron-builder": "^26.0.12"
   },
   "build": {
@@ -61,6 +61,7 @@
       "jenkins-preflight.cjs",
       "jenkins-provision.cjs",
       "jenkins-executor.cjs",
+      "desktop-updater.cjs",
       "jenkins-direct.cjs",
       "jenkins-verification.cjs",
       "jenkins-revision.cjs",
@@ -68,9 +69,20 @@
       "package.json",
       "build/**/*"
     ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Bankai-Security",
+        "repo": "bankai-security-remediation-platform",
+        "releaseType": "release"
+      }
+    ],
     "win": {
       "target": "nsis",
       "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "artifactName": "Bankai-Setup-${version}.${ext}"
     },
     "mac": {
       "target": "dmg",
@@ -80,5 +92,8 @@
       "target": "AppImage",
       "icon": "build/icon.png"
     }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

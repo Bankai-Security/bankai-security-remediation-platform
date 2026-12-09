@@ -1,6 +1,7 @@
 const {readCrumbs, controllerPreflight} = require('./jenkins-preflight.cjs');
 const {ensureRequiredPlugins, ensureLocalVerificationAgent, ensureLocalCiAgent, ensureRootUrl} = require('./jenkins-provision.cjs');
 const {syncVerificationJob} = require('./jenkins-executor.cjs');
+const {startAutoUpdates} = require('./desktop-updater.cjs');
 const { ensureManagedRepository } = require('./jenkins-managed.cjs');
 const { getJenkinsBuildCommit, findMatchingBuild } = require('./jenkins-revision.cjs');
 const { prepareJob } = require('./jenkins-direct.cjs');
@@ -789,6 +790,7 @@ app.on('open-url', (event, url) => {
 });
 app.whenReady().then(() => {
   createMainWindow();
+  startAutoUpdates({ app, autoUpdater: require('electron-updater').autoUpdater });
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow(); });
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

@@ -105,16 +105,21 @@ jobs:
           cache-dependency-path: tools/bankai-desktop/package-lock.json
       - run: npm ci
       - run: npm run package:win
-      - name: Publish updated Bankai Desktop installer
+      - name: Publish Bankai Desktop release
+        # Installed apps update themselves from latest.yml in the newest full (non-pre) release, so every version
+        # bump in package.json ships as a full release marked latest.
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          if ! gh release view bankai-desktop-v0.1.15 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create bankai-desktop-v0.1.15 --repo "$GITHUB_REPOSITORY" \
-              --title "Bankai Desktop 0.1.15" \
-              --notes "Use the Bankai Jenkins plugin to suppress duplicate GitHub commit statuses without requiring Jenkins update-center plugin installation." \
-              --prerelease --target "$GITHUB_SHA"
+          version=$(node -p "require('./package.json').version")
+          tag="bankai-desktop-v$version"
+          out=../../release/bankai-desktop
+          test -f "$out/latest.yml" && test -f "$out/Bankai-Setup-$version.exe"
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "Bankai Desktop $version" \
+              --notes "Bankai Desktop $version. Installed copies from 0.1.16 on update automatically." \
+              --latest --target "$GITHUB_SHA"
           fi
-          gh release upload bankai-desktop-v0.1.15 ../../release/bankai-desktop/*.exe \
+          gh release upload "$tag" "$out/Bankai-Setup-$version.exe" "$out/Bankai-Setup-$version.exe.blockmap" "$out/latest.yml" \
             --repo "$GITHUB_REPOSITORY" --clobber
