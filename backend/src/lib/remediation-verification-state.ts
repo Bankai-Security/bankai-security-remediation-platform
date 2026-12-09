@@ -25,6 +25,7 @@ export interface StateRun {
   verification_report: Record<string, unknown> | null;
   artifact_digest: string | null; artifact_manifest_digest: string | null;
   verification_commit_sha: string | null; verification_artifact_digest: string | null;
+  artifact_uri: string | null; automation_version: number | null;
 }
 
 export interface StateInput {
@@ -81,8 +82,13 @@ export function deriveVerificationState(input: StateInput): StateResult {
 
   // Configuration gates only work that has not started. Recorded evidence is judged on its own, even if settings change later.
   switch (run.deployment_status) {
-    case null: return input.deploymentConfigured ? timed("ci_passed", run.completed_at, "CI passed. Waiting for deployment")
-      : result("not_configured", "Deployment verification is not configured", {nextAction:"Finish Jenkins deployment setup for this project."});
+    case null:
+      if (!input.deploymentConfigured) return result("not_configured", "Deployment verification is not configured", {nextAction:"Finish Jenkins deployment setup for this project."});
+      // Bankai Desktop only claims runs whose CI recorded artifact provenance (claim_jenkins_followup); say so instead of waiting forever.
+      if (run.automation_version !== 1 || !run.artifact_digest || !run.artifact_manifest_digest || !run.artifact_uri)
+        return result("not_configured", "This CI run recorded no built image, so Bankai cannot deploy it",
+          {nextAction:"Push a new commit to the pull request so CI builds an image Bankai can deploy."});
+      return timed("ci_passed", run.completed_at, "CI passed. Waiting for deployment");
     case "running": return timed("deploying", run.deployment_started_at, "Deploying");
     case "passed": break;
     case "needs_review": return infra ?? result("infra_error", "Deployment could not complete", {nextAction:"Check the verification agent, then retry deployment."});

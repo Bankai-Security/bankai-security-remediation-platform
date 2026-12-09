@@ -8,7 +8,8 @@ const at = (minutes: number) => new Date(t0.getTime() + minutes * 60_000).toISOS
 const verifiedRun: StateRun = {commit_sha:sha,status:"completed",conclusion:"passed",created_at:at(0),claimed_at:at(1),completed_at:at(5),
   deployment_status:"passed",deployment_started_at:at(6),deployment_completed_at:at(8),verification_status:"passed",
   verification_started_at:at(9),verification_completed_at:at(10),verification_report:null,artifact_digest:digest,
-  artifact_manifest_digest:digest,verification_commit_sha:sha,verification_artifact_digest:digest};
+  artifact_manifest_digest:digest,verification_commit_sha:sha,verification_artifact_digest:digest,
+  artifact_uri:"registry.local/app@"+digest,automation_version:1};
 const base: StateInput = {now:new Date(at(11)),pr:{open:true,headSha:sha,fromFork:false},run:verifiedRun,
   deploymentConfigured:true,verificationConfigured:true,githubEvidence:"published",jiraRequired:false,jiraEvidence:null};
 const state = (changes: Partial<StateInput> = {}, run: Partial<StateRun> = {}) =>
@@ -34,6 +35,17 @@ describe("deriveVerificationState", () => {
       expect(result.terminal).toBe(false);
       expect(result.deadlineAt, expected).toMatch(/^2026-12-09T/);
     }
+  });
+
+  it("does not wait for Bankai Desktop when the passing CI run recorded no deployable image", () => {
+    const pending = {deployment_status:null,verification_status:null};
+    for (const missing of [{artifact_digest:null},{artifact_manifest_digest:null},{artifact_uri:null},{automation_version:0}]) {
+      const result = state({now:new Date(at(0))}, {...pending,...missing});
+      expect(result, JSON.stringify(missing)).toMatchObject({state:"not_configured",terminal:true,deadlineAt:null});
+      expect(result.reason).toContain("no built image");
+      expect(result.nextAction).toContain("new commit");
+    }
+    expect(state({now:new Date(at(0))}, pending).state).toBe("ci_passed");
   });
 
   it("times out a stage whose deadline has passed", () => {

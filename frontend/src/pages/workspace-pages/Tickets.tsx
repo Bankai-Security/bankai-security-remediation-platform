@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { deploymentPendingText } from '../../lib/deployment-pending-text';
 import { Link } from 'react-router-dom';
 import WorkspaceBreadcrumb from '../../components/WorkspaceBreadcrumb';
 import GithubIcon from '../../components/GithubIcon';
@@ -172,7 +173,7 @@ function DeploymentStatus({ ticket, projectId, onCancel, onRetry, retrying = fal
 }) {
   if (ticket.cdStatus === 'not_configured') {
     if (ticket.pipeline?.deploymentConfigured) return <span className="tickets-pipeline-status">
-      {ticket.ciStatus === 'passed' ? 'Deployment pending - waiting for Bankai Desktop' : 'Deployment waiting for CI'}
+      {deploymentPendingText(ticket.ciStatus, ticket.pipeline.verificationState)}
     </span>;
     return <span className="tickets-pipeline-status"><Link to={`/workspace/${projectId}/jenkins`}>CD not configured · Set up</Link></span>;
   }
