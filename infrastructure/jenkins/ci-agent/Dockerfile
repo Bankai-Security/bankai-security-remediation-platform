@@ -10,7 +10,7 @@ ARG BANKAI_IMAGE_REGISTRY=
 ARG BANKAI_INSECURE_REGISTRY=
 USER root
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git make python3 python3-venv buildah skopeo netavark uidmap libcap2-bin \
+ && apt-get install -y --no-install-recommends ca-certificates git make unzip python3 python3-venv buildah skopeo netavark uidmap libcap2-bin \
       nodejs npm maven golang-go \
  && rm -rf /var/lib/apt/lists/* \
  && npm install -g --no-fund --no-audit corepack && corepack enable
