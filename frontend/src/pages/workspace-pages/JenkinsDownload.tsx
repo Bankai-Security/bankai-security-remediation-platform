@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { ApiError, authorizeJenkinsRepository, type JenkinsRepositoryEnrollment, createJenkinsfilePullRequest, generateJenkinsfileProposal, getGithubConnection, getJenkinsCheckoutSetup, getVerificationSettings, inspectJenkinsfile, recordJenkinsAuditAction, reportJenkinsSetupFailure, setVerificationProvider, updateJenkinsfilePullRequest, type JenkinsCheckoutSetup, type JenkinsfileInspection, type JenkinsfileProposal, type JenkinsfilePullRequest } from '../../lib/api';
 import jenkinsLogo from '../../assets/jenkins.svg';
 import { useProject } from '../../lib/project-context';
@@ -51,12 +51,9 @@ export default function JenkinsDownload() {
       <WorkspaceBreadcrumb current="Jenkins" />
       <div className="ws-divider" />
       <div className="jenkins-download-card">
-        <div className="jenkins-download-heading">
-          <img src={jenkinsLogo} className="jenkins-download-mark jenkins-download-mark--large" alt="Jenkins" />
-          <h1 className="jenkins-download-title">Run Jenkins from Bankai</h1>
-        </div>
         {desktopStatus === 'desktop' ? <DesktopJenkinsOptions projectId={project?.id ?? ''} canManage={canEdit(project?.myRole)} /> : (
-          <>
+          <div className="jk-web">
+            <JenkinsHeader />
             <p className="jenkins-download-copy">Connect Jenkins, run builds, and follow deployment results from the Bankai desktop app. Your repository workspace will be ready when you open it there.</p>
             <div className="jenkins-download-actions">
               <a className="jenkins-download-cta" href={handoffUrl.toString()}>
@@ -67,7 +64,7 @@ export default function JenkinsDownload() {
             </div>
             <p className="jenkins-download-note">Jenkins runs in the desktop app. Scanning, triage, remediation, and PR review remain available here.</p>
             <div className="jenkins-download-project">{project?.name ?? 'Current project'}<span className="jenkins-download-project-context">will be included when you continue</span></div>
-          </>
+          </div>
         )}
       </div>
     </main>
@@ -105,6 +102,22 @@ declare global {
   }
 }
 
+function JenkinsHeader({ children }: { children?: ReactNode }) {
+  return <header className="jk-header">
+    <span className="jk-header-markbox" aria-hidden="true"><img src={jenkinsLogo} className="jk-header-mark" alt="" /></span>
+    <div className="jk-header-copy">
+      <h1 className="jenkins-download-title">Jenkins</h1>
+      <p>Bankai runs CI, deployment and verification for this repository’s fix pull requests on your Jenkins.</p>
+    </div>
+    {children && <div className="jk-header-aside">{children}</div>}
+  </header>;
+}
+
+type StepState = 'done' | 'todo' | 'waiting' | 'optional';
+function StepBadge({ state, children }: { state: StepState; children: ReactNode }) {
+  return <span className={`jk-badge jk-badge--${state}`}><span className="jk-badge-dot" aria-hidden="true" />{children}</span>;
+}
+
 function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; canManage: boolean }) {
   const api = window.bankaiDesktop;
   const [connection, setConnection] = useState<JenkinsConnection>({ connected: false });
@@ -117,6 +130,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
   const [message, setMessage] = useState<string | null>(null);
   const [readiness, setReadiness] = useState<JenkinsCheckoutSetup | null>(null);
   const [busy, setBusy] = useState(false);
+  const [deploymentEnabled, setDeploymentEnabled] = useState<boolean | null>(null);
   const [run, setRun] = useState<JenkinsJobProgress | null>(null);
   const [browserOpen, setBrowserOpen] = useState(false);
   const [browserExpanded, setBrowserExpanded] = useState(false);
@@ -415,53 +429,105 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
   };
   const browserPaneBounds = browserOpen ? appliedBrowserBounds ?? jenkinsBrowserBounds(browserWidth) : null;
 
-  if (!canManage) return <p className="jenkins-download-note" role="status">Your project role is view only. Ask a project editor to configure or run Jenkins for this repository.</p>;
+  if (!canManage) return <>
+    <JenkinsHeader />
+    <p className="jk-empty" role="status">Your project role is view only. Ask a project editor to configure or run Jenkins for this repository.</p>
+  </>;
+
+  const jenkinsfileState: StepState = readiness ? (readiness.jenkinsfileReady ? 'done' : 'todo') : connection.connected ? 'waiting' : 'optional';
 
   return (
     <>
-      <p className="jenkins-download-copy">Choose whether Bankai should use Jenkins for this repository. Your Jenkins login is stored on this computer.</p>
-      <div className="jenkins-choice-group" role="group" aria-label="Jenkins preference">
-        <button className={`jenkins-choice-card ${choice === 'enabled' ? 'jenkins-choice-card--selected' : ''}`} onClick={() => saveChoice('enabled')}><strong>Use Jenkins</strong><span>Connect, find a build job, and run it from Bankai.</span></button>
-        <button className={`jenkins-choice-card ${choice === 'skipped' ? 'jenkins-choice-card--selected' : ''}`} onClick={() => saveChoice('skipped')}><strong>Skip Jenkins</strong><span>Keep using Bankai without Jenkins jobs.</span></button>
-      </div>
-      {choice === 'enabled' && (
-        <>
-        <p className="jenkins-download-note">Bankai manages one multibranch pipeline per repository. Each remediation PR reuses its own child job across commits.</p>
-        {readiness && <div className="jenkins-download-note" role="status"><strong>CI {readiness.jenkinsfileReady ? 'ready' : 'needs setup'}</strong><p>{readiness.jenkinsfileMessage}</p>{readiness.checkoutAppUrl && <p>Private checkout access <a href={readiness.checkoutAppUrl} target="_blank" rel="noreferrer">Grant Bankai GitHub App access for {readiness.repo}</a>. {readiness.appConfigured ? 'Authorize this repository once.' : 'The Bankai operator still needs to configure the GitHub App.'}</p>}</div>}
-        <section className="jenkins-browser-setup" aria-label="Jenkins setup">
-          {!connection.connected ? <form onSubmit={(event) => void connect(event)}>
-            <label htmlFor="jenkins-url">Jenkins address</label>
-            <input id="jenkins-url" type="url" autoComplete="url" placeholder="https://jenkins.example.com" value={url} onChange={(event) => setUrl(event.target.value)} required />
-            <label htmlFor="jenkins-username">Username</label>
-            <input id="jenkins-username" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} required />
-            <label htmlFor="jenkins-token">API token</label>
-            <input id="jenkins-token" type="password" autoComplete="new-password" value={apiToken} onChange={(event) => setApiToken(event.target.value)} required />
-            <p className="jenkins-download-note">Create an API token in Jenkins under your user settings. Bankai encrypts it in your computer’s secure credential store.</p>
-            <button className="jenkins-download-cta" type="submit" disabled={busy}>{busy ? 'Connecting…' : 'Connect and find jobs'}</button>
-          </form> : <>
-            <div className="jenkins-connected-row"><div><strong>Connected to Jenkins</strong><span>{connection.url} · {connection.username}</span></div><div className="jenkins-connected-actions"><button className="jenkins-text-button" type="button" onClick={() => void openJenkinsDashboard()}>Open Jenkins</button><button className="jenkins-text-button" type="button" onClick={() => void disconnect()} disabled={busy}>Disconnect</button></div></div>
-            {readiness && !readiness.jenkinsfileReady && <p className="jenkins-download-note">Automatic CI is waiting. {readiness.jenkinsfileMessage} After the Jenkinsfile is reviewed and merged, reconnect Jenkins or refresh this page.</p>}
-            <strong>Managed repository pipeline</strong>
-            <p className="jenkins-download-note">Assign a remediation ticket to start the workflow. Bankai discovers its PR and follows CI, deployment, verification, and evidence automatically.</p>
-            {selectedJob && <p className="jenkins-download-note">{jobs.find(job => job.url === selectedJob)?.name || selectedJob}</p>}
-            {run && <div className={`jenkins-run-status jenkins-run-status--${run.state}`} role="status">
-              <strong>{run.state === 'success' ? 'Build succeeded' : run.state === 'failure' ? 'Build failed' : run.state === 'aborted' ? 'Build was stopped' : run.state === 'running' ? 'Build is running' : 'Build is queued'}</strong>
-              {run.number && <span> · #{run.number}</span>}
-              {run.commitSha && <span> · commit {run.commitSha.slice(0, 10)}</span>}
-              {run.durationMs && <span> · {(run.durationMs / 1000).toFixed(1)}s</span>}
-              {run.timestamp && <span> · {new Date(run.timestamp).toLocaleString()}</span>}
-              {run.buildUrl && <button type="button" className="jenkins-text-button" onClick={() => void openBuild()}>Open build in Bankai browser</button>}
-            </div>}
-          </>}
-          {error && <p className="jenkins-browser-error" role="alert">{error}</p>}
-          {message && <p className="jenkins-browser-status" role="status">{message}</p>}
-        </section>
-        <JenkinsDeploymentSetup projectId={projectId} />
-        <JenkinsfileSetup projectId={projectId} />
-        </>
-      )}
-      {choice === 'skipped' && <p className="jenkins-download-note" role="status">Jenkins is skipped for this repository. Other Bankai features remain available.</p>}
-      {choice === 'unset' && <p className="jenkins-download-note">No Jenkins jobs will run until you choose Use Jenkins.</p>}
+      <JenkinsHeader>
+        <div className="jk-toggle" role="radiogroup" aria-label="Use Jenkins for this repository">
+          <button type="button" role="radio" aria-checked={choice === 'enabled'} className={choice === 'enabled' ? 'jk-toggle-on' : ''} onClick={() => saveChoice('enabled')}>Use Jenkins</button>
+          <button type="button" role="radio" aria-checked={choice === 'skipped'} className={choice === 'skipped' ? 'jk-toggle-on' : ''} onClick={() => saveChoice('skipped')}>Skip</button>
+        </div>
+      </JenkinsHeader>
+
+      {choice !== 'enabled' && <div className="jk-empty" role="status">
+        <strong>{choice === 'skipped' ? 'Jenkins is skipped for this repository' : 'Jenkins is not set up yet'}</strong>
+        <span>{choice === 'skipped' ? 'Other Bankai features remain available. Choose Use Jenkins at any time to verify fixes in CI.' : 'Choose Use Jenkins to connect your server. No Jenkins jobs run until you do.'}</span>
+        {error && <p className="jenkins-browser-error" role="alert">{error}</p>}
+        {message && <p className="jenkins-browser-status" role="status">{message}</p>}
+      </div>}
+
+      {choice === 'enabled' && <div className="jk-layout">
+        <div className="jk-sections">
+          <section className="jk-section" aria-labelledby="jk-connect-title">
+            <div className="jk-section-head">
+              <span className="jk-step" aria-hidden="true">1</span>
+              <div><h2 id="jk-connect-title">Connect Jenkins</h2><p>Your login stays on this computer, encrypted in its credential store.</p></div>
+              <StepBadge state={connection.connected ? 'done' : 'todo'}>{connection.connected ? 'Connected' : 'Not connected'}</StepBadge>
+            </div>
+            <div className="jenkins-browser-setup">
+              {!connection.connected ? <form className="jk-connect-form" onSubmit={(event) => void connect(event)}>
+                <div className="jk-field jk-field--wide">
+                  <label htmlFor="jenkins-url">Jenkins address</label>
+                  <input id="jenkins-url" type="url" autoComplete="url" placeholder="https://jenkins.example.com" value={url} onChange={(event) => setUrl(event.target.value)} required />
+                </div>
+                <div className="jk-field">
+                  <label htmlFor="jenkins-username">Username</label>
+                  <input id="jenkins-username" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} required />
+                </div>
+                <div className="jk-field">
+                  <label htmlFor="jenkins-token">API token</label>
+                  <input id="jenkins-token" type="password" autoComplete="new-password" value={apiToken} onChange={(event) => setApiToken(event.target.value)} required />
+                </div>
+                <div className="jk-form-foot">
+                  <p className="jk-hint">Create an API token in Jenkins under your user settings.</p>
+                  <button className="jenkins-download-cta" type="submit" disabled={busy}>{busy ? 'Connecting…' : 'Connect and find jobs'}</button>
+                </div>
+              </form> : <>
+                <div className="jk-server">
+                  <div className="jk-server-copy">
+                    <span className="jk-server-url">{connection.url}</span>
+                    <span className="jk-server-user">Signed in as {connection.username}</span>
+                  </div>
+                  <div className="jk-server-actions">
+                    <button className="jk-button" type="button" onClick={() => void openJenkinsDashboard()}>Open Jenkins</button>
+                    <button className="jk-button jk-button--quiet" type="button" onClick={() => void disconnect()} disabled={busy}>Disconnect</button>
+                  </div>
+                </div>
+                {selectedJob && <p className="jk-hint">Pipeline: <span className="jk-mono">{jobs.find(job => job.url === selectedJob)?.name || selectedJob}</span></p>}
+                {run && <div className={`jenkins-run-status jenkins-run-status--${run.state}`} role="status">
+                  <strong>{run.state === 'success' ? 'Build succeeded' : run.state === 'failure' ? 'Build failed' : run.state === 'aborted' ? 'Build was stopped' : run.state === 'running' ? 'Build is running' : 'Build is queued'}</strong>
+                  {run.number && <span> · #{run.number}</span>}
+                  {run.commitSha && <span> · commit <span className="jk-mono">{run.commitSha.slice(0, 10)}</span></span>}
+                  {run.durationMs && <span> · {(run.durationMs / 1000).toFixed(1)}s</span>}
+                  {run.timestamp && <span> · {new Date(run.timestamp).toLocaleString()}</span>}
+                  {run.buildUrl && <button type="button" className="jenkins-text-button" onClick={() => void openBuild()}>Open build in Bankai browser</button>}
+                </div>}
+              </>}
+              {readiness?.checkoutAppUrl && <p className="jk-callout">
+                <span>Private repository? Bankai needs checkout access once.</span>
+                <a href={readiness.checkoutAppUrl} target="_blank" rel="noreferrer">{readiness.appConfigured ? `Grant access to ${readiness.repo} ↗` : 'GitHub App not configured by the Bankai operator'}</a>
+              </p>}
+              {error && <p className="jenkins-browser-error" role="alert">{error}</p>}
+              {message && <p className="jenkins-browser-status" role="status">{message}</p>}
+            </div>
+          </section>
+
+          <JenkinsfileSetup projectId={projectId} state={jenkinsfileState} readinessMessage={readiness?.jenkinsfileMessage ?? null} />
+
+          <JenkinsDeploymentSetup projectId={projectId} onSavedChange={setDeploymentEnabled} />
+        </div>
+
+        <aside className="jk-aside" aria-label="Jenkins setup progress">
+          <h2>Setup</h2>
+          <ol className="jk-checklist">
+            <li className={`jk-check jk-check--${connection.connected ? 'done' : 'todo'}`}><span className="jk-check-mark" aria-hidden="true" /><div><strong>Connect Jenkins</strong><span>{connection.connected ? 'Connected' : 'Add your server and API token'}</span></div></li>
+            <li className={`jk-check jk-check--${jenkinsfileState}`}><span className="jk-check-mark" aria-hidden="true" /><div><strong>Jenkinsfile on the default branch</strong><span>{jenkinsfileState === 'done' ? 'Reviewed and merged' : jenkinsfileState === 'todo' ? 'Needs setup' : jenkinsfileState === 'waiting' ? 'Checking…' : 'Checked after you connect'}</span></div></li>
+            <li className={`jk-check jk-check--${deploymentEnabled ? 'done' : 'optional'}`}><span className="jk-check-mark" aria-hidden="true" /><div><strong>Deployment verification</strong><span>{deploymentEnabled ? 'Enabled' : 'Optional'}</span></div></li>
+          </ol>
+          <div className="jk-aside-note">
+            <strong>How it runs</strong>
+            <p>Bankai manages one multibranch pipeline for this repository. Each fix pull request gets its own job, reused across commits.</p>
+            <p>Assign a ticket to start. Bankai follows CI, deployment, verification and evidence on its own.</p>
+          </div>
+        </aside>
+      </div>}
+
       {browserOpen && browserPaneBounds && <div className="jenkins-in-app-browser-shell" style={{ left: browserPaneBounds.x, top: browserPaneBounds.y, width: browserPaneBounds.width, height: browserPaneBounds.height }}>
         <div className="jenkins-in-app-browser-toolbar">
           <div
@@ -531,8 +597,7 @@ async function authorizeRepositoryWithApproval(
   }
 }
 
-function JenkinsfileSetup({ projectId }: { projectId: string }) {
-  const [checkoutAppUrl, setCheckoutAppUrl] = useState<string | null>(null);
+function JenkinsfileSetup({ projectId, state, readinessMessage }: { projectId: string; state: StepState; readinessMessage: string | null }) {
   const [githubConnected, setGithubConnected] = useState<boolean | null>(null);
   const [inspection, setInspection] = useState<JenkinsfileInspection | null>(null);
   const [proposal, setProposal] = useState<JenkinsfileProposal | null>(null);
@@ -545,7 +610,6 @@ function JenkinsfileSetup({ projectId }: { projectId: string }) {
     try {
       const github = await getGithubConnection(projectId);
       setGithubConnected(github.connected);
-      setCheckoutAppUrl(github.checkoutAppUrl ?? null);
       if (github.connected) setInspection(await inspectJenkinsfile(projectId));
       else setInspection(null);
     } catch (reason) { setError(errorMessage(reason)); }
@@ -578,15 +642,20 @@ function JenkinsfileSetup({ projectId }: { projectId: string }) {
 
 
   return (
-    <section className="jenkinsfile-setup" aria-label="Jenkinsfile setup">
-      <div className="jenkinsfile-setup-heading"><div><span className="jenkinsfile-setup-eyebrow">Repository setup</span><h2>Jenkinsfile</h2></div><button className="jenkins-text-button" type="button" onClick={() => void refresh()} disabled={busy}>Refresh</button></div>
+    <section className="jk-section jenkinsfile-setup" aria-label="Jenkinsfile setup">
+      <div className="jk-section-head">
+        <span className="jk-step" aria-hidden="true">2</span>
+        <div><h2>Jenkinsfile</h2><p>{readinessMessage ?? 'The pipeline Bankai runs for every fix, from the repository’s default branch.'}</p></div>
+        <StepBadge state={state}>{state === 'done' ? 'Ready' : state === 'todo' ? 'Needs setup' : state === 'waiting' ? 'Checking' : 'After connecting'}</StepBadge>
+        <button className="jk-button jk-button--quiet" type="button" onClick={() => void refresh()} disabled={busy}>Refresh</button>
+      </div>
       {busy && !inspection && <p className="jenkins-download-note">Checking the repository’s default branch…</p>}
-      {githubConnected && checkoutAppUrl && <p className="jenkins-download-note">Using a private repository? <a href={checkoutAppUrl} target="_blank" rel="noreferrer">Grant Bankai checkout access on GitHub</a> once. Public repositories need no checkout credentials.</p>}
       {!busy && githubConnected === false && <p className="jenkins-download-note">Connect this project to GitHub before Bankai can inspect or propose a Jenkinsfile. <a href={`/workspace/${projectId}/settings`}>Open GitHub settings</a>.</p>}
       {inspection?.exists && !createdPr && !proposal && <>
-        <p className="jenkins-browser-status" role="status">Found <code>{inspection.path}</code> on <code>{inspection.branch}</code>.</p>
-        <p className="jenkins-download-note">Review and merge the Jenkinsfile on the default branch before enabling automatic verification.</p>
-        <pre className="jenkinsfile-code-view">{inspection.content}</pre>
+        <details className="jk-code">
+          <summary><span>Found <code>{inspection.path}</code> on <code>{inspection.branch}</code></span><span className="jk-code-toggle">View file</span></summary>
+          <pre className="jenkinsfile-code-view">{inspection.content}</pre>
+        </details>
       </>}
       {inspection && !inspection.exists && !proposal && !createdPr && <>
         <p className="jenkins-download-note">No Jenkinsfile was found on <code>{inspection.branch}</code>. Bankai can inspect the manifests and existing CI files and prepare a draft for you to review.</p>

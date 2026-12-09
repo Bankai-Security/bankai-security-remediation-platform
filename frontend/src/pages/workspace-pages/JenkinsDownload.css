@@ -13,49 +13,7 @@
   padding-right: var(--jenkins-in-app-browser-reserve, 48px);
 }
 
-.jenkins-download-card {
-  width: 100%;
-  max-width: none;
-  flex: 1;
-  min-height: calc(100vh - 70px);
-  padding: 42px 40px 38px;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: 20px;
-  box-shadow: 0 14px 40px rgba(20, 30, 48, .07);
-}
-
 .jenkins-download-mark { width: 18px; height: 18px; flex: 0 0 auto; }
-.jenkins-download-mark--large { width: 52px; height: 52px; }
-
-.jenkins-download-heading {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-}
-
-.jenkins-download-title {
-  margin: 0;
-  color: var(--color-text);
-  font-size: clamp(25px, 4vw, 32px);
-  line-height: 1.2;
-  letter-spacing: -.035em;
-}
-
-.jenkins-download-copy {
-  max-width: 460px;
-  margin: 14px 0 0;
-  color: var(--color-text-muted);
-  font-size: 15px;
-  line-height: 1.65;
-}
 
 .jenkins-download-cta {
   min-height: 48px;
@@ -112,46 +70,8 @@
 
 .jenkins-download-project-context { color: var(--color-text-faint); font-weight: 400; }
 
-.jenkins-choice-group {
-  width: 100%;
-  margin-top: 24px;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 18px;
-  text-align: left;
-}
-
-.jenkins-choice-card {
-  min-height: 118px;
-  padding: 17px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  border: 1px solid var(--color-border);
-  border-radius: 12px;
-  background: var(--color-surface);
-  color: var(--color-text);
-  text-align: left;
-  cursor: pointer;
-}
-
-.jenkins-choice-card:hover { border-color: var(--color-blue); }
-.jenkins-choice-card--selected { border-color: var(--color-blue); box-shadow: 0 0 0 2px rgba(59, 130, 246, .12); }
-.jenkins-choice-card strong { font-size: 14px; }
-.jenkins-choice-card span { color: var(--color-text-muted); font-size: 12px; line-height: 1.5; }
-
-.jenkins-browser-setup { width: 100%; margin-top: 22px; text-align: left; }
-.jenkins-browser-setup form { display: flex; flex-direction: column; align-items: stretch; }
-.jenkins-browser-setup label { margin-bottom: 7px; color: var(--color-text-subtle); font-size: 13px; font-weight: 600; }
 .jenkins-browser-setup input, .jenkins-browser-setup select { min-height: 44px; margin-bottom: 14px; padding: 0 12px; border: 1px solid var(--color-border); border-radius: 9px; background: var(--color-surface); color: var(--color-text); font: inherit; }
 .jenkins-browser-setup input:focus, .jenkins-browser-setup select:focus { outline: 2px solid rgba(59, 130, 246, .25); border-color: var(--color-blue); }
-.jenkins-browser-setup .jenkins-download-cta { align-self: center; }
-.jenkins-connected-row { margin-bottom: 22px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.jenkins-connected-row div { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.jenkins-connected-row strong { color: var(--color-text); font-size: 14px; }
-.jenkins-connected-row span { overflow: hidden; color: var(--color-text-faint); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.jenkins-connected-row .jenkins-connected-actions { flex-direction: row; align-items: center; justify-content: flex-end; gap: 14px; flex-wrap: wrap; }
 .jenkins-text-button { padding: 7px 9px; border: 0; background: transparent; color: var(--color-blue); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 .jenkins-text-button:disabled { opacity: .5; cursor: wait; }
 .jenkins-job-picker { position: relative; z-index: 2; width: 100%; margin-bottom: 14px; }
@@ -194,16 +114,8 @@
 .jenkins-in-app-browser-controls button:hover { border-color: var(--color-border); background: var(--color-fill); color: var(--color-text); }
 .jenkins-job-actions { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; }
 .jenkins-job-actions .jenkins-download-cta { margin-top: 0; }
-.jenkins-run-status { margin-top: 18px; padding: 13px; display: flex; align-items: center; justify-content: center; gap: 5px; flex-wrap: wrap; border: 1px solid var(--color-border); border-radius: 10px; color: var(--color-text-subtle); font-size: 13px; }
 .jenkins-run-status--success { border-color: var(--color-success); color: var(--color-success); }
 .jenkins-run-status--failure { border-color: var(--color-error); color: var(--color-error); }
-.jenkinsfile-setup { width: 100%; margin-top: 28px; padding-top: 23px; border-top: 1px solid var(--color-divider); text-align: left; }
-.jenkinsfile-setup.jenkins-deployment-setup { margin-top: 25px; padding: 22px 24px 24px; border: 1px solid var(--color-border); border-radius: 14px; background: var(--color-surface-alt); }
-.jenkins-deployment-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
-.jenkins-deployment-heading h2 { margin: 0; color: var(--color-text); font-size: 18px; }
-.jenkins-deployment-heading p { margin: 6px 0 0; color: var(--color-text-muted); font-size: 12px; line-height: 1.5; }
-.jenkins-deployment-state { flex: 0 0 auto; padding: 5px 9px; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-surface); color: var(--color-text-muted); font-size: 11px; font-weight: 650; }
-.jenkins-deployment-state--enabled { border-color: color-mix(in srgb, var(--color-success) 35%, transparent); color: var(--color-success); }
 .jenkins-deployment-enable { margin-top: 18px; padding: 13px 14px; display: flex; align-items: flex-start; gap: 11px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface); color: var(--color-text); cursor: pointer; }
 .jenkins-deployment-enable input { width: 16px; height: 16px; flex: 0 0 auto; margin: 2px 0 0; accent-color: var(--color-blue); }
 .jenkins-deployment-enable > span { display: flex; flex-direction: column; gap: 3px; font-size: 13px; line-height: 1.45; }
@@ -225,9 +137,6 @@
 .jenkins-deployment-message, .jenkins-deployment-error { margin: 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .jenkins-deployment-message { color: var(--color-success); }
 .jenkins-deployment-error { color: var(--color-error); }
-.jenkinsfile-setup-heading { margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; }
-.jenkinsfile-setup-heading h2 { margin: 4px 0 0; color: var(--color-text); font-size: 18px; }
-.jenkinsfile-setup-eyebrow { color: var(--color-text-faint); font-size: 10px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
 .jenkinsfile-code-view { max-height: 360px; margin: 15px 0 0; padding: 14px; overflow: auto; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface-alt); color: var(--color-text); font: 11px/1.55 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace; text-align: left; white-space: pre; }
 .jenkinsfile-proposal { margin-top: 15px; }
 .jenkinsfile-proposal-summary { color: var(--color-text-subtle); font-size: 13px; line-height: 1.6; }
@@ -255,14 +164,138 @@
 
 @media (max-width: 640px) {
   .jenkins-download-page { padding: 24px 18px; }
-  .jenkins-download-card { padding: 36px 22px 28px; }
   .jenkins-download-project { flex-wrap: wrap; }
-  .jenkins-choice-group { grid-template-columns: 1fr; }
   .jenkins-download-actions { flex-direction: column; gap: 13px; }
-  .jenkinsfile-setup.jenkins-deployment-setup { padding: 18px 16px; }
   .jenkins-deployment-fields { grid-template-columns: 1fr; }
   .jenkins-deployment-requirements, .jenkins-deployment-executor { grid-column: auto; }
-  .jenkins-connected-row { align-items: flex-start; flex-direction: column; }
-  .jenkins-connected-row .jenkins-connected-actions { justify-content: flex-start; gap: 12px; }
   .jenkins-deployment-actions { align-items: flex-start; flex-direction: column; }
+}
+
+/* ---- Layout: header, setup sections, progress aside ---- */
+
+.jenkins-download-card { width: 100%; max-width: none; display: flex; flex-direction: column; gap: 24px; padding-top: 22px; box-sizing: border-box; }
+
+.jk-header { display: flex; align-items: center; gap: 16px; }
+.jk-header-markbox { width: 44px; height: 44px; flex: 0 0 auto; display: grid; place-items: center; box-sizing: border-box; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); }
+.jk-header-mark { width: 26px; height: 26px; }
+.jk-header-copy { min-width: 0; flex: 1; }
+.jenkins-download-title { margin: 0; color: var(--color-text); font-size: 24px; font-weight: 700; line-height: 1.2; letter-spacing: -.025em; }
+.jk-header-copy p { margin: 4px 0 0; color: var(--color-text-muted); font-size: 13px; line-height: 1.5; }
+.jk-header-aside { flex: 0 0 auto; }
+
+.jk-toggle { display: inline-flex; padding: 3px; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-surface); }
+.jk-toggle button { min-height: 32px; padding: 0 16px; border: 0; border-radius: 999px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: background .15s ease, color .15s ease; }
+.jk-toggle button:hover { color: var(--color-text); }
+.jk-toggle button.jk-toggle-on { background: var(--color-text); color: var(--color-surface); }
+.jk-toggle button:focus-visible, .jk-button:focus-visible, .jk-code summary:focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; }
+
+.jk-empty { display: flex; flex-direction: column; gap: 6px; padding: 28px; border: 1px dashed var(--color-border-strong); border-radius: 16px; color: var(--color-text-muted); font-size: 13px; line-height: 1.55; }
+.jk-empty strong { color: var(--color-text); font-size: 14px; }
+
+.jk-layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; align-items: start; }
+.jk-sections { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+
+.jk-section { padding: 22px 24px 24px; border: 1px solid var(--color-border); border-radius: 16px; background: var(--color-surface); text-align: left; }
+.jk-section-head { display: flex; align-items: flex-start; gap: 14px; }
+.jk-section-head > div { min-width: 0; flex: 1; }
+.jk-section-head h2 { margin: 1px 0 0; color: var(--color-text); font-size: 15.5px; font-weight: 650; letter-spacing: -.01em; }
+.jk-section-head p { margin: 4px 0 0; color: var(--color-text-muted); font-size: 12.5px; line-height: 1.5; }
+.jk-step { flex: 0 0 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; background: var(--color-fill); color: var(--color-text-muted); font-size: 12px; font-weight: 700; }
+.jk-section > :not(.jk-section-head) { margin-left: 40px; }
+.jk-section > * + * { margin-top: 14px; }
+.jk-section-head + * { margin-top: 18px; }
+
+.jk-badge { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--color-border); border-radius: 999px; color: var(--color-text-muted); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.jk-badge-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--color-text-faint); }
+.jk-badge--done { border-color: color-mix(in srgb, var(--color-success) 35%, transparent); color: var(--color-success); }
+.jk-badge--done .jk-badge-dot { background: var(--color-success); }
+.jk-badge--todo { border-color: color-mix(in srgb, var(--color-warning) 40%, transparent); color: var(--color-warning); }
+.jk-badge--todo .jk-badge-dot { background: var(--color-warning); }
+.jk-badge--waiting .jk-badge-dot { background: var(--color-blue); }
+
+.jk-button { min-height: 32px; padding: 0 13px; border: 1px solid var(--color-border); border-radius: 9px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.jk-button:hover:not(:disabled) { border-color: var(--color-border-strong); background: var(--color-surface-alt); }
+.jk-button:disabled { opacity: .55; cursor: wait; }
+.jk-button--quiet { border-color: transparent; background: transparent; color: var(--color-text-muted); }
+
+.jenkins-browser-setup { display: flex; flex-direction: column; gap: 14px; }
+.jk-connect-form { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; }
+.jk-field { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.jk-field--wide { grid-column: 1 / -1; }
+.jk-field label { color: var(--color-text-subtle); font-size: 12px; font-weight: 600; }
+.jenkins-browser-setup .jk-field input { min-height: 42px; margin: 0; }
+.jk-form-foot { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.jk-form-foot .jenkins-download-cta { min-height: 40px; margin: 0; border: 0; font-family: inherit; cursor: pointer; }
+.jk-hint { margin: 0; color: var(--color-text-faint); font-size: 12px; line-height: 1.5; }
+
+.jk-server { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 16px; border-radius: 12px; background: var(--color-surface-alt); }
+.jk-server-copy { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.jk-server-url { overflow: hidden; color: var(--color-text); font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.jk-server-user { color: var(--color-text-muted); font-size: 12px; }
+.jk-server-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+.jk-mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .95em; }
+
+.jk-callout { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0; padding: 11px 14px; border: 1px solid var(--color-border); border-radius: 10px; color: var(--color-text-muted); font-size: 12px; line-height: 1.5; }
+.jk-callout a { color: var(--color-blue-text, var(--color-blue)); font-weight: 600; text-decoration: none; }
+.jk-callout a:hover { text-decoration: underline; }
+
+.jenkins-run-status { margin: 0; padding: 12px 14px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; border: 1px solid var(--color-border); border-radius: 10px; color: var(--color-text-subtle); font-size: 12.5px; }
+.jenkins-browser-error, .jenkins-browser-status { margin: 0; }
+
+.jenkinsfile-setup .jenkins-download-note { max-width: none; margin: 0 0 12px 40px; }
+.jk-code { border: 1px solid var(--color-border); border-radius: 12px; overflow: hidden; }
+.jk-code summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; color: var(--color-text-muted); font-size: 12.5px; cursor: pointer; list-style: none; }
+.jk-code summary::-webkit-details-marker { display: none; }
+.jk-code summary code { color: var(--color-text); font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.jk-code-toggle { flex: 0 0 auto; color: var(--color-blue-text, var(--color-blue)); font-size: 12px; font-weight: 600; }
+.jk-code[open] .jk-code-toggle { font-size: 0; }
+.jk-code[open] .jk-code-toggle::after { content: 'Hide file'; font-size: 12px; }
+.jk-code .jenkinsfile-code-view { margin: 0; border: 0; border-top: 1px solid var(--color-border); border-radius: 0; }
+
+.jenkins-deployment-setup .jenkins-deployment-enable { margin-top: 18px; }
+.jenkins-deployment-setup .jenkins-deployment-enable, .jenkins-deployment-setup .jenkins-deployment-fields, .jenkins-deployment-setup .jenkins-deployment-actions { margin-left: 40px; }
+
+.jk-aside { position: sticky; top: 20px; display: flex; flex-direction: column; gap: 18px; padding: 20px; border: 1px solid var(--color-border); border-radius: 16px; background: var(--color-surface); }
+.jk-aside h2 { margin: 0; color: var(--color-text); font-size: 13px; font-weight: 650; }
+.jk-checklist { display: flex; flex-direction: column; gap: 0; margin: 0; padding: 0; list-style: none; }
+.jk-check { position: relative; display: flex; gap: 12px; padding: 0 0 16px; }
+.jk-check:last-child { padding-bottom: 0; }
+.jk-check:not(:last-child)::before { content: ''; position: absolute; top: 20px; bottom: 2px; left: 8px; width: 1px; background: var(--color-border); }
+.jk-check-mark { position: relative; flex: 0 0 17px; height: 17px; margin-top: 1px; box-sizing: border-box; border: 1.5px solid var(--color-border-strong); border-radius: 50%; background: var(--color-surface); }
+.jk-check--done .jk-check-mark { border-color: var(--color-success); background: var(--color-success); }
+.jk-check--done .jk-check-mark::after { content: ''; position: absolute; left: 5px; top: 2px; width: 3px; height: 7px; border: solid var(--color-surface); border-width: 0 1.8px 1.8px 0; transform: rotate(45deg); }
+.jk-check--todo .jk-check-mark { border-color: var(--color-warning); }
+.jk-check--waiting .jk-check-mark { border-color: var(--color-blue); border-style: dashed; }
+.jk-check--optional .jk-check-mark { border-style: dashed; }
+.jk-check div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.jk-check strong { color: var(--color-text); font-size: 12.5px; font-weight: 600; }
+.jk-check span:not(.jk-check-mark) { color: var(--color-text-muted); font-size: 11.5px; }
+.jk-aside-note { padding-top: 16px; border-top: 1px solid var(--color-border); color: var(--color-text-muted); font-size: 12px; line-height: 1.55; }
+.jk-aside-note strong { color: var(--color-text); font-size: 12px; font-weight: 600; }
+.jk-aside-note p { margin: 6px 0 0; }
+
+.jk-web { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; padding: 28px; border: 1px solid var(--color-border); border-radius: 16px; background: var(--color-surface); }
+.jk-web .jenkins-download-copy { max-width: 560px; margin: 0; color: var(--color-text-muted); font-size: 13.5px; line-height: 1.6; }
+.jk-web .jenkins-download-actions { margin: 0; justify-content: flex-start; }
+.jk-web .jenkins-download-note { margin: 0; }
+.jk-web .jenkins-download-project { justify-content: flex-start; margin-top: 4px; }
+
+.jenkins-browser-open .jk-layout { grid-template-columns: minmax(0, 1fr); }
+.jenkins-browser-open .jk-aside { display: none; }
+
+@media (max-width: 1100px) {
+  .jk-layout { grid-template-columns: minmax(0, 1fr); }
+  .jk-aside { position: static; order: -1; }
+}
+
+@media (max-width: 640px) {
+  .jk-header { flex-wrap: wrap; }
+  .jk-connect-form { grid-template-columns: 1fr; }
+  .jk-section { padding: 18px 16px; }
+  .jk-section > :not(.jk-section-head), .jenkins-deployment-setup .jenkins-deployment-enable, .jenkins-deployment-setup .jenkins-deployment-fields, .jenkins-deployment-setup .jenkins-deployment-actions, .jenkinsfile-setup .jenkins-download-note { margin-left: 0; }
+  .jk-server { flex-direction: column; align-items: flex-start; }
+}
+
+@media (prefers-color-scheme: dark) {
+  .jk-header-mark { filter: brightness(0) invert(1); }
 }

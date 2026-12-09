@@ -3,7 +3,7 @@ import { getGithubConnection, getJenkinsCheckoutSetup, getJenkinsDeploymentSetti
 
 type SavedSettings = { enabled: boolean; environment: string; containerPort: number; jobUrl: string };
 
-export default function JenkinsDeploymentSetup({ projectId }: { projectId: string }) {
+export default function JenkinsDeploymentSetup({ projectId, onSavedChange }: { projectId: string; onSavedChange?: (enabled: boolean | null) => void }) {
   const [enabled, setEnabled] = useState(false);
   const [environment, setEnvironment] = useState("staging");
   const [containerPort, setContainerPort] = useState("8080");
@@ -63,6 +63,7 @@ export default function JenkinsDeploymentSetup({ projectId }: { projectId: strin
   const statusText = busy ? savedSettings ? "Saving…" : "Loading…"
     : savedSettings === null ? "Unavailable" : isDirty ? "Unsaved changes" : enabled ? "Enabled" : "Off";
   const statusIsEnabled = savedSettings?.enabled === true && !isDirty;
+  useEffect(() => { onSavedChange?.(savedSettings ? savedSettings.enabled : null); }, [savedSettings, onSavedChange]);
 
   const save = async () => {
     setBusy(true);
@@ -102,13 +103,14 @@ export default function JenkinsDeploymentSetup({ projectId }: { projectId: strin
     } finally { setBusy(false); }
   };
 
-  return <section className="jenkinsfile-setup jenkins-deployment-setup" aria-label="Deployment verification" aria-busy={busy}>
-    <div className="jenkins-deployment-heading">
+  return <section className="jk-section jenkins-deployment-setup" aria-label="Deployment verification" aria-busy={busy}>
+    <div className="jk-section-head">
+      <span className="jk-step" aria-hidden="true">3</span>
       <div>
         <h2>Deployment verification</h2>
         <p>Deploy passing remediation builds to a temporary, isolated environment.</p>
       </div>
-      <span className={`jenkins-deployment-state${statusIsEnabled ? " jenkins-deployment-state--enabled" : ""}`} role="status">{statusText}</span>
+      <span className={`jk-badge jk-badge--${statusIsEnabled ? "done" : "optional"}`} role="status"><span className="jk-badge-dot" aria-hidden="true" />{statusText}</span>
     </div>
 
     <label className="jenkins-deployment-enable">
