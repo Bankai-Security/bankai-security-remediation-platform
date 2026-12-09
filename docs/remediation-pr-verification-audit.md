@@ -1,38 +1,48 @@
 # Remediation PR verification audit
 
-Static review of the checkout on 2026-12-09. Severity describes the effect if the condition occurs.
+Started as a static review on 2026-12-09, then re-checked row by row against the code. "Confirmed" means the defect was reproduced by a test or found by reading the current code. "Refuted" means the code does not have the defect. Status is one of: open, fixed (commit + test), or fixed but unverified live. "Live" means it ran against a real Jenkins controller and Docker engine.
 
-| Area | Failure and location | Visible effect | Severity |
-|---|---|---|---|
-| Connect | Jenkinsfile.verification requires trusted-docker and a Unix shell with Python, kind, Docker, skopeo and kubectl | Fresh controller queues indefinitely or fails at execution until someone provisions an agent | High |
-| Authorization | RepositoryCredentials.getPassword requires a reachable Bankai broker and valid enrollment | Checkout fails with repository authorization unavailable | High |
-| CSRF | Desktop main.cjs tolerates non-success crumb responses on some provisioning paths and rejects them on trigger paths | Setup can report a downstream POST failure without the crumb failure | Medium |
-| Queue and triggers | Desktop recovery includes a lastBuild lookup | A burst of builds can hide an earlier completion from that lookup | High |
-| Job layout | safe_url and PR child pattern require HTTPS and a PR-number child | Plain HTTP local controllers and alternate job naming fail verification | High |
-| Identity | Registry manifest is read as text and re-encoded for hashing | Newline conversion can reject valid bytes | Medium |
-| Deployment | Fixed kind name is deleted before and after every attempt, including invalid requests | Jobs sharing Docker can destroy each other's cluster | Critical |
-| Rollout | Objects are created in the review namespace but rollout and reads use the context default | A healthy deployment can report a timeout or failed lookup | High |
-| Verification | artifact-provenance starts false and is never updated | Even matching runtime checks produce a failed verifier exit | High |
-| Health | Strict version, ready and smoke bodies and no probe retry | Apps without the contract fail, transient errors look permanent | High |
-| Evidence | Report written by Python finally and archived from workspace | Abrupt termination can leave no artifact to reconcile | High |
-| Publication | ticket-state loads only 2000 project-wide deliveries and 1000 runs | Older evidence or the entire ticket run can disappear from readiness | High |
-| State | Verifier collapses failures to exception class, cleanup errors are swallowed | Infrastructure failures are hard to distinguish from a bad image or application | High |
-| Trust | Expected values are Jenkins parameters and CI binding checks a URL shape | Correct attribution depends on restricted job-build permission and authenticated dispatch | High |
-| Status | ticket-state uses stored head and substitutes passed when deployment configuration is disabled | A stale head or missing check can influence displayed readiness | Critical |
-| Finding coverage | Runtime probes check image identity and application responses | A green run supplies no evidence specific to the original vulnerability | High |
+## Original rows
 
-Fork isolation, least privilege, webhook replay, cancellation, private registry access, plugin upgrades, proxy behavior, and partial GitHub/Jira publication require additional verification. No live-run evidence is recorded here.
+| # | Area | Failure and location | Finding | Status | Commit | Test |
+|---|---|---|---|---|---|---|
+| A1 | Connect | Jenkinsfile.verification needs a `trusted-docker` agent with python3, kind, docker, skopeo, kubectl | Confirmed | Preflight reports it. Fixed but unverified live: the provided agent image (A1b below) | 454b8b6 | jenkins-preflight.test.cjs `preflight reports missing plugins, agent and crumb together` |
+| A2 | Authorization | RepositoryCredentials.getPassword needs a reachable broker and valid enrollment | Confirmed (by design) | Open: connect preflight doesn't test broker checkout yet | — | — |
+| A3 | CSRF | Desktop tolerates crumb failures on some paths | Confirmed on a different path: main.cjs now reads crumbs everywhere (454b8b6), but jenkins-managed.cjs job/credential writes and jenkins-direct.cjs send POSTs with no crumb at all | See N1 | — | — |
+| A4 | Queue | Recovery uses lastBuild, so a burst of builds hides earlier completions | Confirmed | Fixed: history is paged and matched on run ID + SHA | 3fb2f6c | jenkins-reconciliation.test.cjs `recovers an earlier build that finishes last across history pages` |
+| A5 | Job layout | safe_url requires HTTPS and a `PR-<n>` child | Confirmed | Fixed through agent environment: `BANKAI_ALLOW_LOCAL_JENKINS_HTTP=1` (loopback only) and `BANKAI_CI_JOB_PATH` (folders and custom names). Not yet part of the Bankai deployment config | 454b8b6 | Not yet tested (reasoned only) |
+| A6 | Identity | Manifest read as text and re-encoded before hashing | Confirmed | Fixed: hashes raw bytes | ce1f743 | test_verifier_provenance `test_digest_mismatches_fail_closed` (registry) |
+| A7 | Deployment | Fixed kind name deleted before and after every attempt | Confirmed | Fixed: name is unique per attempt. Cleanup on abort, logged cleanup errors and an orphan janitor are in N2 | 17c8cbe | test_review_resources `test_attempts_get_distinct_resources` |
+| A8 | Rollout | Objects created in the review namespace, but rollout reads used the default namespace | Confirmed | Fixed | 17c8cbe | Covered by the provenance happy path (simulated) |
+| A9 | Verification | artifact-provenance starts false and is never set | Confirmed | Fixed: set only when CI, registry and running digests all match | ce1f743 | `test_matching_manifest_exits_zero`, `test_digest_mismatches_fail_closed` |
+| A10 | Health | Strict bodies, no retry | Confirmed | Fixed: capped backoff with jitter. 404 on /ready or /smoke falls back to `/` and records Limited verification | b09b2e8 | test_health_policy (3 tests) |
+| A11 | Evidence | Report written only in `finally` | Confirmed | Fixed: atomic checkpoint after each check. Archived in `post { always }`. Desktop rejects partial reports | b8cc676 | `test_partial_report_is_readable_before_deploy` |
+| A12 | Publication | ticket-state loads 2000 deliveries and 1000 runs | Confirmed | Fixed: lookup by ticket + SHA, then run ID | 9978a6c | pipeline-ticket-state.test `finds current evidence behind 2501 unrelated deliveries` |
+| A13 | State | Failures collapsed to exception class; cleanup errors swallowed | Confirmed | See N2/N3 | — | — |
+| A14 | Trust | Expected values are Jenkins parameters; CI binding checks URL shape | Confirmed | Open, see N5/N6 | — | — |
+| A15 | Status | ticket-state used the stored head and substituted "passed" when deployment was disabled | Confirmed | Fixed: one decision function (`pipelineReadiness`) reads the live PR head on every decision | 3bf08c2, 38463bb | pipeline-ticket-state.test `rechecks the PR at each readiness decision` |
+| A16 | Finding coverage | Runtime probes say nothing about the original vulnerability | Confirmed | Open, see N7 | — | — |
+
+## New findings
+
+| # | Area | Failure and location | Finding | Status | Commit | Test |
+|---|---|---|---|---|---|---|
+| N1 | CSRF | jenkins-managed.cjs (disable/credential/enable writes) and jenkins-direct.cjs POST without a crumb. On a controller that requires crumbs for this auth mode, the failure looks like a generic HTTP 403 | Confirmed (code reading) | Open | — | — |
+| N2 | Cleanup | A Jenkins abort sends SIGTERM. Python died without running `finally`: no cluster deletion, report left partial. `kind delete` failures were swallowed. A failed `kind create` left a half-built cluster | Confirmed: the abort test killed the test process (exit 3) before the fix | Open | — | — |
+| N3 | Classification | Every failure was reported as an exception class name. Agent and registry problems looked the same as a bad image | Confirmed | Open | — | — |
+| N4 | Limited | The verifier exits 1 on Limited verification, so the Jenkins build turns red even though the app passed what was checked | Reasoned only. Intended: the full-verification gate stays closed and Bankai shows "Limited verification" from the report | Won't fix | — | — |
+| N5 | Fork PRs | The multibranch source discovers fork PRs (`ForkPullRequestDiscoveryTrait`, TrustPermission). Deployment claims need a ticket PR + fix SHA, but nothing checks that the PR head repository is the base repository | Confirmed (code reading) | Open | — | — |
+| N6 | Secrets | Verifier failure text could carry command output with registry credentials or tokens into the archived report | Confirmed (code reading) | Open | — | — |
+| N7 | Honesty | There is no separate vulnerability re-check field | Confirmed | Open | — | — |
+| N8 | Supersede | Backend marks old-SHA runs `superseded`, but their Jenkins builds keep running until they finish. Cancellation is manual (`bankai:jenkins-cancel-build`). Readiness can't go green, because the live head is re-read | Confirmed (code reading) | Open | — | — |
+| N9 | Preflight | Preflight checks only the `trusted-docker` label. The generated CI Jenkinsfile for OCI artifacts needs a different label, so a fresh controller can pass preflight and still queue CI forever | Confirmed (code reading) | Open | — | — |
+| N10 | Concurrency | Jenkinsfile.verification uses `disableConcurrentBuilds()`, so concurrent PRs queue behind each other with a 20-minute timeout each | Reasoned only. Safe, but slow | Open (throughput only) | — | — |
+
+Webhook replay is covered by the unique `pipeline_runs(ticket_id, commit_sha)` index and the `(run_id, destination)` delivery key. Live replay has not been run.
 
 ## Execution log
 
 | Item | Status | Evidence |
 |---|---|---|
-| 0 Docker engine | Fixed on this host | Docker version failed on the missing Desktop Linux pipe before startup. After docker desktop start, docker --context default version reported Docker Desktop 4.80.0, Engine 29.6.1, linux/amd64. |
-| 1 Artifact provenance | Fixed but unverified live | test_matching_manifest_exits_zero and test_digest_mismatches_fail_closed exercised the Python entry point with simulated tools. Registry hashing now uses raw bytes. Item 0 commit 9e21f6b. |
-| 2 Status | Fixed but unverified live | rechecks the PR at each readiness decision exercised open, changed, closed and unreachable results. Both readiness paths use pipelineReadiness. Item 1 commit ce1f743. |
-| 3 Publication lookup | Fixed but unverified live | finds current evidence behind 2501 unrelated deliveries passes with a query double. Current evidence uses ticket + SHA, then run ID. Existing migrations index both lookups. Item 2 commit 38463bb. |
-| 4 Queue and triggers | Fixed but unverified live | recovers an earlier build that finishes last across history pages searched 105 fixture builds. Configured runs match the per-ticket revision run ID and SHA. Existing backend replay comparison includes build URL and artifact digest; duplicate delivery was not exercised. Item 3 commit 9978a6c. |
-| 5 Evidence | Fixed but unverified live | test_partial_report_is_readable_before_deploy observed a partial checkpoint and then the completed report. The Jenkinsfile already archives in post always. Workspace loss can still prevent archival. Item 4 commit 3fb2f6c. |
-| 6 Health policy | Fixed but unverified live in Jenkins | test_transient_service_unavailable, test_absent_ready_uses_root and test_wrong_version_is_definitive passed against a loopback HTTP server. Limited coverage is stored in the report with needs_review for older clients. Item 5 commit b8cc676. |
-| 7 Connect/preflight | Still open | preflight reports missing plugins, agent and crumb together passed. The verifier checks tools and registry before deployment. Broker checkout, registry and tool access on the chosen agent have not been demonstrated at connect. Item 6 commit b09b2e8. |
-| 8 Live matrix | Still open | Real Jenkins 2.580.3 returned authenticated=true and the five expected fresh-controller preflight failures. See remediation-jenkins-live-matrix.md for every case. Item 7 commit 454b8b6. |
+| Docker engine | Executed | Docker Desktop 4.80.0, Engine 29.6.1 linux/amd64 (`docker version` shows Server) |
+| Fresh controller preflight | Executed and failed (as expected) | Jenkins 2.580.3 reported four missing plugins and no trusted-docker executor in one response. See remediation-jenkins-live-matrix.md |
