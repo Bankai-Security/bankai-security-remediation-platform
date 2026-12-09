@@ -1,5 +1,5 @@
 const {readCrumbs, controllerPreflight} = require('./jenkins-preflight.cjs');
-const {ensureRequiredPlugins, ensureLocalVerificationAgent, ensureRootUrl} = require('./jenkins-provision.cjs');
+const {ensureRequiredPlugins, ensureLocalVerificationAgent, ensureLocalCiAgent, ensureRootUrl} = require('./jenkins-provision.cjs');
 const {syncVerificationJob} = require('./jenkins-executor.cjs');
 const { ensureManagedRepository } = require('./jenkins-managed.cjs');
 const { getJenkinsBuildCommit, findMatchingBuild } = require('./jenkins-revision.cjs');
@@ -131,8 +131,8 @@ function runDocker(args) {
   return new Promise((resolve, reject) => require('node:child_process').execFile('docker', args, {timeout: 900000, windowsHide: true},
     (error, stdout, stderr) => error ? reject(new Error(String(stderr || error.message).slice(0, 500))) : resolve(stdout)));
 }
-function verificationAgentContext() {
-  return app.isPackaged ? path.join(process.resourcesPath, 'jenkins', 'agent') : path.join(__dirname, '..', '..', 'infrastructure', 'jenkins', 'agent');
+function jenkinsResources() {
+  return app.isPackaged ? path.join(process.resourcesPath, 'jenkins') : path.join(__dirname, '..', '..', 'infrastructure', 'jenkins');
 }
 async function ensureVerificationExecutor(credentials, repo, environment) {
   const {owner, repository} = repositoryName(repo);
@@ -692,7 +692,8 @@ ipcMain.handle('bankai:jenkins-connect', async (event, input) => {
   // One-time provisioning: required plugins, then a local Docker verification agent when Jenkins runs on this computer.
   const plugins = await ensureRequiredPlugins(credentials, jenkinsFetch);
   await ensureRootUrl(credentials, jenkinsFetch);
-  const agent = await ensureLocalVerificationAgent(credentials, jenkinsFetch, {docker: runDocker, buildContext: verificationAgentContext()});
+  const agent = await ensureLocalVerificationAgent(credentials, jenkinsFetch, {docker: runDocker, buildContext: path.join(jenkinsResources(), 'agent')});
+  const ciAgent = await ensureLocalCiAgent(credentials, jenkinsFetch, {docker: runDocker, buildContext: jenkinsResources()});
   let preflight;
   try { preflight = await controllerPreflight(credentials, jenkinsFetch); }
   catch (error) { throw new Error(agent.reason && !agent.provisioned ? error.message + '\n' + agent.reason : error.message); }
@@ -702,7 +703,8 @@ ipcMain.handle('bankai:jenkins-connect', async (event, input) => {
   // and the UI hides the connect form needed to retry setup.
   await saveJenkinsCredentials(credentials);
   return { connected: true, url: credentials.url, username: credentials.username, jobs, pipeline,
-    provisioned: { plugins: plugins.installed, verificationAgent: agent.provisioned }, warnings: preflight.warnings };
+    provisioned: { plugins: plugins.installed, verificationAgent: agent.provisioned, ciAgent: ciAgent.provisioned },
+    warnings: [...preflight.warnings, ...(ciAgent.provisioned || !preflight.warnings.length ? [] : [ciAgent.reason])] };
 });
 ipcMain.handle('bankai:jenkins-prepare-direct', async (event, input) => {
   assertBankaiSender(event);

@@ -84,51 +84,99 @@ function isLoopback(url) {
   return ['localhost', '127.0.0.1', '[::1]', '::1'].includes(new URL(url).hostname);
 }
 
+const CI_NETWORK = 'bankai-ci';
+const LOCAL_REGISTRY = 'bankai-registry:5000';
+const CI_NODE = 'bankai-pr-container-local';
+const CI_CONTAINER = 'bankai-ci-agent';
+const CI_IMAGE = 'bankai-ci-agent:local';
+
+/** A private Docker network for the local agents and registry. Nothing on it is published on the host. */
+async function ensureCiNetwork(docker) {
+  await docker(['network', 'create', CI_NETWORK]).catch(error => {
+    if (!/already exists/i.test(error.message)) throw error;
+  });
+}
+
 /**
- * Start a trusted-docker agent container on this machine for a controller that also runs here. A remote controller
- * keeps using its own agents: Bankai never enrolls a developer workstation into someone else's Jenkins.
+ * Register an inbound agent node for `label` and run it as a Docker container on this computer. Only for a controller
+ * that also runs here: Bankai never enrolls a developer workstation into someone else's Jenkins.
  */
-async function ensureLocalVerificationAgent(credentials, fetchJenkins, {docker, buildContext, sleep = defaultSleep, attempts = 40}) {
+async function provisionLocalAgent(credentials, fetchJenkins, {docker, sleep, attempts, label, node: nodeName, description, container,
+  build, runOptions, setup = async () => {}, remoteHint, purpose}) {
   const base = credentials.url.replace(/\/$/, '');
-  if (!isLoopback(base)) return {provisioned:false, reason:'Jenkins is remote, so Bankai does not attach this computer as its agent. Add a trusted-docker agent there (infrastructure/jenkins/agent).'};
-  const label = await fetchJenkins(credentials, base + '/label/trusted-docker/api/json?tree=totalExecutors,clouds[name]');
-  if (label.ok) {
-    const body = await label.json();
-    if (body.totalExecutors > 0 || (Array.isArray(body.clouds) && body.clouds.length)) return {provisioned:false, reason:'A trusted-docker agent is already available.'};
+  if (!isLoopback(base)) return {provisioned:false, reason:`Jenkins is remote, so Bankai does not attach this computer as its agent. ${remoteHint}`};
+  const capacity = await fetchJenkins(credentials, `${base}/label/${label}/api/json?tree=totalExecutors,clouds[name]`);
+  if (capacity.ok) {
+    const body = await capacity.json();
+    if (body.totalExecutors > 0 || (Array.isArray(body.clouds) && body.clouds.length)) return {provisioned:false, reason:`A ${label} agent is already available.`};
   }
   try { await docker(['version', '--format', '{{.Server.Version}}']); }
-  catch { return {provisioned:false, reason:'Start Docker on this computer so Bankai can run the verification agent, then reconnect.'}; }
+  catch { return {provisioned:false, reason:`Start Docker on this computer so Bankai can run the ${purpose}, then reconnect.`}; }
 
   const post = withCrumbs(credentials, fetchJenkins);
-  const node = `${base}/computer/${AGENT_NODE}/`;
+  const node = `${base}/computer/${nodeName}/`;
   if ((await fetchJenkins(credentials, node + 'api/json?tree=offline')).status === 404) {
-    const form = {name:AGENT_NODE, nodeDescription:'Bankai trusted verification agent (Docker on this computer)', numExecutors:'1',
-      remoteFS:'/home/jenkins/agent', labelString:'trusted-docker', mode:'EXCLUSIVE', type:'hudson.slaves.DumbSlave',
+    const form = {name:nodeName, nodeDescription:description, numExecutors:'1',
+      remoteFS:'/home/jenkins/agent', labelString:label, mode:'EXCLUSIVE', type:'hudson.slaves.DumbSlave',
       launcher:{'stapler-class':'hudson.slaves.JNLPLauncher', $class:'hudson.slaves.JNLPLauncher', webSocket:true,
         workDirSettings:{disabled:false, workDirPath:'', internalDir:'remoting', failIfWorkDirIsMissing:false}},
       retentionStrategy:{'stapler-class':'hudson.slaves.RetentionStrategy$Always', $class:'hudson.slaves.RetentionStrategy$Always'},
       nodeProperties:{'stapler-class-bag':'true'}};
     const created = await post(credentials, base + '/computer/doCreateItem', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
-      body:new URLSearchParams({name:AGENT_NODE, type:'hudson.slaves.DumbSlave', json:JSON.stringify(form)}).toString()});
-    if (!created.ok && ![302, 303].includes(created.status)) throw new Error(`Jenkins refused to create the Bankai verification agent node (HTTP ${created.status}). Connect with an administrator API token.`);
+      body:new URLSearchParams({name:nodeName, type:'hudson.slaves.DumbSlave', json:JSON.stringify(form)}).toString()});
+    if (!created.ok && ![302, 303].includes(created.status)) throw new Error(`Jenkins refused to create the Bankai ${purpose} node (HTTP ${created.status}). Connect with an administrator API token.`);
   }
   const jnlp = await fetchJenkins(credentials, node + 'jenkins-agent.jnlp');
   const secret = jnlp.ok ? (await jnlp.text()).match(/<argument>([0-9a-f]{64})<\/argument>/)?.[1] : null;
-  if (!secret) throw new Error('Jenkins did not provide the verification agent connection secret. Connect with an administrator API token.');
+  if (!secret) throw new Error(`Jenkins did not provide the ${purpose} connection secret. Connect with an administrator API token.`);
 
   const target = new URL(base);
   target.hostname = 'host.docker.internal';
-  await docker(['build', '-q', '-t', AGENT_IMAGE, buildContext]);
-  await docker(['rm', '-f', AGENT_CONTAINER]).catch(() => {});
-  await docker(['run', '-d', '--name', AGENT_CONTAINER, '--restart', 'unless-stopped', '--add-host', 'host.docker.internal:host-gateway',
-    '-v', '/var/run/docker.sock:/var/run/docker.sock', ...(target.protocol === 'http:' ? ['-e', 'BANKAI_ALLOW_LOCAL_JENKINS_HTTP=1'] : []),
-    AGENT_IMAGE, '-url', target.toString().replace(/\/$/, ''), '-secret', secret, '-name', AGENT_NODE, '-webSocket', '-workDir', '/home/jenkins/agent']);
+  await ensureCiNetwork(docker);
+  await setup();
+  await docker(['build', '-q', ...build]);
+  await docker(['rm', '-f', container]).catch(() => {});
+  await docker(['run', '-d', '--name', container, '--restart', 'unless-stopped', '--network', CI_NETWORK, '--add-host', 'host.docker.internal:host-gateway',
+    ...runOptions, ...(target.protocol === 'http:' ? ['-e', 'BANKAI_ALLOW_LOCAL_JENKINS_HTTP=1'] : []),
+    build[build.indexOf('-t') + 1], '-url', target.toString().replace(/\/$/, ''), '-secret', secret, '-name', nodeName, '-webSocket', '-workDir', '/home/jenkins/agent']);
   for (let i = 0; i < attempts; i++) {
     const state = await fetchJenkins(credentials, node + 'api/json?tree=offline').catch(() => null);
     if (state?.ok && (await state.json()).offline === false) return {provisioned:true};
     await sleep(3000);
   }
-  return {provisioned:false, reason:`The verification agent container started but has not connected to Jenkins. Check "docker logs ${AGENT_CONTAINER}".`};
+  return {provisioned:false, reason:`The ${purpose} container started but has not connected to Jenkins. Check "docker logs ${container}".`};
 }
 
-module.exports = {ensureRequiredPlugins, ensureLocalVerificationAgent, ensureRootUrl, REQUIRED_PLUGINS, AGENT_NODE, AGENT_CONTAINER};
+/** The trusted-docker verification agent. It drives the host Docker engine to create disposable kind clusters. */
+function ensureLocalVerificationAgent(credentials, fetchJenkins, {docker, buildContext, sleep = defaultSleep, attempts = 40}) {
+  return provisionLocalAgent(credentials, fetchJenkins, {docker, sleep, attempts, label:'trusted-docker', node:AGENT_NODE,
+    description:'Bankai trusted verification agent (Docker on this computer)', container:AGENT_CONTAINER, purpose:'verification agent',
+    remoteHint:'Add a trusted-docker agent there (infrastructure/jenkins/agent).',
+    build:['--build-arg', 'BANKAI_INSECURE_REGISTRY=' + LOCAL_REGISTRY, '-t', AGENT_IMAGE, buildContext],
+    runOptions:['-v', '/var/run/docker.sock:/var/run/docker.sock']});
+}
+
+/**
+ * The pr-container CI agent, plus a registry it pushes PR images to. It runs untrusted pull-request code, so it gets
+ * no Docker socket, no added capabilities and no host ports. Rootless buildah needs user namespaces, which Docker's
+ * default seccomp profile blocks; that is the only relaxation.
+ */
+async function ensureLocalCiAgent(credentials, fetchJenkins, {docker, buildContext, sleep = defaultSleep, attempts = 40}) {
+  const result = await provisionLocalAgent(credentials, fetchJenkins, {docker, sleep, attempts, label:'pr-container', node:CI_NODE,
+    description:'Bankai pull-request CI agent (Docker on this computer)', container:CI_CONTAINER, purpose:'CI agent',
+    remoteHint:'Add a pr-container agent there (infrastructure/jenkins/ci-agent).',
+    setup: async () => {
+      if (!String(await docker(['ps', '-aq', '--filter', 'name=^bankai-registry$'])).trim()) {
+        await docker(['run', '-d', '--name', 'bankai-registry', '--restart', 'unless-stopped', '--network', CI_NETWORK,
+          '--network-alias', 'bankai-registry', '-v', 'bankai-registry-data:/var/lib/registry', 'registry:2.8.3']);
+      } else await docker(['start', 'bankai-registry']).catch(() => {});
+      // A verification agent from an earlier connect may predate the network; it must reach the registry to verify.
+      await docker(['network', 'connect', CI_NETWORK, AGENT_CONTAINER]).catch(() => {});
+    },
+    build:['-f', require('node:path').join(buildContext, 'ci-agent', 'Dockerfile'), '--build-arg', 'BANKAI_IMAGE_REGISTRY=' + LOCAL_REGISTRY,
+      '--build-arg', 'BANKAI_INSECURE_REGISTRY=' + LOCAL_REGISTRY, '-t', CI_IMAGE, buildContext],
+    runOptions:['--security-opt', 'seccomp=unconfined']});
+  return result;
+}
+
+module.exports = {ensureRequiredPlugins, ensureLocalVerificationAgent, ensureLocalCiAgent, ensureRootUrl, REQUIRED_PLUGINS, AGENT_NODE, AGENT_CONTAINER};

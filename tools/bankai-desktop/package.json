@@ -29,6 +29,14 @@
       {
         "from": "../../infrastructure/jenkins/agent",
         "to": "jenkins/agent"
+      },
+      {
+        "from": "../../infrastructure/jenkins/build-oci.py",
+        "to": "jenkins/build-oci.py"
+      },
+      {
+        "from": "../../infrastructure/jenkins/ci-agent",
+        "to": "jenkins/ci-agent"
       }
     ],
     "protocols": [

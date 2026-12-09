@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {ensureRequiredPlugins, ensureLocalVerificationAgent, REQUIRED_PLUGINS} = require('./jenkins-provision.cjs');
+const {ensureRequiredPlugins, ensureLocalVerificationAgent, ensureLocalCiAgent, REQUIRED_PLUGINS} = require('./jenkins-provision.cjs');
 
 const local = {url:'http://localhost:8080', username:'admin', apiToken:'t'};
 const crumb = () => Response.json({crumbRequestField:'Jenkins-Crumb', crumb:'c1'});
@@ -44,16 +44,16 @@ test('names the plugins and the manual fix when the update center fails', async 
   await assert.rejects(ensureRequiredPlugins(local, fetchJenkins, noWait), e => /github-branch-source/.test(e.message) && /Manage Jenkins/.test(e.message));
 });
 
-function agentController({executors = 0, nodeExists = false} = {}) {
+function agentController({executors = 0, nodeExists = false, label = 'trusted-docker', node = 'bankai-trusted-docker-local'} = {}) {
   const state = {created:null, posts:[]};
   const fetchJenkins = async (_c, url, options = {}) => {
     if (url.endsWith('/crumbIssuer/api/json')) return crumb();
     if (options.method === 'POST') state.posts.push({url, headers:options.headers, body:options.body});
-    if (url.includes('/label/trusted-docker/api/json')) return Response.json({totalExecutors:executors, clouds:[]});
-    if (url.includes('/computer/bankai-trusted-docker-local/api/json')) return nodeExists || state.created ? Response.json({offline:!state.created}) : new Response('', {status:404});
+    if (url.includes(`/label/${label}/api/json`)) return Response.json({totalExecutors:executors, clouds:[]});
+    if (url.includes(`/computer/${node}/api/json`)) return nodeExists || state.created ? Response.json({offline:!state.created}) : new Response('', {status:404});
     if (url.endsWith('/computer/doCreateItem')) { state.created = new URLSearchParams(options.body); return new Response('', {status:302}); }
-    if (url.endsWith('/computer/bankai-trusted-docker-local/jenkins-agent.jnlp'))
-      return new Response('<jnlp><application-desc><argument>' + 'f'.repeat(64) + '</argument><argument>bankai-trusted-docker-local</argument></application-desc></jnlp>');
+    if (url.endsWith(`/computer/${node}/jenkins-agent.jnlp`))
+      return new Response('<jnlp><application-desc><argument>' + 'f'.repeat(64) + `</argument><argument>${node}</argument></application-desc></jnlp>`);
     throw new Error('unexpected ' + url);
   };
   return {state, fetchJenkins};
@@ -174,4 +174,46 @@ test('a retry ignores update-center failures left over from an earlier attempt',
     throw new Error('unexpected ' + url);
   };
   assert.deepEqual(await ensureRequiredPlugins(local, fetchJenkins, noWait), {installed:['github-branch-source'], restarted:false});
+});
+
+test('puts the verification agent on the CI network and trusts only the local registry', async () => {
+  const {fetchJenkins} = agentController();
+  const {calls, docker} = fakeDocker();
+  await ensureLocalVerificationAgent(local, fetchJenkins, {docker, buildContext:'/ctx', ...noWait});
+  assert.ok(calls.some(c => c.join(' ') === 'network create bankai-ci'));
+  assert.ok(calls.find(c => c[0] === 'build').includes('BANKAI_INSECURE_REGISTRY=bankai-registry:5000'));
+  const run = calls.find(c => c[0] === 'run');
+  assert.deepEqual(run.slice(run.indexOf('--network'), run.indexOf('--network') + 2), ['--network', 'bankai-ci']);
+});
+
+test('provisions an unprivileged pr-container CI agent and a local registry for a local controller', async () => {
+  const {state, fetchJenkins} = agentController({label:'pr-container', node:'bankai-pr-container-local'});
+  const {calls, docker} = fakeDocker();
+  const result = await ensureLocalCiAgent(local, fetchJenkins, {docker, buildContext:'/jenkins', ...noWait});
+  assert.equal(result.provisioned, true);
+  const form = JSON.parse(state.created.get('json'));
+  assert.equal(form.labelString, 'pr-container');
+  assert.equal(form.mode, 'EXCLUSIVE');
+  assert.ok(state.posts.every(post => post.headers['Jenkins-Crumb'] === 'c1'));
+  const registry = calls.find(c => c[0] === 'run' && c.includes('bankai-registry'));
+  assert.ok(registry && registry.includes('bankai-ci') && registry.includes('registry:2.8.3'));
+  assert.ok(!registry.some(arg => /^\d+:5000$|:5000:5000$/.test(arg)), 'the registry is not published on the host');
+  const build = calls.find(c => c[0] === 'build');
+  assert.ok(build.includes('/jenkins') && build.includes('BANKAI_IMAGE_REGISTRY=bankai-registry:5000'));
+  assert.equal(build[build.indexOf('-f') + 1].replace(/\\/g, '/'), '/jenkins/ci-agent/Dockerfile');
+  const run = calls.find(c => c[0] === 'run' && c.includes('bankai-ci-agent:local'));
+  assert.ok(run.includes('seccomp=unconfined'));
+  assert.ok(!run.some(arg => /docker\.sock|privileged|cap-add/.test(arg)), 'untrusted PR code gets no Docker socket or privileges');
+  assert.deepEqual(run.slice(run.indexOf('--network'), run.indexOf('--network') + 2), ['--network', 'bankai-ci']);
+  assert.deepEqual(run.slice(run.indexOf('-url'), run.indexOf('-url') + 2), ['-url', 'http://host.docker.internal:8080']);
+  assert.ok(calls.some(c => c.join(' ') === 'network connect bankai-ci bankai-verification-agent'));
+});
+
+test('the CI agent is never provisioned for a remote controller or when capacity exists', async () => {
+  for (const [creds, options] of [[{...local, url:'https://jenkins.corp.example'}, {}], [local, {executors:2}]]) {
+    const {state, fetchJenkins} = agentController({label:'pr-container', node:'bankai-pr-container-local', ...options});
+    const {calls, docker} = fakeDocker();
+    assert.equal((await ensureLocalCiAgent(creds, fetchJenkins, {docker, buildContext:'/jenkins', ...noWait})).provisioned, false);
+    assert.equal(state.posts.length + calls.length, 0);
+  }
 });

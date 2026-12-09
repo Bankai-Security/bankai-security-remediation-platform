@@ -44,14 +44,24 @@ Re-run on 2026-12-09 against a stock `jenkins/jenkins:2.580.3-lts-jdk21` contain
 1. Required plugins: all four installed from the update center in 187 s. They loaded dynamically, so Jenkins did not restart.
 2. Jenkins URL: the controller had none (the wizard was never finished). Connect set it to the connected address. Without it, builds have no `JENKINS_URL`, and the verifier failed with `configuration/invalid_request` (executed, before the fix).
 3. Verification agent: Bankai created an EXCLUSIVE `trusted-docker` node and started the Docker agent over WebSocket. It was online in 8 s.
-4. Preflight passed, with one warning: no `pr-container` CI agent.
+4. Preflight passed, with one warning: no `pr-container` CI agent. (Superseded by the CI agent run below.)
 5. A second connect changed nothing.
 6. A verification job on the auto-provisioned agent passed: SUCCESS, report archived, Desktop parse OK, cluster cleaned up.
 
+### CI agent and the full chain (2026-12-09)
+
+On a second fresh controller, connect also set up the `pr-container` CI agent. It created a private Docker network `bankai-ci` and a registry on it (`bankai-registry:5000`, not published on the host), and ran both agents on that network. Executed:
+
+1. Connect provisioned plugins, Jenkins URL, verification agent (8 s) and CI agent (7 s). Preflight passed with **no warnings**. A second connect changed nothing.
+2. A CI build at `owner-app/PR-1` ran on `bankai-pr-container-local` as `jenkins` (uid 1000). The agent had no Docker socket, no added capabilities and default seccomp off. The build used the generated Jenkinsfile's `python3 /opt/bankai/build-oci.py` step: rootless buildah built and pushed the PR image, and the step wrote `bankai-artifact.json` with the repository taken from the PR URL.
+3. Verification on `bankai-trusted-docker-local` pulled that image by digest from the private registry and passed all checks, including `ci-build-binding`, `registry-manifest-digest`, `artifact-provenance` and `smoke`. No cluster was left behind.
+4. Before that run, the rootless buildah setup was checked on four Dockerfile patterns: busybox `RUN`, alpine `apk add` + `adduser`, debian `apt-get`, and node `npm install` + `COPY --chown`. All built and pushed.
+
+Not covered: a real GitHub multibranch PR job (the CI job's Jenkins variables were set by hand) and Bankai's backend/Jira steps.
+
 Steps that still need a human:
 - Create a Jenkins API token. The UI asks for it; a password fails POSTs (L6).
-- Provide a `pr-container` CI agent for container-image builds. Connect warns about it but does not block.
-- Remote controllers: Bankai never attaches the user's computer as an agent. Their trusted-docker agent and agent settings (private registry auth, proxy, job path) stay manual.
+- Remote controllers: Bankai never attaches the user's computer as an agent. Their trusted-docker and pr-container agents, push/pull registry credentials, proxy and job path stay manual (see infrastructure/jenkins/README.md).
 - A controller whose update center is unreachable (air-gapped) gets the exact plugin list to install manually.
 
 Test-only setup in this run: the throwaway registry was plain HTTP, so the agent was told to treat it as insecure. Real registries use HTTPS.

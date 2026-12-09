@@ -106,4 +106,30 @@ Optional agent environment:
 - `BANKAI_CI_JOB_PATH`: folder or custom PR job names.
 - `BANKAI_ORPHAN_MAX_AGE_HOURS`: janitor age, default 2.
 
+## Pull-request CI agent image
+
+`ci-agent/Dockerfile` builds the `pr-container` agent that Bankai's generated Jenkinsfiles run on. It contains:
+- The toolchains Bankai can detect: Node.js with npm, pnpm and yarn; Python, with `python`/`pip` pointing at a writable virtual environment; Go; Maven; make; git.
+- Rootless buildah and skopeo, used by `build-oci.py` to build and push the PR image.
+
+Rust (cargo), Bun and a wrapper-less `gradle` are not included; add them in a derived image if your repositories need them.
+
+Build it from this directory, naming the registry CI pushes to. Each repository's image goes to `<registry>/<owner>/<repo>`:
+
+```
+docker build -f ci-agent/Dockerfile --build-arg BANKAI_IMAGE_REGISTRY=registry.example.com/bankai -t bankai-ci-agent .
+docker run -d --security-opt seccomp=unconfined -e REGISTRY_AUTH_FILE=/run/secrets/push-auth.json -v <auth file>:/run/secrets/push-auth.json:ro   bankai-ci-agent -url https://jenkins.example -secret <node secret> -name pr-container-1 -webSocket -workDir /home/jenkins/agent
+```
+
+This agent runs untrusted pull-request code:
+- Never mount the Docker socket, add capabilities or use `--privileged`.
+- Give it registry push rights only, and no other credentials.
+- `seccomp=unconfined` is needed only because Docker's default profile blocks the user namespaces rootless buildah uses. A custom profile that allows `unshare`/`clone` with `CLONE_NEWUSER` is tighter.
+
+The trusted verification agent must be able to pull from the same registry.
+
+Bankai Desktop does all of this automatically when Jenkins runs on the same computer:
+- It creates a private Docker network `bankai-ci` with a registry on it (`bankai-registry:5000`, plain HTTP, never published on the host).
+- It runs both agents on that network.
+
 `live/` holds the throwaway controller, test app and scripts used for docs/remediation-jenkins-live-matrix.md.
