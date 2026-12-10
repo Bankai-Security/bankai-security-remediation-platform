@@ -152,8 +152,9 @@ async function provisionLocalAgent(credentials, fetchJenkins, {docker, sleep, at
   const secret = jnlp.ok ? (await jnlp.text()).match(/<argument>([0-9a-f]{64})<\/argument>/)?.[1] : null;
   if (!secret) throw new Error(`Jenkins did not provide the ${purpose} connection secret. Connect with an administrator API token.`);
 
-  const target = new URL(base);
-  target.hostname = 'host.docker.internal';
+  // The Bankai-managed controller shares the agents' Docker network; a user's own controller is reached through the host.
+  const target = new URL(credentials.agentUrl || base);
+  if (!credentials.agentUrl) target.hostname = 'host.docker.internal';
   await ensureCiNetwork(docker);
   await setup();
   await docker(['build', '-q', ...build]);

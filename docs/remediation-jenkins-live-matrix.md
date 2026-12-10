@@ -37,6 +37,35 @@ What was not run: the Bankai backend, GitHub, Jira, and the CI half of the pipel
 | Orphaned cluster janitor | **Executed and passed.** A planted `bankai-…` cluster was reaped | — |
 | Wrong CI job path | — | **Executed and passed.** `configuration/invalid_request` |
 
+## One-button connect, Bankai-managed Jenkins (2026-12-10)
+
+Run on the development PC. Docker Desktop was installed per-user and stopped. A user-owned Jenkins 2.580.2 was already on port 8080 and was left alone. The old Bankai agents and registry were removed first. Desktop's modules ran directly, without the Electron window or the SSO sign-in.
+
+| Step | Result |
+|---|---|
+| Docker readiness | **Passed after fix L26.** Detection reported the per-user install as stopped, started Docker Desktop and had the Linux engine ready in 42 s. No install, no prompt |
+| Managed controller | **Passed after fix L27.** Image `bankai-jenkins:local` built, controller up on `127.0.0.1:8085` (8080 taken), admin account and API token created by Desktop. Bundled `bankai-credentials` 0.1.1 active. Anonymous API returns 403 |
+| Provisioning | **Passed.** Required plugins already baked in; Jenkins URL set; `trusted-docker` agent online in 8 s, `pr-container` agent in 25 s; both reach the controller by container name on `bankai-ci`. Preflight: no warnings. 50 s end to end |
+| Reconnect | **Passed after fix L28.** Second connect: same container, port and token; no rebuild; agents reused; 2 s |
+
+Not covered by this run: the Docker install itself (Docker was already installed), reboot resume, a clean VM, and a full fix → CI → deploy → verify ticket on the managed controller.
+
+Sign-in to the user-owned Jenkins (2.580.2 on port 8080, Jenkins' own username and password form), run the same day with Desktop's real sign-in window in Electron:
+
+| Step | Result |
+|---|---|
+| Sign-in window | **Passed.** Jenkins' own login page opened in Desktop's window; the user signed in there. Bankai never saw the password. The window closed by itself 10 s after opening |
+| Token | **Passed.** Bankai minted an API token named for this PC from the signed-in session (crumb plus session cookie). The token authenticated as the user, and the account was confirmed as administrator |
+| Clean-up | **Passed.** The test revoked exactly that token by its UUID (HTTP 200); the token then got 401. Nothing was provisioned on this Jenkins |
+
+Not covered: an external identity provider (GitHub, Google, SAML), and a non-administrator account.
+
+Fixes found by the run:
+
+- **L26.** Docker Desktop installed per user (`%LOCALAPPDATA%\Programs\DockerDesktop`) was reported as missing. Bankai then downloaded the 605 MB installer and failed. Detection now checks the per-user path and treats any working `docker` CLI as installed. winget is also looked up in `WindowsApps` when it is not on `PATH`, and the downloaded installer is deleted after use.
+- **L27.** The managed controller crash-looped: `excludeClientIPFromCrumb` no longer exists in Jenkins 2.580's crumb issuer, so JCasC refused to boot. The setting was removed (CSRF stays on by default). Desktop now reads the boot error from a restart-looping container and shows it, instead of waiting 5 minutes.
+- **L28.** Every reconnect rebuilt and recreated the controller, because Docker's containerd image store gives a new image ID on each identical build. The container now carries a hash of its build inputs as a label, and is rebuilt only when a Desktop update changes them.
+
 ## One-time connect claim
 
 Re-run on 2026-12-09 against a stock `jenkins/jenkins:2.580.3-lts-jdk21` container. It started with no plugins, no agents and the setup wizard not completed, and ran with no restart policy. Desktop's connect provisioning (`tools/bankai-desktop/jenkins-provision.cjs`) was called directly. Executed:

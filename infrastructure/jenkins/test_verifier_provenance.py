@@ -8,6 +8,7 @@ from pathlib import Path
 import runpy
 import tempfile
 import unittest
+import urllib.error
 from unittest.mock import MagicMock, patch
 
 SCRIPT = Path(__file__).with_name("verify-deployment.py").resolve()
@@ -60,7 +61,7 @@ class VerifierProvenance(unittest.TestCase):
             if poll:
                 process.return_value.poll.side_effect = poll
             process.return_value.stderr.read.return_value = b"error: lost connection to pod"
-            opener.return_value.open.side_effect = [io.BytesIO(value) for value in probes]
+            opener.return_value.open.side_effect = [value if isinstance(value, Exception) else io.BytesIO(value) for value in probes]
             code = 0
             try:
                 with patch("time.sleep"):
@@ -93,3 +94,27 @@ class VerifierProvenance(unittest.TestCase):
         self.assertTrue(checks["registry-manifest-digest"])
         self.assertFalse(checks["report-complete"])
         self.assertFalse(final["partial"])
+
+    def test_missing_version_endpoint_is_limited_not_failed(self):
+        missing = urllib.error.HTTPError("http://127.0.0.1/version", 404, "Not Found", {}, None)
+        code, report = self.execute(probes=(missing, b"home", b"ready", b"ok"))
+        checks = {item["name"]: item["passed"] for item in report["checks"]}
+        self.assertEqual(report.get("verificationState"), "limited", report)
+        self.assertEqual(report["missingCoverage"], ["/version"])
+        self.assertIsNone(report["observedCommitSha"])
+        self.assertTrue(checks["artifact-matches"] and checks["http-root-for-version-matches"])
+        self.assertFalse(checks["version-matches"])
+        self.assertNotIn("failureCode", report)
+
+    def test_missing_every_contract_endpoint_is_limited(self):
+        def missing(path):
+            return urllib.error.HTTPError("http://127.0.0.1" + path, 404, "Not Found", {}, None)
+        code, report = self.execute(probes=(missing("/version"), b"home", missing("/ready"), b"home", missing("/smoke"), b"home"))
+        self.assertEqual(report.get("verificationState"), "limited", report)
+        self.assertEqual(report["missingCoverage"], ["/version", "/ready", "/smoke"])
+
+    def test_missing_version_still_requires_matching_digests(self):
+        missing = urllib.error.HTTPError("http://127.0.0.1/version", 404, "Not Found", {}, None)
+        code, report = self.execute("running", probes=(missing, b"home", b"ready", b"ok"))
+        self.assertEqual(code, 1)
+        self.assertNotEqual(report.get("verificationState"), "limited")

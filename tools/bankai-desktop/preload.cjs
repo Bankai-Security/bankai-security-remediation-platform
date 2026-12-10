@@ -12,6 +12,14 @@ contextBridge.exposeInMainWorld('bankaiDesktop', Object.freeze({
   openExternal: (url) => ipcRenderer.invoke('bankai:open-external', url),
   getJenkinsConnection: () => ipcRenderer.invoke('bankai:jenkins-get-connection'),
   connectJenkins: (input) => ipcRenderer.invoke('bankai:jenkins-connect', input),
+  prepareJenkinsAutoConnect: (input) => ipcRenderer.invoke('bankai:jenkins-auto-prepare', input),
+  finishJenkinsAutoConnect: (input) => ipcRenderer.invoke('bankai:jenkins-auto-finish', input),
+  onJenkinsSetupProgress: (callback) => {
+    const listener = (_event, progress) => callback(progress);
+    ipcRenderer.on('bankai:jenkins-setup-progress', listener);
+    return () => ipcRenderer.removeListener('bankai:jenkins-setup-progress', listener);
+  },
+  notifySignedOut: () => ipcRenderer.invoke('bankai:notify-signed-out'),
   prepareDirectJob: (input) => ipcRenderer.invoke('bankai:jenkins-prepare-direct', input),
   ensureJenkinsPipeline: (enrollment) => ipcRenderer.invoke('bankai:jenkins-ensure-pipeline', enrollment),
   scanJenkinsMultibranch: (jobUrl) => ipcRenderer.invoke('bankai:jenkins-scan-multibranch', jobUrl),
@@ -32,5 +40,6 @@ contextBridge.exposeInMainWorld('bankaiDesktop', Object.freeze({
     ipcRenderer.on('bankai:jenkins-job-progress', listener);
     return () => ipcRenderer.removeListener('bankai:jenkins-job-progress', listener);
   },
+  deviceId: ipcRenderer.sendSync('bankai:device-id'),
   platform: process.platform,
 }));

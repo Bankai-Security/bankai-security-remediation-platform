@@ -17,6 +17,26 @@ const passed = {
 };
 
 describe("buildEvidenceMarkdown", () => {
+  it("reports limited verification as passed with the missing endpoints, not as fully verified", () => {
+    const md = buildEvidenceMarkdown(ticket, { ...passed, verification_commit_sha: null, verification_report: {
+      verificationState: "limited", missingCoverage: ["/version", "/ready"],
+      checks: [{ name: "version-matches", passed: false }, { name: "http-root-for-version-matches", passed: true }, { name: "health-endpoint", passed: false }] } }, 0);
+    expect(md.split("\n")[0]).toBe("## ✅ Verified (limited): ready for your review");
+    expect(md).toContain("deployed and responding");
+    expect(md).toContain("no /version, /ready endpoints");
+    expect(md).toMatch(/\| Verification \| ✅ Passed \(limited\)/);
+    expect(md).not.toContain("**Failed checks:**");
+  });
+
+  it("completes CI-only when the run built no image, instead of waiting", () => {
+    const md = buildEvidenceMarkdown(ticket, { ...passed, conclusion: "passed", artifact_digest: null, deployment_status: null,
+      verification_status: null, verification_artifact_digest: null, verification_report: null }, 0);
+    expect(md.split("\n")[0]).toBe("## ✅ CI passed: deployment not verified");
+    expect(md).toContain("no root Dockerfile");
+    expect(md).toContain("Merge the Bankai setup pull request");
+    expect(md).not.toContain("in progress");
+  });
+
   it("leads with the outcome and a stage table, keeping run details collapsed", () => {
     const md = buildEvidenceMarkdown(ticket, passed, 0);
     const lines = md.split("\n");

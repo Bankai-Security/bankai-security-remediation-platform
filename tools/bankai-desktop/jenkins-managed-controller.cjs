@@ -1,0 +1,143 @@
+// A Jenkins controller Bankai Desktop runs for users who have none. The user never sees a Jenkins login: Desktop
+// generates the admin password, keeps it in the OS credential store and mints its own API token.
+const path = require('node:path');
+const {randomBytes, createHash} = require('node:crypto');
+const {mintApiToken, tokenNameForThisComputer} = require('./jenkins-token.cjs');
+
+const CONTAINER = 'bankai-jenkins';
+const IMAGE = 'bankai-jenkins:local';
+const VOLUME = 'bankai-jenkins-home';
+const NETWORK = 'bankai-ci';
+const ADMIN_USER = 'bankai-admin';
+const INPUTS_LABEL = 'security.bankai.controller-inputs';
+const FIRST_PORT = 8085;
+// Agents on the private Docker network reach the controller by container name.
+const AGENT_URL = `http://${CONTAINER}:8080`;
+const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+/** The first free loopback port from 8085 up, skipping ports in use by anything else on this computer. */
+async function findFreePort({start = FIRST_PORT, attempts = 50, isFree = portIsFree} = {}) {
+  for (let port = start; port < start + attempts; port++) if (await isFree(port)) return port;
+  throw new Error(`No free local port between ${start} and ${start + attempts - 1} for Jenkins. Close an app using these ports, then click Connect again.`);
+}
+
+function portIsFree(port) {
+  return new Promise(resolve => {
+    const server = require('node:net').createServer();
+    server.once('error', () => resolve(false));
+    server.once('listening', () => server.close(() => resolve(true)));
+    server.listen(port, '127.0.0.1');
+  });
+}
+
+/** Host port of an existing managed controller, or null when there is none. */
+async function existingController(docker) {
+  const id = String(await docker(['ps', '-aq', '--filter', `name=^${CONTAINER}$`])).trim();
+  if (!id) return null;
+  const port = String(await docker(['port', CONTAINER, '8080/tcp']).catch(() => '')).match(/:(\d+)\s*$/m)?.[1];
+  const inputs = String(await docker(['inspect', '--format', `{{index .Config.Labels "${INPUTS_LABEL}"}}`, CONTAINER]).catch(() => '')).trim();
+  return {port: port ? Number(port) : null, inputs};
+}
+
+/**
+ * Writes the image build context (Dockerfile and casc.yaml from the app's resources, plus the verified plugin) and
+ * returns a hash of it. Image IDs change on every rebuild with Docker's containerd store, so this hash, kept as a
+ * container label, is what says whether a Desktop update changed the controller.
+ */
+async function writeBuildContext({resourcesDir, contextDir, getPlugin, fsp = require('node:fs/promises')}) {
+  await fsp.mkdir(contextDir, {recursive: true});
+  const hash = createHash('sha256');
+  for (const name of ['Dockerfile', 'casc.yaml']) {
+    const bytes = await fsp.readFile(path.join(resourcesDir, 'managed-controller', name));
+    hash.update(name).update(bytes);
+    await fsp.writeFile(path.join(contextDir, name), bytes);
+  }
+  const plugin = await getPlugin();
+  hash.update('plugin').update(plugin);
+  await fsp.writeFile(path.join(contextDir, 'bankai-credentials.hpi'), plugin);
+  return hash.digest('hex').slice(0, 32);
+}
+
+/** A controller that failed to boot restarts in a loop; report its last error instead of waiting out the timeout. */
+async function bootFailure(docker) {
+  if (!docker) return null;
+  const restarts = Number(String(await docker(['inspect', '--format', '{{.RestartCount}}', CONTAINER]).catch(() => '0')).trim()) || 0;
+  if (restarts < 2) return null;
+  const log = String(await docker(['logs', '--tail', '200', CONTAINER]).catch(() => ''));
+  const lines = log.split(/\r?\n/);
+  // Prefer the exception text over the generic "Failed ConfigurationAsCode.init" line before it.
+  const line = lines.find(entry => /Exception:/.test(entry)) || lines.find(entry => /SEVERE/.test(entry)) || 'see "docker logs bankai-jenkins"';
+  return `Bankai Jenkins failed to start: ${line.trim().slice(0, 300)}`;
+}
+
+async function waitForJenkins(url, {fetchImpl = fetch, sleep = defaultSleep, attempts = 100, docker = null} = {}) {
+  for (let i = 0; i < attempts; i++) {
+    if (i % 5 === 4) { const failure = await bootFailure(docker); if (failure) throw new Error(failure); }
+    try {
+      const response = await fetchImpl(url.replace(/\/$/, '') + '/login', {redirect: 'manual', signal: AbortSignal.timeout(5000)});
+      if (response.status === 200 && response.headers.get('x-jenkins')) return;
+    } catch { /* Still starting. */ }
+    await sleep(3000);
+  }
+  throw new Error('The Bankai Jenkins container started but Jenkins did not come up within 5 minutes. Check "docker logs bankai-jenkins", then click Connect again.');
+}
+
+/**
+ * Starts (or reuses) the managed controller and returns credentials for it.
+ * `saved` is the earlier connection record, if any: its admin password and token are reused while they still work.
+ */
+async function ensureManagedController({docker, resourcesDir, contextDir, getPlugin, saved = null, fetchImpl = fetch, sleep = defaultSleep,
+  isFree = portIsFree, progress = () => {}, password = () => randomBytes(24).toString('base64url')}) {
+  const adminPassword = saved?.managed && saved.adminPassword ? saved.adminPassword : password();
+  let current = await existingController(docker);
+  // A volume from an earlier controller keeps its admin password; without the saved password Bankai cannot sign in.
+  if (current && !(saved?.managed && saved.adminPassword)) {
+    await docker(['rm', '-f', CONTAINER]);
+    await docker(['volume', 'rm', VOLUME]).catch(() => undefined);
+    current = null;
+  }
+  const port = current?.port ?? await findFreePort({isFree});
+  const url = `http://localhost:${port}`;
+
+  progress('Preparing Bankai Jenkins (first time takes a few minutes)…');
+  const inputs = await writeBuildContext({resourcesDir, contextDir, getPlugin});
+  await docker(['network', 'create', NETWORK]).catch(error => { if (!/already exists/i.test(error.message)) throw error; });
+
+  // Rebuild and recreate only when the container is missing or a Desktop update changed its inputs. The volume keeps
+  // jobs, agents and credentials across a recreate.
+  if (!current || current.inputs !== inputs) {
+    await docker(['build', '-q', '-t', IMAGE, contextDir]);
+    progress('Starting Bankai Jenkins…');
+    await docker(['rm', '-f', CONTAINER]).catch(() => undefined);
+    await docker(['run', '-d', '--name', CONTAINER, '--restart', 'unless-stopped', '--network', NETWORK, '--network-alias', CONTAINER,
+      '-p', `127.0.0.1:${port}:8080`, '-v', `${VOLUME}:/var/jenkins_home`,
+      '-e', `BANKAI_ADMIN_USER=${ADMIN_USER}`, '-e', `BANKAI_ADMIN_PASSWORD=${adminPassword}`, '-e', `BANKAI_JENKINS_URL=${url}/`,
+      '--label', `${INPUTS_LABEL}=${inputs}`, IMAGE]);
+  } else {
+    await docker(['start', CONTAINER]).catch(() => undefined);
+  }
+  await waitForJenkins(url, {fetchImpl, sleep, docker});
+
+  const basic = {Authorization: 'Basic ' + Buffer.from(`${ADMIN_USER}:${adminPassword}`).toString('base64')};
+  let apiToken = saved?.managed && saved.url === url ? saved.apiToken : null;
+  if (apiToken) {
+    const check = await fetchImpl(url + '/whoAmI/api/json', {headers: {Authorization: 'Basic ' + Buffer.from(`${ADMIN_USER}:${apiToken}`).toString('base64')}}).catch(() => null);
+    if (!check?.ok || !(await check.json()).authenticated) apiToken = null;
+  }
+  if (!apiToken) ({apiToken} = await mintApiToken(url, {fetchImpl, headers: basic, tokenName: tokenNameForThisComputer()}));
+  return {url, username: ADMIN_USER, apiToken, managed: true, adminPassword, agentUrl: AGENT_URL};
+}
+
+/** Is a user-owned Jenkins listening on one of the usual local ports? Returns its base URL or null. */
+async function findLocalJenkins({fetchImpl = fetch, ports = [8080, 8081, 8090]} = {}) {
+  for (const port of ports) {
+    const url = `http://localhost:${port}`;
+    try {
+      const response = await fetchImpl(url + '/login', {redirect: 'manual', signal: AbortSignal.timeout(2500)});
+      if (response.headers.get('x-jenkins')) return url;
+    } catch { /* Nothing there. */ }
+  }
+  return null;
+}
+
+module.exports = {ensureManagedController, findLocalJenkins, findFreePort, existingController, CONTAINER, IMAGE, VOLUME, ADMIN_USER, AGENT_URL};

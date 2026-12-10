@@ -104,6 +104,13 @@ jobs:
           cache: npm
           cache-dependency-path: tools/bankai-desktop/package-lock.json
       - run: npm ci
+      - name: Bundle the Bankai Jenkins plugin so connect needs no download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release download bankai-credentials --repo "$GITHUB_REPOSITORY" --dir ../../release/jenkins-plugin             --pattern 'bankai-credentials.hpi' --pattern 'bankai-credentials.hpi.sha256' --clobber
+          cd ../../release/jenkins-plugin && test "$(sha256sum bankai-credentials.hpi | cut -d" " -f1)" = "$(cut -d" " -f1 bankai-credentials.hpi.sha256)"
       - run: npm run package:win
       - name: Publish Bankai Desktop release
         # Installed apps update themselves from latest.yml in the newest full (non-pre) release, so every version

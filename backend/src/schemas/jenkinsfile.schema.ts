@@ -13,7 +13,7 @@ export type AcceptJenkinsfileProposalInput = z.infer<typeof acceptJenkinsfilePro
 
 export const updateJenkinsfilePullRequestSchema = z.object({
   prNumber: z.number().int().positive(),
-  branchName: z.string().regex(/^bankai\/jenkinsfile-[a-f0-9]{12}$/),
+  branchName: z.string().regex(/^bankai\/(?:jenkinsfile|setup)-[a-f0-9]{12}$/),
   content: z.string().min(1, "Jenkinsfile content is required.").max(100_000, "The Jenkinsfile is too large."),
 });
 

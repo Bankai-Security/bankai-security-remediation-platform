@@ -28,6 +28,27 @@ function validateEnrollment(input) {
 }
 const escape = value => String(value).replace(/[<>&"']/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&apos;'}[c]));
 
+function verifyPluginArchive(archive, checksumFile) {
+  const expected = checksumFile.toString('utf8').trim().split(/\s+/)[0];
+  const actual = createHash('sha256').update(archive).digest('hex');
+  if (!/^[a-f0-9]{64}$/i.test(expected) || actual !== expected.toLowerCase()) throw new Error('Bankai Jenkins plugin package failed its integrity check.');
+  if (archive[0] !== 0x50 || archive[1] !== 0x4b) throw new Error('Bankai Jenkins plugin package is not a valid HPI archive.');
+  return archive;
+}
+
+/** The installer ships the plugin, so connect needs no download. Falls back to the release when it is missing (dev runs). */
+function bankaiCredentialsPluginSource(bundledDir, {readFile = require('node:fs/promises').readFile, download = downloadBankaiCredentialsPlugin} = {}) {
+  return async () => {
+    if (bundledDir) {
+      const path = require('node:path');
+      const files = await Promise.all(['bankai-credentials.hpi', 'bankai-credentials.hpi.sha256']
+        .map(name => readFile(path.join(bundledDir, name)).catch(() => null)));
+      if (files[0] && files[1]) return verifyPluginArchive(files[0], files[1]);
+    }
+    return download();
+  };
+}
+
 async function downloadBankaiCredentialsPlugin() {
   async function download(name) {
     const url = `${BANKAI_PLUGIN_RELEASE}/${name}`;
@@ -43,11 +64,7 @@ async function downloadBankaiCredentialsPlugin() {
     return bytes;
   }
   const [archive, checksumFile] = await Promise.all([download('bankai-credentials.hpi'), download('bankai-credentials.hpi.sha256')]);
-  const expected = checksumFile.toString('utf8').trim().split(/\s+/)[0];
-  const actual = createHash('sha256').update(archive).digest('hex');
-  if (!/^[a-f0-9]{64}$/i.test(expected) || actual !== expected.toLowerCase()) throw new Error('Bankai Jenkins plugin package failed its integrity check.');
-  if (archive[0] !== 0x50 || archive[1] !== 0x4b) throw new Error('Bankai Jenkins plugin package is not a valid HPI archive.');
-  return archive;
+  return verifyPluginArchive(archive, checksumFile);
 }
 
 async function pluginInventory(credentials, fetchJenkins, { waitMs = 180000 } = {}) {
@@ -241,4 +258,4 @@ async function ensureManagedRepository(credentials, input, fetchJenkins, getPlug
   if (!configured.ok) throw new Error('Could not configure authenticated repository discovery.');
   return {name,url,created:!existing.ok};
 }
-module.exports = { ensureManagedRepository, ensureBankaiCredentialsPlugin, downloadBankaiCredentialsPlugin, validateEnrollment };
+module.exports = { ensureManagedRepository, ensureBankaiCredentialsPlugin, downloadBankaiCredentialsPlugin, bankaiCredentialsPluginSource, validateEnrollment, BANKAI_PLUGIN_VERSION };

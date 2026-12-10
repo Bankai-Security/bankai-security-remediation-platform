@@ -5,11 +5,13 @@ import WorkspaceBreadcrumb from '../../components/WorkspaceBreadcrumb';
 import './JenkinsDownload.css';
 import JenkinsDeploymentSetup from '../../components/JenkinsDeploymentSetup';
 import { canEdit } from '../../lib/roles';
+import { SETUP_STEPS, enableDefaultDeploymentVerification, openSetupPullRequestIfNeeded, setupStepState, type SetupStepId } from '../../lib/jenkins-auto-setup';
 
 
 const downloadUrl = import.meta.env.VITE_BANKAI_DESKTOP_DOWNLOAD_URL;
 type JenkinsJob = { name: string; url: string; color: string; supportsPullRequests?: boolean; isMultibranch?: boolean; directPullRequest?: boolean };
-type JenkinsConnection = { connected: boolean; url?: string; username?: string };
+type JenkinsConnection = { connected: boolean; url?: string; username?: string; managed?: boolean };
+type JenkinsConnectResult = JenkinsConnection & { jobs: JenkinsJob[]; pipeline: { name: string; url: string; created: boolean }; warnings?: string[] };
 type JenkinsJobProgress = { state: 'queued' | 'running' | 'success' | 'failure' | 'aborted'; buildUrl?: string; number?: number; timestamp?: number | null; durationMs?: number | null; commitSha?: string | null; bankaiCommitSha?: string | null; bankaiArtifactDigest?: string | null; targetUrl?: string | null; jobUrl?: string; correlationId?: string };
 type JenkinsParameterDefinition = { name: string; type: string; description: string; defaultValue: string; choices: string[] };
 type JenkinsBrowserBounds = { x: number; y: number; width: number; height: number };
@@ -39,7 +41,7 @@ function jenkinsBrowserBounds(width: number): JenkinsBrowserBounds {
 export default function JenkinsDownload() {
   const { project } = useProject();
   const [desktopStatus] = useState<'web' | 'desktop'>(typeof window !== 'undefined' && Boolean(window.bankaiDesktop) ? 'desktop' : 'web');
-  const desktopHref = downloadUrl || 'https://github.com/anubhavgpta/bankai-security-remediation-platform/releases/latest';
+  const desktopHref = downloadUrl || 'https://github.com/Bankai-Security/bankai-security-remediation-platform/releases/latest';
   const handoffUrl = new URL(desktopHref);
   if (project?.id) handoffUrl.searchParams.set('project', project.id);
   handoffUrl.searchParams.set('source', 'web-jenkins');
@@ -79,7 +81,11 @@ declare global {
       onJenkinsBrowserNavigation: (callback: (url: string) => void) => () => void;
       openExternal: (url: string) => Promise<void>;
       getJenkinsConnection: () => Promise<JenkinsConnection>;
-      connectJenkins: (input: { url: string; username: string; apiToken: string; repo: string; enrollment: JenkinsRepositoryEnrollment }) => Promise<JenkinsConnection & { jobs: JenkinsJob[]; pipeline: { name: string; url: string; created: boolean } }>;
+      connectJenkins: (input: { url: string; username: string; apiToken: string; repo: string; enrollment: JenkinsRepositoryEnrollment }) => Promise<JenkinsConnectResult>;
+      prepareJenkinsAutoConnect?: (input: { projectId: string; url?: string }) => Promise<{ url: string; managed: boolean; username: string; rebootRequired?: undefined } | { rebootRequired: true; url?: undefined }>;
+      finishJenkinsAutoConnect?: (input: { repo: string; enrollment: JenkinsRepositoryEnrollment }) => Promise<JenkinsConnectResult>;
+      onJenkinsSetupProgress?: (callback: (progress: { step: SetupStepId; message: string }) => void) => () => void;
+      notifySignedOut?: () => Promise<boolean>;
       prepareDirectJob: (input: {repo: string; pr: number; sha: string; token: string | null}) => Promise<{url:string}>;
       ensureJenkinsPipeline: (enrollment: JenkinsRepositoryEnrollment) => Promise<{ jobs: JenkinsJob[]; pipeline: { name: string; url: string; created: boolean } }>;
       scanJenkinsMultibranch: (jobUrl: string) => Promise<{ startedAt: number; previousTimestamp: number | string | null }>;
@@ -122,6 +128,10 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
   const [url, setUrl] = useState('');
   const [username, setUsername] = useState('');
   const [apiToken, setApiToken] = useState('');
+  const [setupStep, setSetupStep] = useState<SetupStepId | null>(null);
+  const [setupMessage, setSetupMessage] = useState<string | null>(null);
+  const [advanced, setAdvanced] = useState<'closed' | 'address' | 'token'>('closed');
+  const resumedConnect = useRef(false);
   const [jobs, setJobs] = useState<JenkinsJob[]>([]);
   const [selectedJob, setSelectedJob] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -304,41 +314,93 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
     } catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(false); }
   };
+  // Everything after Jenkins itself is connected: record the choice, show the pipeline and turn on verification.
+  const afterConnected = async (result: JenkinsConnectResult, repo: string) => {
+    const setup = await getJenkinsCheckoutSetup(projectId);
+    setReadiness(setup);
+    await setVerificationProvider(projectId, 'jenkins');
+    setChoice('enabled');
+    try { localStorage.setItem(`bankai-jenkins-choice:${projectId}`, 'enabled'); } catch { /* preference is optional */ }
+    void recordJenkinsAuditAction(projectId, 'connected').catch(() => undefined);
+    if (api && result.url) {
+      await enableDefaultDeploymentVerification(projectId, repo, api, result.url)
+        .then((enabled) => { if (enabled) setDeploymentEnabled(true); })
+        .catch(() => undefined);
+    }
+    setConnection(result); setJobs(result.jobs); setApiToken('');
+    let savedJob = '';
+    try { savedJob = localStorage.getItem(`bankai-jenkins-job:${projectId}`) || ''; } catch { /* optional convenience */ }
+    const validSavedJob = result.jobs.find((job) => job.url === result.pipeline.url) || result.jobs.find((job) => job.url === savedJob);
+    setSelectedJob(validSavedJob?.url ?? '');  setRun(null);
+    try {
+      if (validSavedJob) localStorage.setItem(`bankai-jenkins-job:${projectId}`, validSavedJob.url);
+      else localStorage.removeItem(`bankai-jenkins-job:${projectId}`);
+      if (validSavedJob?.supportsPullRequests) localStorage.setItem(`bankai-jenkins-pr-job:${projectId}`, validSavedJob.url);
+      else localStorage.removeItem(`bankai-jenkins-pr-job:${projectId}`);
+    } catch { /* optional readiness hint */ }
+    const pipelineNote = `${result.pipeline.created ? 'Created' : 'Verified'} repository multibranch pipeline ${result.pipeline.name} for ${repo}.`;
+    if (setup.jenkinsfileReady) { setMessage(`${pipelineNote} ${setup.jenkinsfileMessage}`); return; }
+    // The one step left for the user: merge Bankai's setup PR. Open it now instead of asking them to generate it.
+    const pullRequest = await openSetupPullRequestIfNeeded(projectId).catch(() => null);
+    setMessage(pullRequest
+      ? `${pipelineNote} Bankai opened setup PR #${pullRequest.number} (${pullRequest.url}). Merge it to start automatic CI, deployment and verification.`
+      : `${pipelineNote} Automatic CI is waiting. ${setup.jenkinsfileMessage}`);
+  };
+  const requireRepository = async () => {
+    const github = await getGithubConnection(projectId);
+    if (!github.connected || !github.repo) throw new Error('Connect a GitHub repository in project settings before connecting Jenkins.');
+    return github.repo;
+  };
   const connect = async (event: FormEvent) => {
     event.preventDefault();
     if (!api) return;
     setBusy(true); setError(null); setMessage(null);
     try {
-      const github = await getGithubConnection(projectId);
-      if (!github.connected || !github.repo) throw new Error('Connect a GitHub repository in project settings before connecting Jenkins.');
+      const repo = await requireRepository();
       const enrollment = await authorizeRepositoryWithApproval(
         api,
         projectId,
         url,
-        (repo) => setMessage(`GitHub approval is required once for ${repo}. The approval page for that repository's owner has opened; Bankai will continue Jenkins setup automatically when you approve it.`),
+        (name) => setMessage(`GitHub approval is required once for ${name}. The approval page for that repository's owner has opened; Bankai will continue Jenkins setup automatically when you approve it.`),
       );
-      const result = await api.connectJenkins({ url, username, apiToken, repo: github.repo, enrollment });
-      const setup = await getJenkinsCheckoutSetup(projectId);
-      setReadiness(setup);
-      await setVerificationProvider(projectId, 'jenkins');
-      setChoice('enabled');
-      try { localStorage.setItem(`bankai-jenkins-choice:${projectId}`, 'enabled'); } catch { /* preference is optional */ }
-      void recordJenkinsAuditAction(projectId, 'connected').catch(() => undefined);
-      setConnection(result); setJobs(result.jobs); setApiToken('');
-      let savedJob = '';
-      try { savedJob = localStorage.getItem(`bankai-jenkins-job:${projectId}`) || ''; } catch { /* optional convenience */ }
-      const validSavedJob = result.jobs.find((job) => job.url === result.pipeline.url) || result.jobs.find((job) => job.url === savedJob);
-      setSelectedJob(validSavedJob?.url ?? '');  setRun(null);
-      try {
-        if (validSavedJob) localStorage.setItem(`bankai-jenkins-job:${projectId}`, validSavedJob.url);
-        else localStorage.removeItem(`bankai-jenkins-job:${projectId}`);
-        if (validSavedJob?.supportsPullRequests) localStorage.setItem(`bankai-jenkins-pr-job:${projectId}`, validSavedJob.url);
-        else localStorage.removeItem(`bankai-jenkins-pr-job:${projectId}`);
-      } catch { /* optional readiness hint */ }
-      setMessage(`${result.pipeline.created ? 'Created' : 'Verified'} repository multibranch pipeline ${result.pipeline.name} for ${github.repo}. ${setup.jenkinsfileReady ? setup.jenkinsfileMessage : `Automatic CI is waiting. ${setup.jenkinsfileMessage}`}`);
+      await afterConnected(await api.connectJenkins({ url, username, apiToken, repo, enrollment }), repo);
     } catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(false); }
   };
+  // One button: Bankai Desktop makes Docker ready, then uses its own Jenkins or signs in to the one on this computer.
+  const connectAutomatically = async (address?: string) => {
+    if (!api) return;
+    if (!api.prepareJenkinsAutoConnect || !api.finishJenkinsAutoConnect) { setError('Update Bankai Desktop to connect Jenkins with one click.'); return; }
+    setChoice('enabled');
+    setBusy(true); setError(null); setMessage(null); setSetupStep('docker'); setSetupMessage(null);
+    const unsubscribe = api.onJenkinsSetupProgress?.((progress) => { setSetupStep(progress.step); setSetupMessage(progress.message); });
+    try {
+      const repo = await requireRepository();
+      const prepared = await api.prepareJenkinsAutoConnect({ projectId, url: address?.trim() || undefined });
+      if (prepared.rebootRequired) return;
+      setSetupStep('agents');
+      const enrollment = await authorizeRepositoryWithApproval(api, projectId, prepared.url,
+        (name) => setSetupMessage(`Approve Bankai's access to ${name} on the GitHub page that opened. Setup continues by itself after you approve.`));
+      const result = await api.finishJenkinsAutoConnect({ repo, enrollment });
+      await afterConnected(result, repo);
+      setSetupStep('ready');
+      setAdvanced('closed');
+    } catch (reason) {
+      setError(errorMessage(reason));
+      void reportJenkinsSetupFailure(projectId, errorMessage(reason)).catch(() => undefined);
+    } finally { unsubscribe?.(); setBusy(false); }
+  };
+  useEffect(() => {
+    // Bankai Desktop reopens this page with ?resumeConnect=1 after a restart that a Docker install needed.
+    if (!api || !canManage || resumedConnect.current) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('resumeConnect') !== '1') return;
+    resumedConnect.current = true;
+    params.delete('resumeConnect');
+    window.history.replaceState(null, '', `${window.location.pathname}${params.size ? `?${params}` : ''}`);
+    void connectAutomatically();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, canManage]);
   const disconnect = async () => {
     if (!api) return;
     setBusy(true); setError(null);
@@ -445,7 +507,8 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
 
       {choice !== 'enabled' && <div className="jk-empty" role="status">
         <strong>{choice === 'skipped' ? 'Jenkins is skipped for this repository' : 'Jenkins is not set up yet'}</strong>
-        <span>{choice === 'skipped' ? 'Other Bankai features remain available. Choose Use Jenkins at any time to verify fixes in CI.' : 'Choose Use Jenkins to connect your server. No Jenkins jobs run until you do.'}</span>
+        <span>{choice === 'skipped' ? 'Other Bankai features remain available. Choose Use Jenkins at any time to verify fixes in CI.' : 'Connect once. Bankai sets up Docker and Jenkins on this computer, or signs in to the Jenkins you already run, then verifies every fix on its own.'}</span>
+        {choice !== 'skipped' && <button className="jenkins-download-cta" type="button" onClick={() => void connectAutomatically()} disabled={busy}>{busy ? 'Connecting…' : 'Connect Jenkins'}</button>}
         {error && <p className="jenkins-browser-error" role="alert">{error}</p>}
         {message && <p className="jenkins-browser-status" role="status">{message}</p>}
       </div>}
@@ -459,28 +522,41 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
               <StepBadge state={connection.connected ? 'done' : 'todo'}>{connection.connected ? 'Connected' : 'Not connected'}</StepBadge>
             </div>
             <div className="jenkins-browser-setup">
-              {!connection.connected ? <form className="jk-connect-form" onSubmit={(event) => void connect(event)}>
-                <div className="jk-field jk-field--wide">
-                  <label htmlFor="jenkins-url">Jenkins address</label>
-                  <input id="jenkins-url" type="url" autoComplete="url" placeholder="https://jenkins.example.com" value={url} onChange={(event) => setUrl(event.target.value)} required />
-                </div>
-                <div className="jk-field">
-                  <label htmlFor="jenkins-username">Username</label>
-                  <input id="jenkins-username" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} required />
-                </div>
-                <div className="jk-field">
-                  <label htmlFor="jenkins-token">API token</label>
-                  <input id="jenkins-token" type="password" autoComplete="new-password" value={apiToken} onChange={(event) => setApiToken(event.target.value)} required />
-                </div>
+              {!connection.connected ? <div className="jk-connect-auto">
+                {setupStep ? <ol className="jk-checklist jk-setup-steps" aria-label="Connection progress">
+                  {SETUP_STEPS.map((step) => {
+                    const state = setupStepState(step.id, setupStep);
+                    return <li key={step.id} className={`jk-check jk-check--${state}`}><span className="jk-check-mark" aria-hidden="true" /><div><strong>{step.label}</strong>{state === 'waiting' && setupMessage && <span>{setupMessage}</span>}</div></li>;
+                  })}
+                </ol> : <p className="jk-hint">Bankai installs and starts Docker if needed, then runs its own Jenkins on this computer, or signs in to the Jenkins you already run here with its usual login. No API tokens to copy.</p>}
                 <div className="jk-form-foot">
-                  <p className="jk-hint">Create an API token in Jenkins under your user settings.</p>
-                  <button className="jenkins-download-cta" type="submit" disabled={busy}>{busy ? 'Connecting…' : 'Connect and find jobs'}</button>
+                  <button className="jenkins-download-cta" type="button" onClick={() => void connectAutomatically(advanced === 'address' ? url : undefined)} disabled={busy}>{busy ? 'Connecting…' : 'Connect Jenkins'}</button>
+                  {advanced === 'closed' && <button className="jenkins-text-button" type="button" onClick={() => setAdvanced('address')} disabled={busy}>Use a different Jenkins address</button>}
                 </div>
-              </form> : <>
+                {advanced !== 'closed' && <div className="jk-field jk-field--wide">
+                  <label htmlFor="jenkins-url">Jenkins address</label>
+                  <input id="jenkins-url" type="url" autoComplete="url" placeholder="https://jenkins.example.com" value={url} onChange={(event) => setUrl(event.target.value)} />
+                  {advanced === 'address' && <p className="jk-hint">Bankai opens this Jenkins' sign-in page and creates its own access token. <button className="jenkins-text-button" type="button" onClick={() => setAdvanced('token')}>Use an API token instead</button></p>}
+                </div>}
+                {advanced === 'token' && <form className="jk-connect-form" onSubmit={(event) => void connect(event)}>
+                  <div className="jk-field">
+                    <label htmlFor="jenkins-username">Username</label>
+                    <input id="jenkins-username" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} required />
+                  </div>
+                  <div className="jk-field">
+                    <label htmlFor="jenkins-token">API token</label>
+                    <input id="jenkins-token" type="password" autoComplete="new-password" value={apiToken} onChange={(event) => setApiToken(event.target.value)} required />
+                  </div>
+                  <div className="jk-form-foot">
+                    <p className="jk-hint">For Jenkins without a sign-in page Bankai can open. Create the token under your Jenkins user settings.</p>
+                    <button className="jk-button" type="submit" disabled={busy || !url}>{busy ? 'Connecting…' : 'Connect with token'}</button>
+                  </div>
+                </form>}
+              </div> : <>
                 <div className="jk-server">
                   <div className="jk-server-copy">
                     <span className="jk-server-url">{connection.url}</span>
-                    <span className="jk-server-user">Signed in as {connection.username}</span>
+                    <span className="jk-server-user">{connection.managed ? 'Bankai Jenkins on this computer' : `Signed in as ${connection.username}`}</span>
                   </div>
                   <div className="jk-server-actions">
                     <button className="jk-button" type="button" onClick={() => void openJenkinsDashboard()}>Open Jenkins</button>
@@ -514,7 +590,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
         <aside className="jk-aside" aria-label="Jenkins setup progress">
           <h2>Setup</h2>
           <ol className="jk-checklist">
-            <li className={`jk-check jk-check--${connection.connected ? 'done' : 'todo'}`}><span className="jk-check-mark" aria-hidden="true" /><div><strong>Connect Jenkins</strong><span>{connection.connected ? 'Connected' : 'Add your server and API token'}</span></div></li>
+            <li className={`jk-check jk-check--${connection.connected ? 'done' : 'todo'}`}><span className="jk-check-mark" aria-hidden="true" /><div><strong>Connect Jenkins</strong><span>{connection.connected ? 'Connected' : 'One click: Docker, Jenkins and agents'}</span></div></li>
             <li className={`jk-check jk-check--${jenkinsfileState}`}><span className="jk-check-mark" aria-hidden="true" /><div><strong>Jenkinsfile on the default branch</strong><span>{jenkinsfileState === 'done' ? 'Reviewed and merged' : jenkinsfileState === 'todo' ? 'Needs setup' : jenkinsfileState === 'waiting' ? 'Checking…' : 'Checked after you connect'}</span></div></li>
             <li className={`jk-check jk-check--${deploymentEnabled ? 'done' : 'optional'}`}><span className="jk-check-mark" aria-hidden="true" /><div><strong>Deployment verification</strong><span>{deploymentEnabled ? 'Enabled' : 'Optional'}</span></div></li>
           </ol>

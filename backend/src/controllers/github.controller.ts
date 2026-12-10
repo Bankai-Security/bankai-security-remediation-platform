@@ -5,9 +5,9 @@ import type { Request, Response } from "express";
 import { env } from "../env.js";
 import { recordActivity } from "../lib/activity.js";
 import { decrypt, encrypt } from "../lib/crypto.js";
-import { commitFileToBranch, createBranch, createPullRequest, deleteBranch, deleteWebhook, getBlob, getBlobs, getBranchHeadSha, getTree, GithubApiError, registerWebhook, subscribeWebhookEvents, updatePullRequestBranchFile, verifyConnection, type GithubCredentials, type GitTreeEntry } from "../lib/github.js";
+import { commitFileToBranch, createBranch, createPullRequest, deleteBranch, deleteWebhook, getBlob, getBlobs, getBranchHeadSha, getTree, GithubApiError, registerWebhook, subscribeWebhookEvents, updatePullRequestBranchFile, verifyConnection, type GithubCredentials, type GitTreeEntry, findOpenPullRequestByBranchPrefix } from "../lib/github.js";
 import { HttpError } from "../lib/http-error.js";
-import { buildJenkinsfile, generatePipelinePlan, validateJenkinsfile, type PipelineCommand, type PipelineStage } from "../lib/jenkinsfile-generator.js";
+import { buildJenkinsfile, DOCKERFILE_PATH, generatePipelinePlan, planDockerfile, validateDockerfile, validateJenkinsfile, type DockerfilePlan, type PipelineCommand, type PipelineStage } from "../lib/jenkinsfile-generator.js";
 import { logger } from "../lib/logger.js";
 import { enqueueRepoScan } from "../lib/queue.js";
 import { requireRole } from "../lib/roles.js";
@@ -627,12 +627,17 @@ export async function proposeJenkinsfile(req: Request, res: Response): Promise<v
   } catch {
     throw new HttpError(502, "Could not generate a repository-specific Jenkinsfile. Please try again.");
   }
-  const content = buildJenkinsfile(plan, context.tree.some(entry => entry.path === "Dockerfile"));
+  const hasDockerfile = hasRootDockerfile(context.tree);
+  const dockerfile = hasDockerfile ? null : planSetupDockerfile(context.tree, files);
+  const content = buildJenkinsfile(plan, hasDockerfile || dockerfile !== null);
   const validationError = validateJenkinsfile(content);
   if (validationError) throw new HttpError(502, "The generated Jenkinsfile did not pass validation. Please generate a new draft.");
   const assumptions = [...plan.assumptions];
   if (availableCommands.length === 0 && !assumptions.some((item) => /command|build|test/i.test(item))) {
     assumptions.push("Bankai could not verify a build or test command from the repository manifests. Add the correct commands before running this pipeline.");
+  }
+  if (!hasDockerfile && !dockerfile) {
+    assumptions.push("Bankai could not choose a Dockerfile template for this repository, so CI runs without building an image. Pull requests complete after CI; add a root Dockerfile to enable deployment verification.");
   }
   res.status(200).json({
     repo: context.creds.repo,
@@ -643,8 +648,54 @@ export async function proposeJenkinsfile(req: Request, res: Response): Promise<v
     summary: plan.summary,
     assumptions,
     detectedCommands: availableCommands,
+    // The setup PR adds this Dockerfile alongside the Jenkinsfile. It is regenerated server-side on accept, never taken from the client.
+    dockerfile: dockerfile && { path: DOCKERFILE_PATH, content: dockerfile.content, ecosystem: dockerfile.ecosystem,
+      containerPort: dockerfile.containerPort, summary: dockerfile.summary, assumptions: dockerfile.assumptions },
   });
 }
+
+function hasRootDockerfile(tree: GitTreeEntry[]): boolean {
+  return tree.some((entry) => entry.path === DOCKERFILE_PATH);
+}
+
+/** The allowlisted Dockerfile template for a repository without one, or null when no ecosystem is confidently detected. */
+export function planSetupDockerfile(tree: GitTreeEntry[], files: Array<{ path: string; content: string }>): DockerfilePlan | null {
+  if (hasRootDockerfile(tree)) return null;
+  const plan = planDockerfile({ paths: tree.filter((entry) => entry.type === "blob").map((entry) => entry.path), files });
+  return plan && validateDockerfile(plan.content).containerPort === plan.containerPort ? plan : null;
+}
+
+/** Files and wording for the single "Bankai setup" pull request. */
+export function buildSetupPullRequest(input: { repo: string; jenkinsfile: string; dockerfile: DockerfilePlan | null; summary: string; assumptions: string[]; baseSha: string }) {
+  const files = [{ path: JENKINSFILE_PATH, content: input.jenkinsfile }, ...(input.dockerfile ? [{ path: DOCKERFILE_PATH, content: input.dockerfile.content }] : [])];
+  const body = [
+    "Bankai prepared this setup from the repository's manifests and CI configuration. A project member started it by connecting Jenkins or accepting a Jenkinsfile draft. Nothing runs until this pull request is reviewed and merged.",
+    "",
+    `**Jenkinsfile:** ${input.summary}`,
+    ...(input.dockerfile ? ["", `**Dockerfile (${input.dockerfile.ecosystem}, port ${input.dockerfile.containerPort}):** ${input.dockerfile.summary}`,
+      "Bankai built it from a reviewed template; deployment verification deploys the image CI builds from it."] : []),
+    ...([...input.assumptions, ...(input.dockerfile?.assumptions ?? [])].length
+      ? ["", "**Assumptions to review:**", ...[...input.assumptions, ...(input.dockerfile?.assumptions ?? [])].map((item) => `- ${item}`)] : []),
+    "",
+    `Review ${files.map((file) => `\`${file.path}\``).join(" and ")} before merging. This PR adds no deployment credentials or secrets.`,
+    ...(input.dockerfile ? [] : ["", "No Dockerfile is included, so pull requests complete after CI without deployment verification until the repository has a root Dockerfile."]),
+    "",
+    `Generated from ${input.baseSha}. The repository default branch was unchanged at PR creation.`,
+  ].join("\n");
+  return { files, title: input.dockerfile ? `Bankai setup: Jenkinsfile and Dockerfile for ${input.repo}` : `Bankai setup: Jenkinsfile for ${input.repo}`, body };
+}
+
+/** Records the setup Dockerfile's EXPOSEd port as the deployment container port, when deployment is already configured. */
+async function recordContainerPort(supabase: SupabaseClient, projectId: string, containerPort: number): Promise<boolean> {
+  const { data } = await supabase.from("projects").select("jenkins_deployment_config").eq("id", projectId).maybeSingle();
+  const config = data?.jenkins_deployment_config;
+  if (!config || typeof config !== "object" || config.containerPort === containerPort) return Boolean(config);
+  const { error } = await supabase.from("projects").update({ jenkins_deployment_config: { ...config, containerPort } }).eq("id", projectId);
+  if (error) logger.warn({ err: error, projectId }, "Could not record the setup Dockerfile container port");
+  return !error;
+}
+
+const SETUP_BRANCH_PREFIXES = ["bankai/setup-", "bankai/jenkinsfile-"];
 
 export async function acceptJenkinsfileProposal(req: Request, res: Response): Promise<void> {
   const project = req.project!;
@@ -656,41 +707,41 @@ export async function acceptJenkinsfileProposal(req: Request, res: Response): Pr
   if (context.headSha !== input.baseSha) throw new HttpError(409, "The default branch changed while you reviewed this draft. Refresh and generate a new Jenkinsfile proposal.");
   if (findRootJenkinsfile(context.tree)) throw new HttpError(409, "A Jenkinsfile was added while you reviewed this draft. Refresh to review the repository version.");
 
-  const branchName = `bankai/jenkinsfile-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+  // One "Bankai setup" PR: the reviewed Jenkinsfile plus, when the repository has no root Dockerfile and the reviewed
+  // Jenkinsfile publishes an image, the allowlisted Dockerfile template (regenerated here, never taken from the client).
+  // Connect opens this PR automatically, and people retry: reuse an open Bankai setup PR instead of opening another.
+  const open = await Promise.resolve().then(() => findOpenPullRequestByBranchPrefix(context.creds, SETUP_BRANCH_PREFIXES, context.branch)).catch(() => null);
+  if (open) {
+    res.status(200).json({ pullRequest: open, branchName: open.headRef, existing: true, path: JENKINSFILE_PATH });
+    return;
+  }
+  const publishesImage = input.content.includes("/opt/bankai/build-oci.py");
+  const dockerfile = !hasRootDockerfile(context.tree) && publishesImage
+    ? planSetupDockerfile(context.tree, await fetchJenkinsContextFiles(context.creds, context.tree)) : null;
+  const setup = buildSetupPullRequest({ repo: context.creds.repo, jenkinsfile: input.content, dockerfile, summary: input.summary, assumptions: input.assumptions, baseSha: context.headSha });
+  const branchName = `bankai/setup-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
   try {
     await createBranch(context.creds, { baseBranch: context.branch, branchName });
     const { commitSha } = await commitFileToBranch(context.creds, {
       branch: branchName,
       baseSha: context.headSha,
-      message: "Add reviewed Jenkins pipeline proposal",
-      files: [{ path: JENKINSFILE_PATH, content: input.content }],
+      message: dockerfile ? "Add reviewed Bankai setup: Jenkinsfile and Dockerfile" : "Add reviewed Jenkins pipeline proposal",
+      files: setup.files,
     });
-    const pullRequest = await createPullRequest(context.creds, {
-      head: branchName,
-      base: context.branch,
-      title: `Add Jenkinsfile for ${context.creds.repo}`,
-      body: [
-        "Bankai prepared this Jenkinsfile from the repository's manifests and CI configuration. A project member reviewed and accepted the draft before Bankai created this pull request.",
-        "",
-        `**Summary:** ${input.summary}`,
-        ...(input.assumptions.length ? ["", "**Assumptions to review:**", ...input.assumptions.map((item) => `- ${item}`)] : []),
-        "",
-        "Review the Jenkinsfile and commands before merging. This PR contains only the Jenkinsfile; it does not add deployment steps or credentials.",
-        "",
-        `Generated from ${context.headSha}. The repository default branch was unchanged at PR creation.`,
-      ].join("\n"),
-    });
+    const pullRequest = await createPullRequest(context.creds, { head: branchName, base: context.branch, title: setup.title, body: setup.body });
+    const containerPortRecorded = dockerfile ? await recordContainerPort(userScopedClient(req), project.id, dockerfile.containerPort) : false;
     await recordActivity(userScopedClient(req), {
       projectId: project.id,
       actorId: req.user!.id,
       actorLabel: displayNameFromUser(req.user!),
       eventType: "pipeline",
-      summary: "opened a Jenkinsfile proposal PR",
+      summary: dockerfile ? "opened a Bankai setup PR (Jenkinsfile and Dockerfile)" : "opened a Jenkinsfile proposal PR",
       linkLabel: `${context.creds.repo}#${pullRequest.number}`,
       linkTo: "jenkins",
       meta: `branch ${branchName} · commit ${commitSha}`,
     });
-    res.status(201).json({ pullRequest, branchName, commitSha, path: JENKINSFILE_PATH });
+    res.status(201).json({ pullRequest, branchName, commitSha, path: JENKINSFILE_PATH, files: setup.files.map((file) => file.path),
+      dockerfile: dockerfile && { path: DOCKERFILE_PATH, ecosystem: dockerfile.ecosystem, containerPort: dockerfile.containerPort, containerPortRecorded } });
   } catch (error) {
     await deleteBranch(context.creds, branchName);
     if (error instanceof GithubApiError) throw new HttpError(error.status === 403 ? 403 : 502, error.message);

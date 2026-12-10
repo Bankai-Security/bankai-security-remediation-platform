@@ -521,6 +521,15 @@ export async function createPullRequest(
   throw new GithubApiError(body.message ?? `Could not open a pull request (status ${res.status}).`, res.status);
 }
 
+/** An open, same-repository pull request whose branch starts with one of `prefixes`, or null. Reads up to 100 open PRs. */
+export async function findOpenPullRequestByBranchPrefix(creds: GithubCredentials, prefixes: string[], base?: string): Promise<CreatedPullRequest | null> {
+  const query = new URLSearchParams({ state: "open", per_page: "100", ...(base ? { base } : {}) });
+  const res = await githubFetch(creds, `/repos/${creds.repo}/pulls?${query}`);
+  if (!res.ok) throw new GithubApiError(`Could not list open pull requests (status ${res.status}).`, res.status);
+  const open = ((await res.json()) as GithubPullRequestApiBody[]).map(toCreatedPullRequest);
+  return open.find(pr => !pr.fromFork && prefixes.some(prefix => pr.headRef?.startsWith(prefix))) ?? null;
+}
+
 // Not on the webhook-driven merge-detection path — used by the manual
 // "Sync with GitHub" fallback (ticket.controller.ts's syncGithubPrStatuses)
 // for setups where GitHub can't reach this backend's webhook endpoint (e.g.

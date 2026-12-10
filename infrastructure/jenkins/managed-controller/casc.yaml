@@ -1,0 +1,18 @@
+# Configuration for the Bankai-managed controller. Values in ${...} come from the environment Desktop starts it with.
+jenkins:
+  numExecutors: 0          # builds run only on Bankai's agents, never on the controller
+  mode: EXCLUSIVE
+  systemMessage: "Managed by Bankai Desktop. Bankai creates and updates its jobs and agents."
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: ${BANKAI_ADMIN_USER}
+          password: ${BANKAI_ADMIN_PASSWORD}
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+  # CSRF protection is on by default in this Jenkins version and is left that way.
+unclassified:
+  location:
+    url: ${BANKAI_JENKINS_URL}

@@ -158,6 +158,22 @@ def fetch_probe(port, path):
         time.sleep(random.uniform(0.5, 1) * min(4, 0.5 * 2**attempt))
 
 
+# Contract endpoints an app may lack. A 404 on one degrades the result to `limited` instead of failing it, as long as
+# the app answers on `/` and every digest check passed.
+COVERAGE_CHECKS = {"/version": "version-matches", "/ready": "health-endpoint", "/smoke": "smoke"}
+
+
+def version_probe(port):
+    """Returns (observed revision, missing). A 404 on /version counts as missing once / answers."""
+    try:
+        return fetch_probe(port, "/version").decode().strip(), False
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+    fetch_probe(port, "/")
+    return None, True
+
+
 def application_probe(port, path, expected):
     try:
         return fetch_probe(port, path) == expected, False
@@ -398,17 +414,23 @@ def run():
                 return forwarded_port()
 
             forwarded_port()
+            missing = []
             try:
-                observed_sha = fetch_probe(forwarded_port, "/version").decode().strip()
+                observed_sha, version_missing = version_probe(forwarded_port)
             except (urllib.error.URLError, OSError) as error:
                 raise CodeFailure("app_unreachable", f"The application did not answer on container port {container_port}: "
                                   + redact(getattr(error, "reason", error))) from None
             report["observedCommitSha"] = observed_sha
-            check("version-matches", observed_sha == sha)
-            if observed_sha != sha:
-                classify("code", "version_mismatch", "The running application reports revision " + observed_sha[:40]
-                         + " instead of the pull request head", CODE_ACTION)
-            missing = []
+            if version_missing:
+                # No /version: the app answered on /, and the artifact digest checks above still prove which image runs.
+                missing.append("/version")
+                check("http-root-for-version-matches", True)
+                check("version-matches", False)
+            else:
+                check("version-matches", observed_sha == sha)
+                if observed_sha != sha:
+                    classify("code", "version_mismatch", "The running application reports revision " + observed_sha[:40]
+                             + " instead of the pull request head", CODE_ACTION)
             for name, path, expected in (("health-endpoint", "/ready", b"ready"), ("smoke", "/smoke", b"ok")):
                 passed, fallback = application_probe(forwarded_port, path, expected)
                 if fallback:
@@ -417,8 +439,8 @@ def run():
                 check(name, passed and not fallback)
                 if not passed:
                     classify("code", name + "_failed", f"{path} returned an unexpected response", CODE_ACTION)
-            if missing and observed_sha == sha and all(item["passed"] for item in report["checks"]
-                    if item["name"] not in ({"report-complete"} | {"health-endpoint" if p == "/ready" else "smoke" for p in missing})):
+            if missing and (observed_sha == sha or "/version" in missing) and all(item["passed"] for item in report["checks"]
+                    if item["name"] not in ({"report-complete"} | {COVERAGE_CHECKS[p] for p in missing})):
                 report["verificationState"] = "limited"
                 report["missingCoverage"] = missing
     except CodeFailure as error:

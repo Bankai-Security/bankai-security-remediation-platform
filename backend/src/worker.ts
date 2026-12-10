@@ -1,5 +1,6 @@
 import { Worker } from "bullmq";
 import { deliverNextPipelineEvidence } from "./lib/jenkins-evidence-delivery.js";
+import { sweepPipelineDeadlines } from "./lib/pipeline-deadline-sweep.js";
 import { processFixPrJob } from "./jobs/fix-pr.job.js";
 import { processRepoScanJob } from "./jobs/repo-scan.job.js";
 import { processJenkinsRetryJob } from "./jobs/jenkins-retry.job.js";
@@ -49,3 +50,14 @@ const drainEvidence = async () => {
 };
 void drainEvidence();
 setInterval(() => { void drainEvidence(); }, 15_000).unref();
+
+// Deadlines used to apply only when someone opened Tickets. Check them here so an offline Desktop shows as timed out.
+let sweepingDeadlines = false;
+const sweepDeadlines = async () => {
+  if (sweepingDeadlines) return;
+  sweepingDeadlines = true;
+  try { await sweepPipelineDeadlines(); }
+  catch (error) { logger.warn({err:error}, "Pipeline deadline sweep will retry"); }
+  finally { sweepingDeadlines = false; }
+};
+setInterval(() => { void sweepDeadlines(); }, 60_000).unref();

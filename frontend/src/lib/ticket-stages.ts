@@ -24,8 +24,22 @@ function deployConfigured(t: Ticket): boolean {
   return t.cdStatus !== 'not_configured' || Boolean(t.pipeline?.deploymentConfigured);
 }
 
+/** Verification passed with limits: the right image is deployed and answering, but the app lacks /version, /ready or /smoke. */
+export function isLimitedVerification(t: Ticket): boolean {
+  return t.cdVerificationStatus === 'passed' && t.pipeline?.verificationState === 'limited';
+}
+
+/**
+ * CI passed but built no image (no root Dockerfile yet, or the Bankai setup PR is unmerged), so nothing will deploy.
+ * The run is complete after CI; showing "Waiting to deploy" would wait forever.
+ */
+export function isCiOnlyCompletion(t: Ticket): boolean {
+  return t.ciStatus === 'passed' && t.pipeline?.verificationState === 'not_configured'
+    && (t.cdStatus === 'not_configured' || !t.cdStatus);
+}
+
 function deployState(t: Ticket): StageState {
-  if (!deployConfigured(t)) return 'off';
+  if (!deployConfigured(t) || isCiOnlyCompletion(t)) return 'off';
   switch (t.cdStatus) {
     case 'passed': return 'done';
     case 'failed': case 'cancelled': return 'error';
@@ -36,7 +50,7 @@ function deployState(t: Ticket): StageState {
 }
 
 function verifyState(t: Ticket): StageState {
-  if (!deployConfigured(t)) return 'off';
+  if (!deployConfigured(t) || isCiOnlyCompletion(t)) return 'off';
   switch (t.cdVerificationStatus) {
     case 'passed': return 'done';
     case 'failed': return 'error';
@@ -55,7 +69,7 @@ export function ticketStages(t: Ticket): Stage[] {
     { key: 'fix', label: 'Fix', state: fixState(t) },
     { key: 'ci', label: 'CI', state: ciState(t) },
     { key: 'deploy', label: 'Deploy', state: deployState(t) },
-    { key: 'verify', label: 'Verify', state: verifyState(t) },
+    { key: 'verify', label: isLimitedVerification(t) ? 'Verified (limited)' : 'Verify', state: verifyState(t) },
   ];
 }
 
@@ -78,6 +92,9 @@ export function ticketHeadline(t: Ticket): Headline {
     if (ci.state === 'idle' && !t.ciStatus) return { tone: 'idle', text: 'Pull request open' };
     return { tone: ci.state === 'error' ? 'error' : ci.state === 'active' ? 'active' : 'idle', text: CI_TEXT[t.ciStatus ?? ''] ?? 'CI pending', detail: t.ciError || undefined };
   }
+  if (isCiOnlyCompletion(t)) {
+    return { tone: 'done', text: 'CI passed · not deployed', detail: t.pipeline?.nextAction || t.pipeline?.reason || undefined };
+  }
   if (deploy.state !== 'done' && deploy.state !== 'off') {
     if (deploy.state === 'idle') return { tone: 'idle', text: 'Waiting to deploy' };
     return { tone: deploy.state === 'error' ? 'error' : deploy.state === 'review' ? 'review' : 'active', text: DEPLOY_TEXT[t.cdStatus] ?? 'Deployment pending', detail: t.cdError || undefined };
@@ -88,5 +105,6 @@ export function ticketHeadline(t: Ticket): Headline {
     if (verify.state === 'review') return { tone: 'review', text: 'Verification needs review', detail: t.cdVerificationError || undefined };
     return { tone: 'idle', text: 'Waiting for verification' };
   }
+  if (isLimitedVerification(t)) return { tone: 'done', text: `Verified (limited)${env}`, detail: t.cdVerificationError || undefined };
   return { tone: 'done', text: t.pipeline?.reason || (verify.state === 'done' ? `Verified${env}` : 'CI passed') };
 }

@@ -242,3 +242,13 @@ test('repairs the git location of an existing Bankai agent without re-provisioni
   await ensureLocalVerificationAgent(local, fetchJenkins, {docker, buildContext:'/ctx', ...noWait});
   assert.equal(state.configWrites, 1, 'an agent that already has the location is left alone');
 });
+
+test('agents of the Bankai-managed controller connect over the private Docker network', async () => {
+  const {fetchJenkins} = agentController();
+  const {calls, docker} = fakeDocker();
+  const managed = {...local, agentUrl:'http://bankai-jenkins:8080'};
+  assert.equal((await ensureLocalVerificationAgent(managed, fetchJenkins, {docker, buildContext:'/ctx', ...noWait})).provisioned, true);
+  const run = calls.find(c => c[0] === 'run');
+  assert.deepEqual(run.slice(run.indexOf('-url'), run.indexOf('-url') + 2), ['-url', 'http://bankai-jenkins:8080']);
+  assert.ok(run.includes('BANKAI_ALLOW_LOCAL_JENKINS_HTTP=1'));
+});

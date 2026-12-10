@@ -8,7 +8,7 @@ from test_review_resources import verify
 
 
 class HealthPolicyTest(unittest.TestCase):
-    def probe(self, statuses, path="/ready"):
+    def probe(self, statuses, path="/ready", probe=None):
         responses = iter(statuses)
         paths = []
         class Handler(BaseHTTPRequestHandler):
@@ -30,7 +30,7 @@ class HealthPolicyTest(unittest.TestCase):
             worker.start()
             try:
                 with patch.object(verify.time, "sleep"):
-                    result = verify.application_probe(server.server_port, path, b"ready")
+                    result = probe(server.server_port) if probe else verify.application_probe(server.server_port, path, b"ready")
                 return result, paths
             finally:
                 server.shutdown()
@@ -47,3 +47,13 @@ class HealthPolicyTest(unittest.TestCase):
 
     def test_connection_reset_is_transient(self):
         self.assertEqual(self.probe([("reset",b""),("reset",b""),(200,b"ready")]), ((True,False),["/ready"]*3))
+
+    def test_absent_version_uses_root(self):
+        self.assertEqual(self.probe([(404,b""),(200,b"home")], probe=verify.version_probe), ((None,True),["/version","/"]))
+
+    def test_present_version_is_reported(self):
+        self.assertEqual(self.probe([(200,b"abc ")], probe=verify.version_probe), (("abc",False),["/version"]))
+
+    def test_version_server_error_is_not_missing(self):
+        with self.assertRaises(Exception):
+            self.probe([(500,b"")], probe=verify.version_probe)

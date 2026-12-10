@@ -807,6 +807,36 @@ export async function reportJenkinsDeployment(req: Request, res: Response): Prom
 }
 
 const requiredDeploymentChecks = ["rollout-ready", "version-matches", "artifact-matches", "health-endpoint", "smoke"];
+/** Contract checks an app may lack. Each is replaced by a passing `http-root-for-<check>` when the app answers on `/`. */
+const optionalContractChecks: Array<[string, string]> = [["version-matches", "/version"], ["health-endpoint", "/ready"], ["smoke", "/smoke"]];
+
+type CoverageCheck = { name: string; passed: boolean };
+/**
+ * Limited verification: the deployment passed, the observed artifact digest matches CI, and every check passed except
+ * contract endpoints the app does not have (404, while `/` answered). A missing /version means the revision comes from
+ * the digest alone, so observedCommitSha may be null; a reported revision must still match.
+ */
+export function limitedVerificationCoverage(
+  run: { deployment_status?: string | null; commit_sha: string; artifact_digest?: string | null },
+  report: { deploymentOutcome: string; observedCommitSha: string | null; observedArtifactDigest: string | null; checks: CoverageCheck[] },
+): { limited: boolean; missingCoverage: string[] } {
+  const missingCoverage = optionalContractChecks.flatMap(([name, path]) =>
+    report.checks.some((check) => check.name === name && !check.passed) &&
+    report.checks.some((check) => check.name === "http-root-for-" + name && check.passed) ? [path] : []);
+  const versionMissing = missingCoverage.includes("/version");
+  const exempt = new Set(optionalContractChecks.filter(([, path]) => missingCoverage.includes(path)).map(([name]) => name));
+  const limited = missingCoverage.length > 0 && run.deployment_status === "passed" && report.deploymentOutcome === "passed"
+    && (versionMissing ? report.observedCommitSha == null || report.observedCommitSha === run.commit_sha : report.observedCommitSha === run.commit_sha)
+    && !!run.artifact_digest && report.observedArtifactDigest === run.artifact_digest
+    && requiredDeploymentChecks.every((name) => report.checks.some((check) => check.name === name))
+    && report.checks.every((check) => check.passed || exempt.has(check.name));
+  return { limited, missingCoverage: limited ? missingCoverage : [] };
+}
+
+/** The evidence sentence for a passed-with-limits verification. */
+export function limitedVerificationMessage(missingCoverage: string[]): string {
+  return `Deployed and responding; the running image matches the CI build, but the app has no ${missingCoverage.join(", ")} endpoint${missingCoverage.length === 1 ? "" : "s"}, so Bankai could not check ${missingCoverage.length === 1 ? "it" : "them"}.`;
+}
 
 export async function reportJenkinsDeploymentVerification(req: Request, res: Response): Promise<void> {
   requireRole(req.project!.myRole, ["owner", "admin", "editor"]);
@@ -837,16 +867,9 @@ export async function reportJenkinsDeploymentVerification(req: Request, res: Res
     deploymentOutcome: deploymentOutcome === "failed" ? "failed" : "passed",
     deploymentCompletedAt: typeof deploymentCompletedAt === "string" ? new Date(deploymentCompletedAt).toISOString() : null,
     checks: checks.map((check: any) => ({ name: check.name.trim(), passed: check.passed, ...(typeof check.detail === "string" ? { detail: redact(check.detail).slice(0, 500) } : {}) })) };
-  const missingCoverage = [["health-endpoint", "/ready"], ["smoke", "/smoke"]].flatMap(([name, path]) =>
-    report.checks.some((check: {name:string;passed:boolean}) => check.name === name && !check.passed) &&
-    report.checks.some((check: {name:string;passed:boolean}) => check.name === "http-root-for-" + name && check.passed) ? [path!] : []);
-  const limited = missingCoverage.length > 0 && run.deployment_status === "passed" && report.deploymentOutcome === "passed"
-    && report.observedCommitSha === run.commit_sha && report.observedArtifactDigest === run.artifact_digest
-    && requiredDeploymentChecks.every(name => report.checks.some((c: {name:string}) => c.name === name))
-    && report.checks.every((c: {name:string;passed:boolean}) => c.passed ||
-      (c.name === "health-endpoint" && missingCoverage.includes("/ready")) || (c.name === "smoke" && missingCoverage.includes("/smoke")));
+  const { limited, missingCoverage } = limitedVerificationCoverage(run, report);
   if (limited) Object.assign(report, {verificationState:"limited", missingCoverage});
-  const safeVerificationError = limited ? "Limited verification. Missing coverage: " + missingCoverage.join(", ") : typeof verificationError === "string" ? redact(verificationError.trim()).slice(0, 500) : null;
+  const safeVerificationError = limited ? limitedVerificationMessage(missingCoverage) : typeof verificationError === "string" ? redact(verificationError.trim()).slice(0, 500) : null;
   let requestedBuildUrl: string;
   try {
     requestedBuildUrl = validateJenkinsJobUrl(req.body?.buildUrl);
@@ -860,8 +883,10 @@ export async function reportJenkinsDeploymentVerification(req: Request, res: Res
     throw new HttpError(409, "The verification report does not match this deployment attempt, build, or configured environment.");
   }
   if (typeof req.body?.buildUrl !== "string" || !req.body.buildUrl.trim()) throw new HttpError(400, "A Jenkins deployment build URL is required.");
+  // Limited is passed-with-limits: the right image is deployed and answering, but the app lacks some contract endpoints.
+  // The report keeps verificationState "limited", so the ticket shows "Verified (limited)" and never "Verified".
   const result = run.deployment_status === "failed" || report.deploymentOutcome === "failed" ? "failed"
-    : limited ? "needs_review"
+    : limited ? "passed"
     : state === "failed" || report.checks.some((check: any) => !check.passed) ? "failed"
     : state === "passed" && report.observedCommitSha?.toLowerCase() === run.commit_sha.toLowerCase()
     && (!run.workflow_configuration?.enabled || (!!run.artifact_digest && report.observedArtifactDigest === run.artifact_digest))
@@ -873,7 +898,7 @@ export async function reportJenkinsDeploymentVerification(req: Request, res: Res
     if (run.verification_status === result && isDeepStrictEqual(run.verification_report, report)) {
       const { data: repaired, error: repairError } = await supabaseAdmin.from("tickets").update({
         cd_verification_status: result, cd_verification_environment: report.environment,
-        cd_verification_error: result === "passed" ? null : result === "failed" ? report.deploymentOutcome === "failed" ? "Deployment did not complete successfully." : "Deployment completed, but one or more health checks failed."
+        cd_verification_error: limited ? safeVerificationError : result === "passed" ? null : result === "failed" ? report.deploymentOutcome === "failed" ? "Deployment did not complete successfully." : "Deployment completed, but one or more health checks failed."
           : safeVerificationError ?? "The deployed commit or verification report could not be confirmed.",
       }).eq("id", run.ticket_id).eq("project_id", req.project!.id).eq("github_fix_commit_sha", run.commit_sha)
         .eq("cd_run_url", run.deployment_build_url).select("id").maybeSingle();
@@ -896,7 +921,7 @@ export async function reportJenkinsDeploymentVerification(req: Request, res: Res
   if (!saved) throw new HttpError(409, "The deployment verification changed while Bankai was saving the report. Refresh the ticket and retry.");
   const { data: updatedTicket, error: ticketError } = await supabaseAdmin.from("tickets").update({
     cd_verification_status: ticketResult, cd_verification_environment: report.environment,
-    cd_verification_error: result === "passed" ? null : result === "failed" ? report.deploymentOutcome === "failed" ? "Deployment did not complete successfully." : "Deployment completed, but one or more health checks failed."
+    cd_verification_error: limited ? safeVerificationError : result === "passed" ? null : result === "failed" ? report.deploymentOutcome === "failed" ? "Deployment did not complete successfully." : "Deployment completed, but one or more health checks failed."
       : result === "needs_review" ? safeVerificationError ?? "The deployed commit or verification report could not be confirmed." : null,
   }).eq("id", run.ticket_id).eq("project_id", req.project!.id).eq("github_fix_commit_sha", run.commit_sha)
     .eq("cd_run_url", run.deployment_build_url).select("id").maybeSingle();

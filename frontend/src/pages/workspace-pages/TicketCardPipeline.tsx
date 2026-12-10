@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { Ticket } from '../../lib/api';
-import { ticketHeadline, ticketStages, type Headline } from '../../lib/ticket-stages';
+import { isLimitedVerification, ticketHeadline, ticketStages, type Headline } from '../../lib/ticket-stages';
 
 const STATE_WORDS: Record<string, string> = { done: 'done', active: 'in progress', error: 'failed', review: 'needs review', idle: 'not started', off: 'not set up' };
 
@@ -13,7 +13,7 @@ export function PipelineRail({ ticket }: { ticket: Ticket }) {
       {stages.map((stage) => (
         <li key={stage.key} className={`tcp-stage tcp-stage--${stage.state}`} aria-label={`${stage.label}: ${STATE_WORDS[stage.state]}`}>
           <span className="tcp-bar" aria-hidden="true" />
-          <span className="tcp-stage-label" aria-hidden="true">{stage.label}</span>
+          <span className="tcp-stage-label" aria-hidden="true" title={stage.label}>{stage.label}</span>
         </li>
       ))}
     </ol>
@@ -90,6 +90,7 @@ export function PipelineDetails({ ticket, projectId, actions, wide = false }: { 
         {deployOn && <Row label="Deployment"><StatusValue status={ticket.cdStatus === 'not_configured' ? null : ticket.cdStatus} href={ticket.cdRunUrl} fallback="Waiting" /></Row>}
         {deployOn && <Row label="Verification">
           <StatusValue status={ticket.cdVerificationStatus === 'not_configured' ? null : ticket.cdVerificationStatus} fallback="Waiting" />
+          {isLimitedVerification(ticket) && <span className="tcp-env">limited</span>}
           {ticket.cdVerificationEnvironment && <span className="tcp-env tcp-mono">{ticket.cdVerificationEnvironment}</span>}
         </Row>}
         {ticket.cdTargetUrl && <Row label="Target"><a className="tcp-link" href={ticket.cdTargetUrl} target="_blank" rel="noreferrer">Open target ↗</a></Row>}

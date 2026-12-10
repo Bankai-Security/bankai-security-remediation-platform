@@ -2,10 +2,14 @@ const {readCrumbs, controllerPreflight} = require('./jenkins-preflight.cjs');
 const {ensureRequiredPlugins, ensureLocalVerificationAgent, ensureLocalCiAgent, ensureRootUrl} = require('./jenkins-provision.cjs');
 const {syncVerificationJob} = require('./jenkins-executor.cjs');
 const {startAutoUpdates} = require('./desktop-updater.cjs');
-const { ensureManagedRepository } = require('./jenkins-managed.cjs');
+const {dockerCli, ensureDocker} = require('./docker-setup.cjs');
+const {ensureManagedController, findLocalJenkins} = require('./jenkins-managed-controller.cjs');
+const {signInAndMintToken} = require('./jenkins-sso-token.cjs');
+const {startsInBackground, registerLoginItem, createActivityTracker, wireUpdateInstall} = require('./background.cjs');
+const { ensureManagedRepository, bankaiCredentialsPluginSource } = require('./jenkins-managed.cjs');
 const { getJenkinsBuildCommit, findMatchingBuild } = require('./jenkins-revision.cjs');
 const { prepareJob } = require('./jenkins-direct.cjs');
-const { app, BrowserWindow, WebContentsView, Menu, shell, ipcMain, safeStorage } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, Tray, shell, ipcMain, safeStorage, powerSaveBlocker } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { buildEndpoint, resolveQueueUrl } = require('./jenkins-build-request.cjs');
@@ -33,6 +37,11 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 let mainWindow;
 let jenkinsBrowserView;
+let tray;
+let quitting = false;
+const activity = createActivityTracker();
+let suspensionBlocker = null;
+const START_HIDDEN_ONCE = () => path.join(app.getPath('userData'), 'start-hidden-once');
 const JENKINS_STORE = () => path.join(app.getPath('userData'), 'jenkins-connection.bin');
 app.on('browser-window-created', (_event, window) => {
   window.webContents.on('dom-ready', () => {
@@ -130,7 +139,10 @@ function validateJenkinsResourceUrl(credentials, rawUrl) {
   return target;
 }
 function runDocker(args) {
-  return new Promise((resolve, reject) => require('node:child_process').execFile('docker', args, {timeout: 900000, windowsHide: true},
+  const cli = dockerCli();
+  // A fresh Docker install's credential helpers sit next to its CLI, which may not be on this process's PATH yet.
+  const env = cli === 'docker' ? process.env : { ...process.env, PATH: `${path.dirname(cli)}${path.delimiter}${process.env.PATH || ''}` };
+  return new Promise((resolve, reject) => require('node:child_process').execFile(cli, args, {timeout: 900000, windowsHide: true, env},
     (error, stdout, stderr) => error ? reject(new Error(String(stderr || error.message).slice(0, 500))) : resolve(stdout)));
 }
 function jenkinsResources() {
@@ -306,7 +318,7 @@ async function getJenkinsMultibranchIndexingStatus(credentials, jobUrl, scan = {
   return status;
 }
 async function setupRepositoryPullRequestPipeline(credentials, enrollment) {
-  const pipeline = await ensureManagedRepository(credentials, enrollment, jenkinsFetch);
+  const pipeline = await ensureManagedRepository(credentials, enrollment, jenkinsFetch, bankaiCredentialsPluginSource(path.join(jenkinsResources(), 'plugin')));
   const indexing = await scanJenkinsMultibranchPipeline(credentials, pipeline.url);
   const all = await listJenkinsJobs(credentials);
   const jobs = all.filter(job => job.url.startsWith(pipeline.url) && job.url !== pipeline.url);
@@ -564,6 +576,7 @@ function desktopPageUrl(route) {
 }
 let startupProject = process.argv.map(projectFromDeepLink).find(Boolean) || process.argv.find((arg) => arg.startsWith('--project='))?.slice('--project='.length);
 let startupAuthResult = process.argv.map(authFromDeepLink).find(Boolean) || null;
+let startupResumeConnect = false;
 
 function allowedBankaiUrl(value) {
   try {
@@ -590,20 +603,48 @@ function assertBankaiSender(event) {
     throw new Error('This Jenkins action can only be started from the signed-in Bankai window.');
   }
 }
-function createMainWindow() {
+function showMainWindow() {
+  if (!mainWindow) createMainWindow();
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+function quitBankai() {
+  quitting = true;
+  app.quit();
+}
+function createTray() {
+  if (tray) return;
+  tray = new Tray(path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'));
+  tray.setToolTip('Bankai: remediation runs continue in the background');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Open Bankai', click: showMainWindow },
+    { type: 'separator' },
+    { label: 'Quit Bankai (stops automatic remediation)', click: quitBankai },
+  ]));
+  tray.on('click', showMainWindow);
+}
+function createMainWindow(options = {}) {
   mainWindow = new BrowserWindow({
     width: 1440, height: 940, minWidth: 960, minHeight: 680, title: 'Bankai',
     autoHideMenuBar: true,
     icon: path.join(__dirname, 'build', 'icon.png'),
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false },
+    show: !options.hidden,
+    // The pipeline driver runs in this window. Its timers must keep firing while the window is hidden in the tray.
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false, backgroundThrottling: false },
   });
   hardenBankaiWindow(mainWindow);
+  mainWindow.on('close', (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    mainWindow.hide();
+  });
   mainWindow.webContents.on('dom-ready', () => {
     mainWindow?.webContents.executeJavaScript("document.documentElement.setAttribute('data-bankai-desktop', 'true')").catch(() => undefined);
   });
   const projectId = startupProject;
   const route = startupAuthResult ? desktopAuthRoute(startupAuthResult)
-    : projectId && /^[\w-]+$/.test(projectId) ? `/workspace/${projectId}/jenkins` : '/';
+    : projectId && /^[\w-]+$/.test(projectId) ? `/workspace/${projectId}/jenkins${startupResumeConnect ? '?resumeConnect=1' : ''}` : '/';
   mainWindow.loadURL(desktopPageUrl(route));
   mainWindow.on('closed', () => { closeJenkinsBrowser(); mainWindow = undefined; });
 }
@@ -700,14 +741,13 @@ ipcMain.handle('bankai:open-external', (event, value) => {
 ipcMain.handle('bankai:jenkins-get-connection', async (event) => {
   assertBankaiSender(event);
   const credentials = await readJenkinsCredentials();
-  return credentials ? { connected: true, url: credentials.url, username: credentials.username } : { connected: false };
+  return credentials ? { connected: true, url: credentials.url, username: credentials.username, managed: credentials.managed === true } : { connected: false };
 });
-ipcMain.handle('bankai:jenkins-connect', async (event, input) => {
-  assertBankaiSender(event);
-  if (!input || typeof input.url !== 'string' || typeof input.username !== 'string' || typeof input.apiToken !== 'string' || typeof input.repo !== 'string' || input.username.length > 256 || input.apiToken.length > 2048) throw new Error('Enter your Jenkins address, username, API token, and connect a GitHub repository to this project.');
-  const credentials = { url: validateJenkinsUrl(input.url), username: input.username.trim(), apiToken: input.apiToken };
-  if (!credentials.username || !credentials.apiToken) throw new Error('Enter your Jenkins username and API token.');
-  // One-time provisioning: required plugins, then a local Docker verification agent when Jenkins runs on this computer.
+// One-time provisioning shared by both connect paths: required plugins, root URL, local Docker agents when Jenkins runs
+// on this computer, then the repository pipeline. The connection is saved only after all of it succeeds, so Jenkins
+// never looks connected while the pipeline it needs was never made.
+async function provisionAndSave(credentials, enrollment, progress = () => {}) {
+  progress('agents', 'Installing Jenkins plugins and Bankai build agents…');
   const plugins = await ensureRequiredPlugins(credentials, jenkinsFetch);
   await ensureRootUrl(credentials, jenkinsFetch);
   const agent = await ensureLocalVerificationAgent(credentials, jenkinsFetch, {docker: runDocker, buildContext: path.join(jenkinsResources(), 'agent')});
@@ -715,14 +755,98 @@ ipcMain.handle('bankai:jenkins-connect', async (event, input) => {
   let preflight;
   try { preflight = await controllerPreflight(credentials, jenkinsFetch); }
   catch (error) { throw new Error(agent.reason && !agent.provisioned ? error.message + '\n' + agent.reason : error.message); }
-  const { pipeline, jobs } = await setupRepositoryPullRequestPipeline(credentials, input.enrollment);
-  // Persist the connection only after setup succeeds. Otherwise Jenkins can
-  // appear connected while the required repository pipeline was never made,
-  // and the UI hides the connect form needed to retry setup.
+  progress('pipeline', 'Creating the repository pipeline…');
+  const { pipeline, jobs } = await setupRepositoryPullRequestPipeline(credentials, enrollment);
   await saveJenkinsCredentials(credentials);
-  return { connected: true, url: credentials.url, username: credentials.username, jobs, pipeline,
+  return { connected: true, url: credentials.url, username: credentials.username, managed: credentials.managed === true, jobs, pipeline,
     provisioned: { plugins: plugins.installed, verificationAgent: agent.provisioned, ciAgent: ciAgent.provisioned },
     warnings: [...preflight.warnings, ...(ciAgent.provisioned || !preflight.warnings.length ? [] : [ciAgent.reason])] };
+}
+ipcMain.handle('bankai:jenkins-connect', async (event, input) => {
+  assertBankaiSender(event);
+  if (!input || typeof input.url !== 'string' || typeof input.username !== 'string' || typeof input.apiToken !== 'string' || typeof input.repo !== 'string' || input.username.length > 256 || input.apiToken.length > 2048) throw new Error('Enter your Jenkins address, username, API token, and connect a GitHub repository to this project.');
+  const credentials = { url: validateJenkinsUrl(input.url), username: input.username.trim(), apiToken: input.apiToken };
+  if (!credentials.username || !credentials.apiToken) throw new Error('Enter your Jenkins username and API token.');
+  return provisionAndSave(credentials, input.enrollment);
+});
+
+// One-button connect, in two calls because the repository grant is bound to the Jenkins address, which is only known
+// once Bankai has found or started Jenkins. Phase 1 (prepare) makes Docker ready, then uses the Bankai-managed
+// controller, or signs in to the user's own Jenkins and mints a token. Phase 2 (finish) provisions with that grant.
+const SETUP_STATE = () => path.join(app.getPath('userData'), 'setup-state.json');
+let pendingConnection = null;
+function sendSetupProgress(event, step, message) {
+  if (!event.sender.isDestroyed()) event.sender.send('bankai:jenkins-setup-progress', { step, message });
+}
+ipcMain.handle('bankai:jenkins-auto-prepare', async (event, input) => {
+  assertBankaiSender(event);
+  if (!input || typeof input.projectId !== 'string' || !/^[\w-]{1,64}$/.test(input.projectId)) throw new Error('Open a project before connecting Jenkins.');
+  const requestedUrl = typeof input.url === 'string' && input.url.trim() ? validateJenkinsUrl(input.url.trim()) : null;
+  const progress = (step, message) => sendSetupProgress(event, step, message);
+  // Remembered across a restart, so a Docker install that needs one carries on by itself afterwards.
+  await fs.writeFile(SETUP_STATE(), JSON.stringify({ projectId: input.projectId, url: requestedUrl })).catch(() => undefined);
+  const remote = requestedUrl && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(requestedUrl).hostname);
+  if (!remote) {
+    progress('docker', 'Checking Docker…');
+    const docker = await ensureDocker({ progress: (message) => progress('docker', message) });
+    if (docker.rebootRequired) {
+      progress('docker', 'Restart your computer to finish installing Docker. Bankai continues setup after you sign back in.');
+      return { rebootRequired: true };
+    }
+  }
+  progress('jenkins', 'Looking for Jenkins…');
+  const saved = await readJenkinsCredentials().catch(() => null);
+  const target = requestedUrl ?? (saved?.managed ? null : await findLocalJenkins());
+  let credentials;
+  if (target) {
+    progress('signin', 'Sign in to Jenkins in the window that opened. Bankai creates its own access token from that sign-in.');
+    const token = await signInAndMintToken({ electron: require('electron'), parent: mainWindow, jenkinsUrl: target });
+    credentials = { url: target, ...token };
+  } else {
+    credentials = await ensureManagedController({ docker: runDocker, resourcesDir: jenkinsResources(), saved,
+      contextDir: path.join(app.getPath('userData'), 'managed-controller'),
+      getPlugin: bankaiCredentialsPluginSource(path.join(jenkinsResources(), 'plugin')),
+      progress: (message) => progress('jenkins', message) });
+  }
+  pendingConnection = credentials;
+  return { url: credentials.url, managed: credentials.managed === true, username: credentials.username };
+});
+ipcMain.handle('bankai:jenkins-auto-finish', async (event, input) => {
+  assertBankaiSender(event);
+  if (!pendingConnection) throw new Error('Click Connect Jenkins again to continue setup.');
+  if (!input || typeof input.repo !== 'string') throw new Error('Connect a GitHub repository to this project first.');
+  const credentials = pendingConnection;
+  const result = await provisionAndSave(credentials, input.enrollment, (step, message) => sendSetupProgress(event, step, message));
+  pendingConnection = null;
+  await fs.rm(SETUP_STATE(), { force: true }).catch(() => undefined);
+  sendSetupProgress(event, 'ready', 'Jenkins is connected. Bankai runs CI, deployment and verification for every fix on its own.');
+  return result;
+});
+// One pipeline device ID per install, kept outside the web cache so clearing site data never orphans a run's claim.
+let deviceId = null;
+ipcMain.on('bankai:device-id', (event) => {
+  try {
+    if (!deviceId) {
+      const file = path.join(app.getPath('userData'), 'device-id');
+      const fsSync = require('node:fs');
+      try { deviceId = fsSync.readFileSync(file, 'utf8').trim(); } catch { /* first run */ }
+      if (!/^[0-9a-f-]{36}$/i.test(deviceId || '')) {
+        deviceId = require('node:crypto').randomUUID();
+        fsSync.mkdirSync(path.dirname(file), { recursive: true });
+        fsSync.writeFileSync(file, deviceId);
+      }
+    }
+    event.returnValue = event.sender === mainWindow?.webContents ? deviceId : null;
+  } catch { event.returnValue = null; }
+});
+ipcMain.handle('bankai:notify-signed-out', (event) => {
+  assertBankaiSender(event);
+  const { Notification } = require('electron');
+  if (!Notification.isSupported() || mainWindow?.isVisible()) return false;
+  const notice = new Notification({ title: 'Bankai is signed out', body: 'Sign in again to keep automatic remediation running.' });
+  notice.on('click', showMainWindow);
+  notice.show();
+  return true;
 });
 ipcMain.handle('bankai:jenkins-prepare-direct', async (event, input) => {
   assertBankaiSender(event);
@@ -766,8 +890,15 @@ ipcMain.handle('bankai:jenkins-ensure-executor', async (event, repo, environment
   if (!credentials) throw new Error('Connect to Jenkins first.');
   return ensureVerificationExecutor(credentials, repo, environment);
 });
-ipcMain.handle('bankai:jenkins-run-job', (event, url, parameters, correlationId) => { assertBankaiSender(event); return runJenkinsJob(event, url, parameters, correlationId); });
-ipcMain.handle('bankai:jenkins-resume-job', (event, jobUrl, buildUrl) => { assertBankaiSender(event); return resumeJenkinsJob(event, jobUrl, buildUrl); });
+// Keep Windows from suspending Bankai while it watches a build, and hold background updates until it is done.
+function trackBuild(work) {
+  if (!activity.busy && suspensionBlocker === null) suspensionBlocker = powerSaveBlocker.start('prevent-app-suspension');
+  return activity.track(work).finally(() => {
+    if (!activity.busy && suspensionBlocker !== null) { powerSaveBlocker.stop(suspensionBlocker); suspensionBlocker = null; }
+  });
+}
+ipcMain.handle('bankai:jenkins-run-job', (event, url, parameters, correlationId) => { assertBankaiSender(event); return trackBuild(() => runJenkinsJob(event, url, parameters, correlationId)); });
+ipcMain.handle('bankai:jenkins-resume-job', (event, jobUrl, buildUrl) => { assertBankaiSender(event); return trackBuild(() => resumeJenkinsJob(event, jobUrl, buildUrl)); });
 ipcMain.handle('bankai:jenkins-find-recent-build', (event, jobUrl, since, expectedCommitSha, runId) => { assertBankaiSender(event); return findRecentJenkinsBuild(jobUrl, since, expectedCommitSha, runId); });
 ipcMain.handle('bankai:jenkins-build-log', (event, url) => { assertBankaiSender(event); return getJenkinsBuildLog(url); });
 ipcMain.handle('bankai:jenkins-cancel-build', (event, url) => { assertBankaiSender(event); return cancelJenkinsBuild(url); });
@@ -796,7 +927,7 @@ app.on('second-instance', (_event, argv) => {
   if (authResult) mainWindow?.loadURL(desktopPageUrl(desktopAuthRoute(authResult)));
   const projectId = argv.map(projectFromDeepLink).find(Boolean);
   if (!authResult && projectId && /^[\w-]+$/.test(projectId)) mainWindow?.loadURL(desktopPageUrl(`/workspace/${projectId}/jenkins`));
-  mainWindow?.focus();
+  showMainWindow();
 });
 app.on('open-url', (event, url) => {
   event.preventDefault();
@@ -805,9 +936,31 @@ app.on('open-url', (event, url) => {
   startupAuthResult = authResult;
   if (mainWindow) mainWindow.loadURL(desktopPageUrl(desktopAuthRoute(authResult)));
 });
-app.whenReady().then(() => {
-  createMainWindow();
-  startAutoUpdates({ app, autoUpdater: require('electron-updater').autoUpdater });
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow(); });
+app.whenReady().then(async () => {
+  // Started by Windows at sign-in, or relaunched by an update installed in the background: stay in the tray.
+  let hidden = startsInBackground(process.argv);
+  if (await fs.rm(START_HIDDEN_ONCE()).then(() => true, () => false)) hidden = true;
+  // A connect that stopped for a restart (Docker install) reopens its Jenkins page and carries on.
+  const resume = await fs.readFile(SETUP_STATE(), 'utf8').then(JSON.parse, () => null);
+  if (resume && /^[\w-]{1,64}$/.test(resume.projectId || '') && !startupAuthResult) {
+    startupProject = resume.projectId;
+    startupResumeConnect = true;
+    hidden = false;
+  }
+  createMainWindow({ hidden });
+  createTray();
+  registerLoginItem(app);
+  const autoUpdater = require('electron-updater').autoUpdater;
+  if (startAutoUpdates({ app, autoUpdater })) {
+    wireUpdateInstall({ autoUpdater, activity, isWindowVisible: () => Boolean(mainWindow?.isVisible()),
+      quitAndInstall: async () => {
+        await fs.writeFile(START_HIDDEN_ONCE(), '').catch(() => undefined);
+        quitting = true;
+        autoUpdater.quitAndInstall(true, true);
+      } });
+  }
+  app.on('activate', showMainWindow);
 });
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('before-quit', () => { quitting = true; });
+// The tray keeps Bankai running; only Quit in the tray menu (or Windows shutting down) ends it.
+app.on('window-all-closed', () => { if (quitting && process.platform !== 'darwin') app.quit(); });

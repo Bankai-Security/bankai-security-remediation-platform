@@ -1,6 +1,6 @@
 {
   "name": "bankai-desktop",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "private": true,
   "description": "Bankai Desktop shell for local Jenkins workflows",
   "main": "main.cjs",
@@ -37,6 +37,14 @@
       {
         "from": "../../infrastructure/jenkins/ci-agent",
         "to": "jenkins/ci-agent"
+      },
+      {
+        "from": "../../infrastructure/jenkins/managed-controller",
+        "to": "jenkins/managed-controller"
+      },
+      {
+        "from": "../../release/jenkins-plugin",
+        "to": "jenkins/plugin"
       }
     ],
     "protocols": [
@@ -62,6 +70,11 @@
       "jenkins-provision.cjs",
       "jenkins-executor.cjs",
       "desktop-updater.cjs",
+      "background.cjs",
+      "docker-setup.cjs",
+      "jenkins-token.cjs",
+      "jenkins-managed-controller.cjs",
+      "jenkins-sso-token.cjs",
       "jenkins-direct.cjs",
       "jenkins-verification.cjs",
       "jenkins-parameters.cjs",

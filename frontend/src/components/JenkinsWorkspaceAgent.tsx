@@ -30,5 +30,11 @@ export default function JenkinsWorkspaceAgent() {
     void reconcile();
     return ()=>{stopped=true;window.clearTimeout(timer);};
   },[user?.id]);
+  useEffect(()=>{
+    // In the tray nobody sees the sign-in page, so say why remediation paused.
+    const notify=()=>{void window.bankaiDesktop?.notifySignedOut?.().catch(()=>undefined);};
+    window.addEventListener("bankai:auth-expired",notify);
+    return ()=>window.removeEventListener("bankai:auth-expired",notify);
+  },[]);
   return <>{projects.map(project=><JenkinsPipelineAgent key={project.id} projectId={project.id}/>)}</>;
 }

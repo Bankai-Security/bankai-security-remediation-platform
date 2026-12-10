@@ -40,4 +40,22 @@ describe('ticketStages', () => {
     expect(states(ticket)).toBe('fix:error ci:idle deploy:off verify:off');
     expect(ticketHeadline(ticket)).toEqual({ tone: 'error', text: 'Automatic fix needs attention', detail: 'Could not push branch' });
   });
+
+  it('labels passed-with-limits verification as Verified (limited), never Verified', () => {
+    const detail = 'Deployed and responding; the running image matches the CI build, but the app has no /version endpoint, so Bankai could not check it.';
+    const ticket = t({ cdVerificationError: detail, pipeline: { ...base.pipeline!, ready: false, reason: 'Limited verification. Missing coverage: /version', verificationState: 'limited' } });
+    expect(states(ticket)).toBe('fix:done ci:done deploy:done verify:done');
+    expect(ticketStages(ticket)[3]!.label).toBe('Verified (limited)');
+    expect(ticketHeadline(ticket)).toEqual({ tone: 'done', text: 'Verified (limited) on staging', detail });
+    expect(ticketStages(base)[3]!.label).toBe('Verify');
+  });
+
+  it('completes CI-only when the run built no image instead of waiting to deploy', () => {
+    const ticket = t({ cdStatus: 'not_configured', cdVerificationStatus: 'not_configured', pipeline: { ...base.pipeline!, ready: false,
+      reason: 'This CI run recorded no built image, so Bankai cannot deploy it', verificationState: 'not_configured',
+      nextAction: 'Retry CI to build an image. The repository needs a Dockerfile, and its Jenkinsfile needs Bankai\'s image publish stage.' } });
+    expect(states(ticket)).toBe('fix:done ci:done deploy:off verify:off');
+    expect(ticketHeadline(ticket)).toMatchObject({ tone: 'done', text: 'CI passed · not deployed' });
+    expect(ticketHeadline(ticket).detail).toContain('Dockerfile');
+  });
 });
