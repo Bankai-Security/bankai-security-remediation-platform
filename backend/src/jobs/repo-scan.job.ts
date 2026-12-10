@@ -1,6 +1,6 @@
 import type { Job } from "bullmq";
 import { recordActivity } from "../lib/activity.js";
-import { decrypt } from "../lib/crypto.js";
+import { loadGithubCreds } from "../lib/ticketing.js";
 import { GithubApiError } from "../lib/github.js";
 import { logger } from "../lib/logger.js";
 import { publishPullRequestScanEvidence } from "../lib/pr-scan-evidence.js";
@@ -59,17 +59,14 @@ export async function processRepoScanJob(job: Job<RepoScanJobData>): Promise<voi
     }
     const project = projectRow as ScanProjectRow;
 
-    if (!project.github_connected_at || !project.github_repo || !project.github_token_enc || !project.github_default_branch) {
+    const github = await loadGithubCreds(supabase, projectId);
+    if (!github) {
       // Covers the case where GitHub was disconnected after this scan was
       // queued but before the worker picked it up — a real, expected race,
       // not a bug, so it fails this scan cleanly rather than throwing raw.
       throw new Error("GitHub was disconnected before this scan could run.");
     }
 
-    const github = {
-      creds: { repo: project.github_repo, token: decrypt(project.github_token_enc) },
-      defaultBranch: project.github_default_branch,
-    };
     const slaPolicyDays: SlaPolicyDays = {
       Critical: project.sla_critical_days,
       High: project.sla_high_days,

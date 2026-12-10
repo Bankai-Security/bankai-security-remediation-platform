@@ -599,8 +599,12 @@ export async function inspectDefaultBranchJenkinsfile(creds: GithubCredentials, 
     const content = entry ? await getBlob(creds, entry.sha) : null;
     return {...inspectJenkinsfileContent(content, branch),
       imageBuild:getImageBuildReadiness(content, tree.some(item => item.path === "Dockerfile"), branch)};
-  } catch {
-    const message = `Bankai could not verify the Jenkinsfile on ${branch}. Check GitHub access and try again.`;
+  } catch (err) {
+    logger.warn({ err, repo: creds.repo, branch }, "Could not read the default branch to check its Jenkinsfile");
+    const reason = err instanceof GithubApiError && err.status === 401 ? " GitHub rejected Bankai's access to this repository: reconnect GitHub, or install the Bankai GitHub App on it."
+      : err instanceof GithubApiError && err.status === 404 ? ` GitHub could not find ${creds.repo} or the ${branch} branch with Bankai's access.`
+      : " Check GitHub access and try again.";
+    const message = `Bankai could not verify the Jenkinsfile on ${branch}.${reason}`;
     return {ready:false, message, imageBuild:{ready:false, message}};
   }
 }

@@ -1,3 +1,4 @@
+import { resolveRepositoryToken } from "./github-repo-access.js";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { recordActivity } from "./activity.js";
 import { normalizeDate, normalizeSeverity, type FindingUpsertRow } from "./csv-ingest.js";
@@ -251,12 +252,15 @@ export async function loadGithubCreds(
     .single();
 
   const row = data as ProjectGithubRow | null;
-  if (!row?.github_connected_at || !row.github_repo || !row.github_token_enc || !row.github_default_branch) {
+  // A project stays connected while its repository is linked: a revoked saved token falls back to the Bankai GitHub App.
+  if (!row?.github_connected_at || !row.github_repo || !row.github_default_branch) {
     return null;
   }
+  const access = await resolveRepositoryToken(row.github_repo, row.github_token_enc ? decrypt(row.github_token_enc) : null);
+  if (!access) return null;
 
   return {
-    creds: { repo: row.github_repo, token: decrypt(row.github_token_enc) },
+    creds: { repo: row.github_repo, token: access.token },
     defaultBranch: row.github_default_branch,
   };
 }

@@ -1,3 +1,4 @@
+import { resolveRepositoryToken } from "../lib/github-repo-access.js";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Request, Response } from "express";
 import { randomUUID } from "node:crypto";
@@ -320,10 +321,13 @@ export async function deleteProject(req: Request, res: Response): Promise<void> 
       if (oauth?.cloudId && oauth.site) jiraCreds = { site: oauth.site, cloudId: oauth.cloudId, accessToken: oauth.accessToken };
     } catch (error) { logger.warn({ err: error, projectId: project.id }, "Could not refresh Jira OAuth credentials while deleting project"); }
   }
-  const githubToken =
+  const savedGithubToken =
     project.github_connected_at && project.github_repo && project.github_token_enc
       ? decryptCleanupCredential(project.github_token_enc, "github", project.id)
       : null;
+  const githubToken = project.github_connected_at && project.github_repo
+    ? (await resolveRepositoryToken(project.github_repo, savedGithubToken))?.token ?? null
+    : null;
   const githubCreds: GithubCredentials | null = githubToken
     ? { repo: project.github_repo, token: githubToken }
     : null;
