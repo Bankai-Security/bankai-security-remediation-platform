@@ -1,31 +1,35 @@
+# Dependencies and build output
 node_modules/
 dist/
 dist-ssr/
 *.local
+*.log
+
+# Secrets and local environment
 .env
 .env.*
 !.env.example
-*.log
+/.aws/
+
+# Local runtimes and caches
 .quincy-runtime/
+/quincy/
 supabase/.temp/
 
-# Editor
-.vscode/*
-!.vscode/extensions.json
-.idea
-.DS_Store
+# Generated reports and release artifacts
 backend/reports/
 frontend/reports/
 /reports/
 /release/
-/tools/local-runner/desktop/release/
-/tools/local-runner/desktop/build-output/
-/tools/local-runner/desktop/release-bankai-icon/
-/tools/local-runner/desktop/electron-startup.log
-/.aws/
-/quincy/
 
 # Generated CDK assemblies and local deployment review snapshots
 infrastructure/cdk.out*/
 bankai-nonprod-phase34-change-set.json
 cdk-nonprod-migration*.diff.txt
+
+# Editor and OS
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+.claude/settings.local.json
