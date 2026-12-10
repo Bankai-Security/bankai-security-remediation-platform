@@ -2,7 +2,8 @@
 // machine, start a Docker-based trusted verification agent. Nothing here runs against a remote controller's agents.
 const {withCrumbs} = require('./jenkins-preflight.cjs');
 
-const REQUIRED_PLUGINS = ['github-branch-source', 'workflow-multibranch', 'pipeline-model-definition', 'cloudbees-folder'];
+// timestamper: Bankai's generated Jenkinsfile uses options { timestamps() }, which a stock Jenkins rejects without it.
+const REQUIRED_PLUGINS = ['github-branch-source', 'workflow-multibranch', 'pipeline-model-definition', 'cloudbees-folder', 'timestamper'];
 const AGENT_NODE = 'bankai-trusted-docker-local';
 const AGENT_CONTAINER = 'bankai-verification-agent';
 const AGENT_IMAGE = 'bankai-verification-agent:local';

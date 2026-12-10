@@ -64,13 +64,29 @@ function validateJenkinsUrl(value) {
 // Bankai's own Jenkins is brought back if Docker or the PC restarted; for a user's own Jenkins Bankai says at once that
 // it is unreachable instead of waiting as if it were restarting.
 let jenkinsAvailability = null;
+let managedControllerRefreshed = false;
+function managedControllerOptions(saved, progress = () => {}) {
+  return { docker: runDocker, resourcesDir: jenkinsResources(), saved, progress,
+    contextDir: path.join(app.getPath('userData'), 'managed-controller'),
+    getPlugin: bankaiCredentialsPluginSource(path.join(jenkinsResources(), 'plugin')) };
+}
+const DOCKER_NOT_INSTALLED = async () => { throw new Error('Docker Desktop is not installed. Click Connect Jenkins on the Jenkins page to install it.'); };
+// Once per launch, Bankai's own Jenkins is brought up to what this Desktop version ships: rebuilt and recreated (jobs,
+// agents and credentials kept in its volume) when an update changed its image or configuration, otherwise just started.
+async function refreshManagedController(saved) {
+  const docker = await ensureDocker({ install: DOCKER_NOT_INSTALLED });
+  if (!docker.ready) throw new Error('Restart Windows to finish installing Docker. Bankai Jenkins starts after that.');
+  const current = await ensureManagedController(managedControllerOptions(saved));
+  managedControllerRefreshed = true;
+  if (current.apiToken !== saved.apiToken || current.url !== saved.url) await saveJenkinsCredentials({ ...saved, ...current });
+}
 async function usableJenkinsCredentials() {
   const credentials = await readJenkinsCredentials();
   if (!credentials) return null;
   const now = Date.now();
   if (!(jenkinsAvailability?.url === credentials.url && jenkinsAvailability.until > now)) {
     const promise = credentials.managed
-      ? ensureManagedControllerRunning({docker: runDocker, url: credentials.url, ensureDocker})
+      ? (managedControllerRefreshed ? ensureManagedControllerRunning({docker: runDocker, url: credentials.url, ensureDocker}) : refreshManagedController(credentials))
       : jenkinsAnswers(credentials.url).then((answers) => {
         if (!answers) throw new Error(`Bankai can't reach your Jenkins at ${credentials.url}. Start it, or click Connect Jenkins on the Jenkins page to let Bankai set up its own Jenkins.`);
       });
@@ -699,6 +715,21 @@ function setJenkinsBrowserBounds(bounds) {
   });
   return { open: true, bounds: appliedBounds };
 }
+// The embedded Jenkins view is signed in with the API token Desktop already holds, so Open Jenkins never shows a login
+// page (Bankai's own Jenkins has no account the user knows). The header is added only to requests for the connected
+// Jenkins origin, and the credentials are read at request time so a reconnect takes effect at once.
+let jenkinsBrowserAuth = null;
+const hookedJenkinsSessions = new WeakSet();
+function signInJenkinsBrowser(webSession, credentials) {
+  jenkinsBrowserAuth = { origin: new URL(credentials.url).origin, header: jenkinsHeaders(credentials).Authorization };
+  if (hookedJenkinsSessions.has(webSession)) return;
+  hookedJenkinsSessions.add(webSession);
+  webSession.webRequest.onBeforeSendHeaders((details, callback) => {
+    let sameOrigin = false;
+    try { sameOrigin = Boolean(jenkinsBrowserAuth) && new URL(details.url).origin === jenkinsBrowserAuth.origin; } catch { /* not a URL */ }
+    callback({ requestHeaders: sameOrigin ? { ...details.requestHeaders, Authorization: jenkinsBrowserAuth.header } : details.requestHeaders });
+  });
+}
 async function openJenkinsBrowser(rawUrl, bounds) {
   if (!mainWindow || mainWindow.isDestroyed()) throw new Error('Bankai window is not available.');
   const credentials = await usableJenkinsCredentials();
@@ -729,6 +760,7 @@ async function openJenkinsBrowser(rawUrl, bounds) {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('bankai:jenkins-browser-navigation', value);
     });
   }
+  signInJenkinsBrowser(jenkinsBrowserView.webContents.session, credentials);
   const applied = setJenkinsBrowserBounds(bounds);
   await jenkinsBrowserView.webContents.loadURL(target.toString());
   return { ...applied, url: target.toString() };
@@ -827,10 +859,7 @@ ipcMain.handle('bankai:jenkins-auto-prepare', async (event, input) => {
     const token = await signInAndMintToken({ electron: require('electron'), parent: mainWindow, jenkinsUrl: target });
     credentials = { url: target, ...token };
   } else {
-    credentials = await ensureManagedController({ docker: runDocker, resourcesDir: jenkinsResources(), saved,
-      contextDir: path.join(app.getPath('userData'), 'managed-controller'),
-      getPlugin: bankaiCredentialsPluginSource(path.join(jenkinsResources(), 'plugin')),
-      progress: (message) => progress('jenkins', message) });
+    credentials = await ensureManagedController(managedControllerOptions(saved, (message) => progress('jenkins', message)));
   }
   pendingConnection = credentials;
   return { url: credentials.url, managed: credentials.managed === true, username: credentials.username };
