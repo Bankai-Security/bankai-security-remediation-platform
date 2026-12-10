@@ -1,6 +1,6 @@
 {
   "name": "bankai-desktop",
-  "version": "0.1.20",
+  "version": "0.1.21",
   "private": true,
   "description": "Bankai Desktop shell for local Jenkins workflows",
   "main": "main.cjs",
@@ -71,6 +71,7 @@
       "jenkins-executor.cjs",
       "desktop-updater.cjs",
       "background.cjs",
+      "deep-links.cjs",
       "docker-setup.cjs",
       "jenkins-token.cjs",
       "jenkins-managed-controller.cjs",

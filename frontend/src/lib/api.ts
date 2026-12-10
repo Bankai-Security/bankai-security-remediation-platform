@@ -443,7 +443,8 @@ export function listMyGithubRepos(): Promise<{ repos: GithubUserRepo[] }> {
 // Fetch the authorization URL through apiFetch so expired sessions refresh
 // before the browser leaves Bankai for GitHub.
 export function startGithubAccountOAuth(): Promise<{ authorizationUrl: string }> {
-  return apiFetch("/auth/github/authorize-url", { method: "POST", body: JSON.stringify({}) });
+  // From Bankai Desktop, GitHub's callback reopens the app rather than the browser version of Bankai.
+  return apiFetch("/auth/github/authorize-url", { method: "POST", body: JSON.stringify(window.bankaiDesktop ? { desktop: true } : {}) });
 }
 
 // ---------------------------------------------------------------------

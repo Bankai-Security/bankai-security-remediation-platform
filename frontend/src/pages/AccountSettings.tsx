@@ -191,7 +191,9 @@ export default function AccountSettings() {
     try {
       const { authorizationUrl } = await startGithubAccountOAuth();
       await openOAuthUrl(authorizationUrl);
-      setGithubAccountNotice('GitHub authorization opened. Finish in your browser, then return to Bankai.');
+      setGithubAccountNotice(window.bankaiDesktop
+        ? 'GitHub authorization opened in your browser. Approve it there and Bankai opens again here.'
+        : 'GitHub authorization opened. Finish in your browser, then return to Bankai.');
     } catch (err) {
       setGithubAccountBanner('error');
       setGithubAccountError(err instanceof ApiError ? err.message : 'Could not open GitHub authorization. Please try again.');
@@ -457,14 +459,6 @@ export default function AccountSettings() {
           {githubAccount === null ? (accountStatus.error ? <button type="button" onClick={() => void accountStatus.refresh()}>Retry GitHub connection status</button> : <span role="status">Checking GitHub connection…</span>) : githubAccount.connected ? (
             <div className="new-project-actions" style={{ marginTop: 16 }}>
               <span className="account-settings-profile-name" style={{ fontSize: 14 }}>@{githubAccount.login}</span>
-              <button
-                type="button"
-                className="new-project-create-btn"
-                onClick={() => void handleConnectGithubAccount()}
-                disabled={githubConnectBusy || githubDisconnectBusy}
-              >
-                {githubConnectBusy ? 'Opening GitHub…' : 'Reconnect GitHub'}
-              </button>
               <button
                 type="button"
                 className="new-project-create-btn"

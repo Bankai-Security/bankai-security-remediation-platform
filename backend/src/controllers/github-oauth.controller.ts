@@ -19,6 +19,8 @@ interface GithubOAuthState {
   nonce: string;
   userId: string;
   issuedAt: number;
+  /** Started in Bankai Desktop: the callback hands the result back to the app instead of the browser. */
+  desktop?: boolean;
 }
 
 function userScopedClient(req: Request) {
@@ -55,7 +57,7 @@ function decodeState(raw: string): GithubOAuthState | null {
     ) {
       return null;
     }
-    return { nonce: parsed.nonce, userId: parsed.userId, issuedAt: parsed.issuedAt };
+    return { nonce: parsed.nonce, userId: parsed.userId, issuedAt: parsed.issuedAt, ...(parsed.desktop === true ? { desktop: true } : {}) };
   } catch {
     return null;
   }
@@ -77,10 +79,12 @@ export function authorizeGithubAccount(req: Request, res: Response): void {
 // this protected endpoint. This lets the frontend refresh an expired session
 // and show a useful error instead of rendering a raw 401 JSON response.
 export function getGithubAuthorizationUrl(req: Request, res: Response): void {
+  const desktop = (req.body as { desktop?: unknown } | undefined)?.desktop === true;
   const state = encodeState({
     nonce: randomBytes(24).toString("hex"),
     userId: req.user!.id,
     issuedAt: Date.now(),
+    ...(desktop ? { desktop: true } : {}),
   });
   res.status(200).json({ authorizationUrl: buildAuthorizeUrl(state) });
 }
@@ -90,9 +94,14 @@ export function getGithubAuthorizationUrl(req: Request, res: Response): void {
 // frontend, never a raw JSON error response, which the browser would just
 // render as a blank/ugly page.
 export async function githubAccountCallback(req: Request, res: Response): Promise<void> {
-  const redirectTo = (status: "connected" | "error") => res.redirect(`${env.FRONTEND_ORIGIN}/settings?github_account=${status}`);
-
   const { code, state, error: oauthError } = req.query;
+  // GitHub always finishes in the system browser. When the connect started in Bankai Desktop, hand the result back
+  // to the app through its bankai:// link, which opens Account Settings there.
+  const desktop = typeof state === "string" && decodeState(state)?.desktop === true;
+  const redirectTo = (status: "connected" | "error") => res.redirect(desktop
+    ? `bankai://settings?github_account=${status}`
+    : `${env.FRONTEND_ORIGIN}/settings?github_account=${status}`);
+
   if (oauthError) {
     // User declined the authorization on GitHub's consent screen — not a
     // bug, nothing to log as an error.

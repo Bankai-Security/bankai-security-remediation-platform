@@ -5,6 +5,7 @@ const {startAutoUpdates} = require('./desktop-updater.cjs');
 const {dockerCli, ensureDocker} = require('./docker-setup.cjs');
 const {ensureManagedController, findLocalJenkins} = require('./jenkins-managed-controller.cjs');
 const {signInAndMintToken} = require('./jenkins-sso-token.cjs');
+const {settingsFromDeepLink} = require('./deep-links.cjs');
 const {startsInBackground, registerLoginItem, createActivityTracker, wireUpdateInstall} = require('./background.cjs');
 const { ensureManagedRepository, bankaiCredentialsPluginSource } = require('./jenkins-managed.cjs');
 const { getJenkinsBuildCommit, findMatchingBuild } = require('./jenkins-revision.cjs');
@@ -576,6 +577,7 @@ function desktopPageUrl(route) {
 }
 let startupProject = process.argv.map(projectFromDeepLink).find(Boolean) || process.argv.find((arg) => arg.startsWith('--project='))?.slice('--project='.length);
 let startupAuthResult = process.argv.map(authFromDeepLink).find(Boolean) || null;
+let startupSettingsRoute = process.argv.map(settingsFromDeepLink).find(Boolean) || null;
 let startupResumeConnect = false;
 
 function allowedBankaiUrl(value) {
@@ -644,6 +646,7 @@ function createMainWindow(options = {}) {
   });
   const projectId = startupProject;
   const route = startupAuthResult ? desktopAuthRoute(startupAuthResult)
+    : startupSettingsRoute ? startupSettingsRoute
     : projectId && /^[\w-]+$/.test(projectId) ? `/workspace/${projectId}/jenkins${startupResumeConnect ? '?resumeConnect=1' : ''}` : '/';
   mainWindow.loadURL(desktopPageUrl(route));
   mainWindow.on('closed', () => { closeJenkinsBrowser(); mainWindow = undefined; });
@@ -921,16 +924,25 @@ ipcMain.handle('bankai:jenkins-deployment-verification', async (event, jobUrl, b
   if (!credentials) throw new Error('Connect to Jenkins before reading deployment verification.');
   return getJenkinsDeploymentVerification(credentials, jobUrl, buildUrl, sha, environment);
 });
-app.setAsDefaultProtocolClient('bankai');
+// A development copy runs as electron.exe plus the app folder; register both, or bankai:// links open an empty Electron.
+if (app.isPackaged || process.defaultApp !== true) app.setAsDefaultProtocolClient('bankai');
+else app.setAsDefaultProtocolClient('bankai', process.execPath, [path.resolve(process.argv[1])]);
 app.on('second-instance', (_event, argv) => {
   const authResult = argv.map(authFromDeepLink).find(Boolean);
   if (authResult) mainWindow?.loadURL(desktopPageUrl(desktopAuthRoute(authResult)));
+  const settingsRoute = argv.map(settingsFromDeepLink).find(Boolean);
+  if (!authResult && settingsRoute) mainWindow?.loadURL(desktopPageUrl(settingsRoute));
   const projectId = argv.map(projectFromDeepLink).find(Boolean);
-  if (!authResult && projectId && /^[\w-]+$/.test(projectId)) mainWindow?.loadURL(desktopPageUrl(`/workspace/${projectId}/jenkins`));
+  if (!authResult && !settingsRoute && projectId && /^[\w-]+$/.test(projectId)) mainWindow?.loadURL(desktopPageUrl(`/workspace/${projectId}/jenkins`));
   showMainWindow();
 });
 app.on('open-url', (event, url) => {
   event.preventDefault();
+  const settingsRoute = settingsFromDeepLink(url);
+  if (settingsRoute) {
+    if (mainWindow) { mainWindow.loadURL(desktopPageUrl(settingsRoute)); showMainWindow(); } else startupSettingsRoute = settingsRoute;
+    return;
+  }
   const authResult = authFromDeepLink(url);
   if (!authResult) return;
   startupAuthResult = authResult;
