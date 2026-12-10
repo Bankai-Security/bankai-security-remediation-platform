@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const os = require('node:os');
 const path = require('node:path');
 const fs = require('node:fs/promises');
-const {ensureManagedController, findFreePort, findLocalJenkins} = require('./jenkins-managed-controller.cjs');
+const {ensureManagedController, ensureManagedControllerRunning, findFreePort, findLocalJenkins} = require('./jenkins-managed-controller.cjs');
 
 const token = '11' + 'b'.repeat(32);
 
@@ -116,4 +116,32 @@ test('a controller stuck in a restart loop fails fast with its boot error', asyn
   const fetchImpl = async () => { throw new Error('connection refused'); };
   await assert.rejects(ensureManagedController({docker, fetchImpl, ...noWait, ...await resources(), password: () => 'pw'}),
     /failed to start: io\.jenkins\.plugins\.casc\.UnknownAttributesException: bad key/);
+});
+
+test('a stopped Bankai Jenkins is brought back: Docker started, container started, Jenkins awaited', async () => {
+  const calls = [];
+  let up = false;
+  const docker = async args => { calls.push(args.join(' ')); if (args[0] === 'ps') return 'abc\n'; if (args[0] === 'start') up = true; return ''; };
+  const fetchImpl = async () => { if (!up) throw new Error('refused'); return new Response('', {status: 200, headers: {'x-jenkins': '2.580.3'}}); };
+  let dockerStarted = false;
+  const result = await ensureManagedControllerRunning({docker, url: 'http://localhost:8085', fetchImpl, sleep: async () => {},
+    ensureDocker: async () => { dockerStarted = true; return {ready: true}; }});
+  assert.deepEqual(result, {restarted: true});
+  assert.ok(dockerStarted);
+  assert.ok(calls.includes('start bankai-jenkins'));
+});
+
+test('a running Bankai Jenkins is left alone', async () => {
+  const fetchImpl = async () => new Response('', {status: 200, headers: {'x-jenkins': '2.580.3'}});
+  const result = await ensureManagedControllerRunning({docker: async () => { throw new Error('no docker calls'); }, url: 'http://localhost:8085', fetchImpl,
+    ensureDocker: async () => { throw new Error('no docker start'); }});
+  assert.deepEqual(result, {restarted: false});
+});
+
+test('recovery never installs Docker and says what to do when the container is gone', async () => {
+  const fetchImpl = async () => { throw new Error('refused'); };
+  let installAttempted = false;
+  await assert.rejects(ensureManagedControllerRunning({docker: async () => '', url: 'http://localhost:8085', fetchImpl,
+    ensureDocker: async ({install}) => { await install().catch(error => { installAttempted = error.message; }); return {ready: true}; }}), /container was removed/);
+  assert.match(installAttempted, /Click Connect Jenkins/);
 });

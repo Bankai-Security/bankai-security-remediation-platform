@@ -140,4 +140,27 @@ async function findLocalJenkins({fetchImpl = fetch, ports = [8080, 8081, 8090]} 
   return null;
 }
 
-module.exports = {ensureManagedController, findLocalJenkins, findFreePort, existingController, CONTAINER, IMAGE, VOLUME, ADMIN_USER, AGENT_URL};
+/** True when a Jenkins answers at `url` (any response with the X-Jenkins header, or a non-5xx page). */
+async function jenkinsAnswers(url, fetchImpl = fetch) {
+  try {
+    const response = await fetchImpl(url.replace(/\/$/, '') + '/login', {redirect: 'manual', signal: AbortSignal.timeout(5000)});
+    return Boolean(response.headers.get('x-jenkins')) || response.status < 500;
+  } catch { return false; }
+}
+
+/**
+ * Brings Bankai's own Jenkins back after Docker or the PC restarted: starts Docker Desktop (never installs it here)
+ * and the controller container, then waits for Jenkins. The volume keeps jobs, agents and credentials.
+ */
+async function ensureManagedControllerRunning({docker, url, ensureDocker, fetchImpl = fetch, sleep = defaultSleep, progress = () => {}}) {
+  if (await jenkinsAnswers(url, fetchImpl)) return {restarted: false};
+  progress('Starting Bankai Jenkins…');
+  const status = await ensureDocker({progress, install: async () => { throw new Error('Docker Desktop is not installed. Click Connect Jenkins on the Jenkins page to install it.'); }});
+  if (!status.ready) throw new Error('Restart Windows to finish installing Docker. Bankai Jenkins starts after that.');
+  if (!(await existingController(docker))) throw new Error("Bankai's Jenkins container was removed. Click Connect Jenkins on the Jenkins page to set it up again.");
+  await docker(['start', CONTAINER]);
+  await waitForJenkins(url, {fetchImpl, sleep, docker});
+  return {restarted: true};
+}
+
+module.exports = {ensureManagedController, ensureManagedControllerRunning, jenkinsAnswers, findLocalJenkins, findFreePort, existingController, CONTAINER, IMAGE, VOLUME, ADMIN_USER, AGENT_URL};

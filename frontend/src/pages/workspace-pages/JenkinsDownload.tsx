@@ -559,6 +559,8 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
                     <span className="jk-server-user">{connection.managed ? 'Bankai Jenkins on this computer' : `Signed in as ${connection.username}`}</span>
                   </div>
                   <div className="jk-server-actions">
+                    {/* Shown only when the saved Jenkins cannot be reached: one click sets up Bankai's own Jenkins or signs in again. */}
+                    {error && /can't reach|unreachable/i.test(error) && <button className="jk-button" type="button" onClick={() => void connectAutomatically()} disabled={busy}>{busy ? 'Connecting…' : 'Connect again'}</button>}
                     <button className="jk-button" type="button" onClick={() => void openJenkinsDashboard()}>Open Jenkins</button>
                     <button className="jk-button jk-button--quiet" type="button" onClick={() => void disconnect()} disabled={busy}>Disconnect</button>
                   </div>

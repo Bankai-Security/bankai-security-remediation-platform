@@ -3,7 +3,7 @@ const {ensureRequiredPlugins, ensureLocalVerificationAgent, ensureLocalCiAgent, 
 const {syncVerificationJob} = require('./jenkins-executor.cjs');
 const {startAutoUpdates} = require('./desktop-updater.cjs');
 const {dockerCli, ensureDocker} = require('./docker-setup.cjs');
-const {ensureManagedController, findLocalJenkins} = require('./jenkins-managed-controller.cjs');
+const {ensureManagedController, ensureManagedControllerRunning, jenkinsAnswers, findLocalJenkins} = require('./jenkins-managed-controller.cjs');
 const {signInAndMintToken} = require('./jenkins-sso-token.cjs');
 const {settingsFromDeepLink} = require('./deep-links.cjs');
 const {startsInBackground, registerLoginItem, createActivityTracker, wireUpdateInstall} = require('./background.cjs');
@@ -60,6 +60,26 @@ function validateJenkinsUrl(value) {
   url.search = '';
   return url.toString().replace(/\/$/, '');
 }
+// Every Jenkins action checks first that the saved Jenkins answers (cached for 30 s, shared by concurrent calls).
+// Bankai's own Jenkins is brought back if Docker or the PC restarted; for a user's own Jenkins Bankai says at once that
+// it is unreachable instead of waiting as if it were restarting.
+let jenkinsAvailability = null;
+async function usableJenkinsCredentials() {
+  const credentials = await readJenkinsCredentials();
+  if (!credentials) return null;
+  const now = Date.now();
+  if (!(jenkinsAvailability?.url === credentials.url && jenkinsAvailability.until > now)) {
+    const promise = credentials.managed
+      ? ensureManagedControllerRunning({docker: runDocker, url: credentials.url, ensureDocker})
+      : jenkinsAnswers(credentials.url).then((answers) => {
+        if (!answers) throw new Error(`Bankai can't reach your Jenkins at ${credentials.url}. Start it, or click Connect Jenkins on the Jenkins page to let Bankai set up its own Jenkins.`);
+      });
+    promise.catch(() => undefined);
+    jenkinsAvailability = {url: credentials.url, until: now + 30_000, promise};
+  }
+  await jenkinsAvailability.promise;
+  return credentials;
+}
 async function readJenkinsCredentials() {
   try {
     if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure credential storage is unavailable on this computer.');
@@ -71,6 +91,7 @@ async function readJenkinsCredentials() {
   }
 }
 async function saveJenkinsCredentials(credentials) {
+  jenkinsAvailability = null;
   if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure credential storage is unavailable on this computer.');
   await fs.mkdir(app.getPath('userData'), { recursive: true });
   const temporary = `${JENKINS_STORE()}.tmp`;
@@ -363,7 +384,7 @@ function progress(event, update) {
 }
 async function runJenkinsJob(event, jobUrl, parameters = {}, correlationId) {
   const runCorrelationId = typeof correlationId === 'string' && /^[\w.-]{1,100}$/.test(correlationId) ? correlationId : undefined;
-  const credentials = await readJenkinsCredentials();
+  const credentials = await usableJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins before starting a build.');
   const target = validateJenkinsResourceUrl(credentials, jobUrl);
   await controllerPreflight(credentials, jenkinsFetch);
@@ -456,7 +477,7 @@ async function runJenkinsJob(event, jobUrl, parameters = {}, correlationId) {
   throw new Error('The Jenkins build is still running. Open Jenkins to check its status.');
 }
 async function resumeJenkinsJob(event, jobUrl, existingBuildUrl) {
-  const credentials = await readJenkinsCredentials();
+  const credentials = await usableJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins before checking the existing build.');
   const job = validateJenkinsResourceUrl(credentials, jobUrl);
   let buildUrl = existingBuildUrl;
@@ -497,7 +518,7 @@ async function resumeJenkinsJob(event, jobUrl, existingBuildUrl) {
   throw new Error('The existing Jenkins build is still running. Open Jenkins to check its status.');
 }
 async function findRecentJenkinsBuild(jobUrl, since, expectedCommitSha, runId) {
-  const credentials = await readJenkinsCredentials();
+  const credentials = await usableJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins before checking for an existing build.');
   const job = validateJenkinsResourceUrl(credentials, jobUrl);
   const threshold = Date.parse(since || '');
@@ -519,7 +540,7 @@ async function findRecentJenkinsBuild(jobUrl, since, expectedCommitSha, runId) {
   return {url:target.toString(),timestamp:build.timestamp,building:build.building === true};
 }
 async function getJenkinsBuildLog(buildUrl) {
-  const credentials = await readJenkinsCredentials();
+  const credentials = await usableJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins before reading build output.');
   const target = validateJenkinsResourceUrl(credentials, buildUrl);
   const response = await jenkinsFetch(credentials, `${target.toString().replace(/\/$/, '')}/consoleText`, { headers: { Accept: 'text/plain' } });
@@ -541,7 +562,7 @@ async function getJenkinsBuildLog(buildUrl) {
     .replace(/gh[pousr]_[A-Za-z0-9_]{20,}/g, '[REDACTED_GITHUB_TOKEN]');
 }
 async function cancelJenkinsBuild(buildUrl) {
-  const credentials = await readJenkinsCredentials();
+  const credentials = await usableJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins before stopping a build.');
   const target = validateJenkinsResourceUrl(credentials, buildUrl);
   const headers = await readCrumbs(credentials, jenkinsFetch);
@@ -680,7 +701,7 @@ function setJenkinsBrowserBounds(bounds) {
 }
 async function openJenkinsBrowser(rawUrl, bounds) {
   if (!mainWindow || mainWindow.isDestroyed()) throw new Error('Bankai window is not available.');
-  const credentials = await readJenkinsCredentials();
+  const credentials = await usableJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins before opening its browser.');
   const target = validateJenkinsBrowserUrl(credentials, rawUrl);
   if (!jenkinsBrowserView) {
@@ -853,32 +874,32 @@ ipcMain.handle('bankai:notify-signed-out', (event) => {
 });
 ipcMain.handle('bankai:jenkins-prepare-direct', async (event, input) => {
   assertBankaiSender(event);
-  const credentials = await readJenkinsCredentials();
+  const credentials = await usableJenkinsCredentials();
   if (!credentials) throw new Error('Connect Jenkins before starting checks.');
   return prepareJob(credentials, input, jenkinsFetch);
 });
 ipcMain.handle('bankai:jenkins-ensure-pipeline', async (event, enrollment) => {
   assertBankaiSender(event);
-  const credentials = await readJenkinsCredentials();
+  const credentials = await usableJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins first.');
   const { pipeline, jobs } = await setupRepositoryPullRequestPipeline(credentials, enrollment);
   return { pipeline, jobs };
 });
 ipcMain.handle('bankai:jenkins-scan-multibranch', async (event, jobUrl) => {
   assertBankaiSender(event);
-  const credentials = await readJenkinsCredentials();
+  const credentials = await usableJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins first.');
   return scanJenkinsMultibranchPipeline(credentials, jobUrl);
 });
 ipcMain.handle('bankai:jenkins-indexing-status', async (event, jobUrl, scan, includeLog) => {
   assertBankaiSender(event);
-  const credentials = await readJenkinsCredentials();
+  const credentials = await usableJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins first.');
   return getJenkinsMultibranchIndexingStatus(credentials, jobUrl, scan, includeLog === true);
 });
 ipcMain.handle('bankai:jenkins-list-jobs', async (event, repo) => {
   assertBankaiSender(event);
-  const credentials = await readJenkinsCredentials();
+  const credentials = await usableJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins first.');
   return listJenkinsJobs(credentials, typeof repo === 'string' ? repo : null);
 });
@@ -889,7 +910,7 @@ ipcMain.handle('bankai:jenkins-disconnect', async (event) => {
 });
 ipcMain.handle('bankai:jenkins-ensure-executor', async (event, repo, environment) => {
   assertBankaiSender(event);
-  const credentials = await readJenkinsCredentials();
+  const credentials = await usableJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins first.');
   return ensureVerificationExecutor(credentials, repo, environment);
 });
@@ -907,20 +928,20 @@ ipcMain.handle('bankai:jenkins-build-log', (event, url) => { assertBankaiSender(
 ipcMain.handle('bankai:jenkins-cancel-build', (event, url) => { assertBankaiSender(event); return cancelJenkinsBuild(url); });
 ipcMain.handle('bankai:jenkins-get-job-parameters', async (event, url) => {
   assertBankaiSender(event);
-  const credentials = await readJenkinsCredentials();
+  const credentials = await usableJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins first.');
   return getJenkinsJobParameters(credentials, url);
 });
 ipcMain.handle('bankai:jenkins-get-artifact', async (event, buildUrl, artifactPath) => {
   assertBankaiSender(event);
-  const credentials = await readJenkinsCredentials();
+  const credentials = await usableJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins first.');
   return getJenkinsArtifact(credentials, buildUrl, artifactPath);
 });
 ipcMain.handle('bankai:jenkins-deployment-verification', async (event, jobUrl, buildUrl, sha, environment) => {
   assertBankaiSender(event);
   if (typeof sha !== 'string' || !/^[a-f0-9]{40}$/i.test(sha) || typeof environment !== 'string' || !environment.trim() || environment.length > 100) throw new Error('Invalid deployment verification request.');
-  const credentials = await readJenkinsCredentials();
+  const credentials = await usableJenkinsCredentials();
   if (!credentials) throw new Error('Connect to Jenkins before reading deployment verification.');
   return getJenkinsDeploymentVerification(credentials, jobUrl, buildUrl, sha, environment);
 });
@@ -960,6 +981,8 @@ app.whenReady().then(async () => {
     hidden = false;
   }
   createMainWindow({ hidden });
+  // Bring Bankai's own Jenkins back now if Docker or the PC restarted, before the first build needs it.
+  void usableJenkinsCredentials().catch(() => undefined);
   createTray();
   registerLoginItem(app);
   const autoUpdater = require('electron-updater').autoUpdater;
