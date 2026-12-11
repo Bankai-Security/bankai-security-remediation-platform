@@ -36,6 +36,14 @@ const envSchema = z.object({
   GEMINI_API_KEY: optionalNonEmptyString,
   GEMINI_MODEL: z.string().min(1).default("gemini-pro-latest"),
 
+  // Kido (kido serve), the remediation agent. When KIDO_URL is set, fix and Jenkins-retry jobs send
+  // the work to Kido instead of generating a single-file patch here. KIDO_SERVICE_TOKEN must match the
+  // service's own KIDO_SERVICE_TOKEN. KIDO_MODEL optionally overrides the service's default model.
+  KIDO_URL: z.preprocess((value) => (value === "" ? undefined : value), z.url().optional()),
+  KIDO_SERVICE_TOKEN: optionalNonEmptyString,
+  KIDO_MODEL: optionalNonEmptyString,
+  KIDO_RUN_TIMEOUT_MS: z.coerce.number().int().positive().default(20 * 60_000),
+
   // Backs the repo-scan job queue (backend/src/lib/queue.ts) — required by
   // both the API server (to enqueue) and the worker (backend/src/worker.ts,
   // to process). Defaults to a local Redis for dev.
@@ -74,6 +82,12 @@ const envSchema = z.object({
 }).superRefine((env, ctx) => {
   const key = env.AI_PROVIDER === "openrouter" ? "OPENROUTER_API_KEY" : "GEMINI_API_KEY";
   if (!env[key]) ctx.addIssue({ code: "custom", path: [key], message: `required for AI_PROVIDER=${env.AI_PROVIDER}` });
+  if (env.KIDO_URL && (!env.KIDO_SERVICE_TOKEN || env.KIDO_SERVICE_TOKEN.length < 16)) {
+    ctx.addIssue({ code: "custom", path: ["KIDO_SERVICE_TOKEN"], message: "required (at least 16 characters) when KIDO_URL is set" });
+  }
+  if (env.KIDO_URL && env.APP_ENV === "production" && !env.KIDO_URL.startsWith("https://") && !/\.railway\.internal(:\d+)?(\/|$)/.test(env.KIDO_URL)) {
+    ctx.addIssue({ code: "custom", path: ["KIDO_URL"], message: "must use https in production (or a Railway private-network address)" });
+  }
   if (env.NODE_ENV === "production" && env.APP_ENV !== "production") {
     ctx.addIssue({
       code: "custom",

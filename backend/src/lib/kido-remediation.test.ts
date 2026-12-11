@@ -1,0 +1,146 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { KidoResult, KidoRunOutcome } from "./kido.js";
+
+const github = vi.hoisted(() => ({
+  commitFileToBranch: vi.fn(),
+  createBranch: vi.fn(),
+  createPullRequest: vi.fn(),
+  deleteBranch: vi.fn(),
+  findOpenPullRequestByBranchPrefix: vi.fn(),
+  getBlob: vi.fn(),
+  getBranchHeadSha: vi.fn(),
+  getTree: vi.fn(),
+}));
+vi.mock("./github.js", () => github);
+
+const { buildKidoFixGoal, buildKidoRetryGoal, checkKidoChanges, decideKidoOutcome, kidoPullRequestSection, openKidoSetupPullRequest } =
+  await import("./kido-remediation.js");
+
+const BASE = "c".repeat(40);
+const tree = [
+  { path: "pom.xml", type: "blob", sha: "pom-sha", mode: "100644" },
+  { path: "src/App.java", type: "blob", sha: "app-sha", mode: "100644" },
+  { path: "src/Old.java", type: "blob", sha: "old-sha", mode: "100644" },
+] as never[];
+
+function outcome(result: Partial<KidoResult>, headSha = BASE): KidoRunOutcome {
+  return {
+    runId: "f".repeat(32),
+    headSha,
+    result: { status: "completed", summary: "Upgraded log4j", changed_files: [], steps: 6, escalation: null, violations: [], usage: { total_tokens: 12345 },
+      checks: [], review: { verdict: "approve" }, pr_description: "### Root cause\nOld log4j.", ...result },
+  };
+}
+
+const modifyPom = { path: "pom.xml", op: "modify", diff: "", content: "<project/>", before_sha: "pom-sha" } as const;
+
+describe("checkKidoChanges", () => {
+  it("accepts modifications, creations and deletions against the pinned commit", () => {
+    const checked = checkKidoChanges(outcome({ changed_files: [
+      modifyPom,
+      { path: "src/NewTest.java", op: "create", diff: "", content: "class T {}", before_sha: null },
+      { path: "src/Old.java", op: "delete", diff: "", content: null, before_sha: "old-sha" },
+    ] }), BASE, tree);
+    expect(checked).toEqual({ ok: true, files: [
+      { path: "pom.xml", content: "<project/>" },
+      { path: "src/NewTest.java", content: "class T {}" },
+      { path: "src/Old.java", content: "", delete: true },
+    ] });
+  });
+
+  it("rejects work on another commit, drifted files and clashing creations", () => {
+    expect(checkKidoChanges(outcome({ changed_files: [modifyPom] }, "d".repeat(40)), BASE, tree)).toMatchObject({ ok: false, reason: expect.stringMatching(/not cccccccc/) });
+    expect(checkKidoChanges(outcome({ changed_files: [{ ...modifyPom, before_sha: "stale" }] }), BASE, tree)).toMatchObject({ ok: false, reason: expect.stringMatching(/differs/) });
+    expect(checkKidoChanges(outcome({ changed_files: [{ ...modifyPom, op: "create", before_sha: null }] }), BASE, tree)).toMatchObject({ ok: false, reason: expect.stringMatching(/already exists/) });
+  });
+
+  it("rejects unsafe paths and pipeline files", () => {
+    for (const path of ["../etc/passwd", ".git/config", "/abs", "a\\b"]) {
+      expect(checkKidoChanges(outcome({ changed_files: [{ ...modifyPom, path, op: "create", before_sha: null }] }), BASE, tree).ok).toBe(false);
+    }
+    for (const path of ["Jenkinsfile", "ci/Jenkinsfile.release", ".github/workflows/ci.yml", ".gitlab-ci.yml"]) {
+      expect(checkKidoChanges(outcome({ changed_files: [{ ...modifyPom, path, op: "create", before_sha: null }] }), BASE, tree)).toMatchObject({ ok: false, reason: expect.stringMatching(/pipeline/) });
+    }
+  });
+});
+
+describe("decideKidoOutcome", () => {
+  it("commits completed runs, flagging an unapproved self-review", () => {
+    expect(decideKidoOutcome(outcome({ changed_files: [modifyPom] }))).toEqual({ action: "commit", lowConfidence: false });
+    expect(decideKidoOutcome(outcome({ changed_files: [modifyPom], review: { verdict: "revise", issues: ["x"] } }))).toEqual({ action: "commit", lowConfidence: true });
+    expect(decideKidoOutcome(outcome({ changed_files: [modifyPom], review: null }))).toEqual({ action: "commit", lowConfidence: true });
+  });
+
+  it("escalates or stops for everything else", () => {
+    const escalation = { kind: "pipeline_file", path: "Jenkinsfile", proposed_content: "x", current_content: null, reason: "r" } as const;
+    expect(decideKidoOutcome(outcome({ status: "escalated", escalation }))).toEqual({ action: "escalate_only" });
+    for (const status of ["no_change", "guard_rejected", "gave_up", "budget_exhausted", "cancelled", "error"] as const) {
+      const decision = decideKidoOutcome(outcome({ status, changed_files: [modifyPom], violations: ["tests/A.java: @Disabled added"] }));
+      expect(decision.action, status).toBe("stop");
+    }
+    expect(decideKidoOutcome(outcome({ status: "guard_rejected", violations: ["tests/A.java: @Disabled added"] }))).toMatchObject({ message: expect.stringMatching(/@Disabled/) });
+  });
+});
+
+describe("goals and PR text", () => {
+  const finding = { title: "Log4Shell", severity: "Critical", cwe: "CWE-502", filePath: "pom.xml", cves: "CVE-2021-44228", fixedVersions: "2.17.1" };
+
+  it("describes the finding and the rules", () => {
+    const goal = buildKidoFixGoal(finding);
+    expect(goal).toContain("CVE-2021-44228");
+    expect(goal).toContain("propose_pipeline_change");
+    expect(buildKidoRetryGoal(finding, 42, 2)).toMatch(/#42[\s\S]*retry 2[\s\S]*Do not revert the fix/);
+  });
+
+  it("includes Kido's description, open review notes and the setup PR", () => {
+    const section = kidoPullRequestSection(outcome({ changed_files: [modifyPom], review: { verdict: "revise", issues: ["Check the shaded jar"] } }), "https://github.com/a/b/pull/9");
+    expect(section).toContain("Old log4j.");
+    expect(section).toContain("Check the shaded jar");
+    expect(section).toContain("pull/9");
+    expect(section).toContain("12,345 tokens");
+  });
+});
+
+describe("openKidoSetupPullRequest", () => {
+  const creds = { repo: "acme/app", token: "t" };
+  const jenkinsfile = "pipeline {\n  agent any\n  stages {\n    stage('Build') { steps { sh 'mvn -B verify' } }\n  }\n}\n";
+  const escalation = { kind: "pipeline_file" as const, path: "Jenkinsfile", proposed_content: jenkinsfile, current_content: "old", reason: "Needs JDK 17" };
+
+  beforeEach(() => {
+    Object.values(github).forEach((mock) => mock.mockReset());
+    github.findOpenPullRequestByBranchPrefix.mockResolvedValue(null);
+    github.getBranchHeadSha.mockResolvedValue(BASE);
+    github.getTree.mockResolvedValue([{ path: "Jenkinsfile", type: "blob", sha: "jf" }]);
+    github.getBlob.mockResolvedValue("old");
+    github.createPullRequest.mockResolvedValue({ number: 7, url: "https://github.com/acme/app/pull/7" });
+  });
+
+  it("opens a setup PR with the proposed pipeline", async () => {
+    const result = await openKidoSetupPullRequest(creds, "main", escalation, { ticketKey: "BNK-1", findingTitle: "Log4Shell" });
+    expect(result).toEqual({ status: "opened", url: "https://github.com/acme/app/pull/7", number: 7 });
+    const branchName = github.createBranch.mock.calls[0]![1].branchName as string;
+    expect(branchName).toMatch(/^bankai\/setup-[0-9a-f]{12}$/);
+    expect(github.commitFileToBranch.mock.calls[0]![1]).toMatchObject({ branch: branchName, baseSha: BASE, files: [{ path: "Jenkinsfile", content: jenkinsfile }] });
+  });
+
+  it("reuses an open setup PR instead of pushing to it", async () => {
+    github.findOpenPullRequestByBranchPrefix.mockResolvedValue({ number: 3, url: "https://github.com/acme/app/pull/3" });
+    expect(await openKidoSetupPullRequest(creds, "main", escalation, { ticketKey: "BNK-1", findingTitle: "x" })).toMatchObject({ status: "existing", number: 3 });
+    expect(github.createBranch).not.toHaveBeenCalled();
+  });
+
+  it("refuses invalid, drifted or unsupported proposals", async () => {
+    expect(await openKidoSetupPullRequest(creds, "main", { ...escalation, proposed_content: "node { }" }, { ticketKey: "k", findingTitle: "x" })).toMatchObject({ status: "refused" });
+    github.getBlob.mockResolvedValue("someone changed it");
+    expect(await openKidoSetupPullRequest(creds, "main", escalation, { ticketKey: "k", findingTitle: "x" })).toMatchObject({ status: "refused", reason: expect.stringMatching(/changed since/) });
+    expect(await openKidoSetupPullRequest(creds, "main", { ...escalation, path: ".gitlab-ci.yml" }, { ticketKey: "k", findingTitle: "x" })).toMatchObject({ status: "refused" });
+    expect(github.createBranch).not.toHaveBeenCalled();
+  });
+
+  it("deletes the branch if the PR cannot be opened", async () => {
+    github.createPullRequest.mockRejectedValue(new Error("boom"));
+    github.deleteBranch.mockResolvedValue(true);
+    await expect(openKidoSetupPullRequest(creds, "main", escalation, { ticketKey: "k", findingTitle: "x" })).rejects.toThrow("boom");
+    expect(github.deleteBranch).toHaveBeenCalled();
+  });
+});

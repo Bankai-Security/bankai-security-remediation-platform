@@ -11,7 +11,19 @@ import {
   getBlob,
   getTree,
   GithubApiError,
+  type GitTreeEntry,
+  type TreeContentEntry,
 } from "../lib/github.js";
+import { kidoEnabled, KidoError, runKido, type KidoRunOutcome } from "../lib/kido.js";
+import {
+  buildKidoFixGoal,
+  checkKidoChanges,
+  cloneUrlFor,
+  decideKidoOutcome,
+  kidoCommitMessage,
+  kidoPullRequestSection,
+  openKidoSetupPullRequest,
+} from "../lib/kido-remediation.js";
 import { transitionIssue, type JiraCredentials } from "../lib/jira.js";
 import { logger } from "../lib/logger.js";
 import { env } from "../env.js";
@@ -54,6 +66,83 @@ interface FixPrFindingRow {
   affected_packages: string | null;
   current_versions: string | null;
   fixed_versions: string | null;
+}
+
+type RemediationEngine = "Bankai DeepSeek" | "Bankai Gemini" | "Kido";
+
+/**
+ * Runs Kido on the pinned base commit. Returns validated files to commit, or null after recording
+ * why nothing will be committed (including when Kido only proposed a CI pipeline change).
+ */
+async function remediateWithKido(input: {
+  ticket: FixPrTicketRow;
+  finding: FixPrFindingRow;
+  targetFilePath: string;
+  github: { creds: { repo: string; token: string }; defaultBranch: string };
+  baseSha: string;
+  tree: GitTreeEntry[];
+  branch: string;
+}): Promise<{ files: TreeContentEntry[]; outcome: KidoRunOutcome; lowConfidence: boolean; reviewNote: string | null; section: string } | null> {
+  const { ticket, finding, github } = input;
+  let outcome: KidoRunOutcome;
+  try {
+    outcome = await runKido({
+      cloneUrl: cloneUrlFor(github.creds),
+      sha: input.baseSha,
+      token: github.creds.token,
+      goal: buildKidoFixGoal({
+        title: finding.title, severity: finding.severity, cwe: finding.cwe, externalId: finding.external_id,
+        filePath: input.targetFilePath, lineStart: finding.line_start, lineEnd: finding.line_end, cves: finding.cves,
+        affectedPackages: finding.affected_packages ?? finding.component, currentVersions: finding.current_versions,
+        fixedVersions: finding.fixed_versions ?? finding.fix_available, remediationGuidance: finding.remediation_guidance,
+      }),
+      evidence: buildFindingEvidence(finding),
+    });
+  } catch (err) {
+    logger.error({ err, ticketId: ticket.id }, "Kido remediation run failed");
+    await setTicketError(ticket.id, `${err instanceof KidoError ? err.message : "Kido could not run."} No repository changes were made.`);
+    return null;
+  }
+  logger.info({ ticketId: ticket.id, kidoRunId: outcome.runId, status: outcome.result.status, steps: outcome.result.steps,
+    files: outcome.result.changed_files.length, usage: outcome.result.usage }, "Kido remediation run finished");
+
+  let setupUrl: string | null = null;
+  let setupNote: string | null = null;
+  if (outcome.result.escalation) {
+    try {
+      const setup = await openKidoSetupPullRequest(github.creds, github.defaultBranch, outcome.result.escalation,
+        { ticketKey: ticket.key, findingTitle: finding.title });
+      if (setup.status === "refused") setupNote = setup.reason;
+      else setupUrl = setup.url;
+    } catch (err) {
+      logger.error({ err, ticketId: ticket.id }, "Could not open the setup pull request for Kido's pipeline proposal");
+      setupNote = "Kido proposed a CI pipeline change, but Bankai could not open the setup pull request.";
+    }
+  }
+
+  const decision = decideKidoOutcome(outcome);
+  if (decision.action !== "commit") {
+    const message = decision.action === "escalate_only"
+      ? (setupUrl
+          ? `Kido needs a CI pipeline change before this finding can be fixed. Review and merge the setup pull request (${setupUrl}), then retry remediation.`
+          : `Kido needs a CI pipeline change before this finding can be fixed. ${setupNote ?? ""} No repository changes were made.`)
+      : decision.message;
+    await setTicketError(ticket.id, message.trim());
+    return null;
+  }
+  const checked = checkKidoChanges(outcome, input.baseSha, input.tree);
+  if (!checked.ok) {
+    await setTicketError(ticket.id, `${checked.reason} Kido's changes were not committed.`);
+    return null;
+  }
+  const issues = outcome.result.review?.issues ?? [];
+  return {
+    files: checked.files,
+    outcome,
+    lowConfidence: decision.lowConfidence,
+    reviewNote: issues.length ? issues.slice(0, 3).join(" ") : outcome.result.review?.verdict === "unavailable" ? "Kido's self-review could not run." : null,
+    section: kidoPullRequestSection(outcome, setupUrl) + (setupNote ? `\n\n> ${setupNote}` : ""),
+  };
 }
 
 const SELECT_FIX_PR_TICKET =
@@ -103,7 +192,7 @@ function buildRemediationEvidenceMarkdown(input: {
   finding: FixPrFindingRow;
   branch: string;
   targetFilePath: string;
-  engine: "Bankai DeepSeek" | "Bankai Gemini";
+  engine: RemediationEngine;
   fixSummary: string | null;
   lowConfidence?: boolean;
 }): string {
@@ -394,6 +483,8 @@ export async function processFixPrJob(job: Job<FixPrJobData>): Promise<void> {
     let lowConfidence = ticket.github_pr_low_confidence;
     let lowConfidenceSummary: string | null = null;
     let fixSummary: string | null = null;
+    let engine: RemediationEngine = env.AI_PROVIDER === "openrouter" ? "Bankai DeepSeek" : "Bankai Gemini";
+    let kidoSection: string | null = null;
 
     if (!alreadyCommitted) {
       // Safety check: never overwrite work a human already pushed to this
@@ -437,21 +528,6 @@ export async function processFixPrJob(job: Job<FixPrJobData>): Promise<void> {
       }
       const fileContent = await getBlob(github.creds, entry.sha);
 
-      const repoContext = await gatherRepoContext({
-        creds: github.creds,
-        ref: baseSha,
-        targetFilePath,
-        vulnerableFileContent: fileContent,
-      });
-      const dependencyContext = finding.finding_type === "pip-audit"
-        ? await loadPythonDependencyContext({
-            filePath: targetFilePath,
-            fileContent,
-            title: finding.title,
-            affectedPackages: finding.affected_packages ?? finding.component,
-          })
-        : "";
-
       const deterministicFix = tryApplyDependencyVersionFix({
         filePath: targetFilePath,
         fileContent,
@@ -459,44 +535,75 @@ export async function processFixPrJob(job: Job<FixPrJobData>): Promise<void> {
         affectedPackages: finding.affected_packages ?? finding.component,
         fixedVersions: finding.fixed_versions ?? finding.fix_available,
       });
-      const generation = deterministicFix
-        ? { fix: { confident: true, fixedContent: deterministicFix.fixedContent, summary: deterministicFix.summary, filesToUpdate: undefined }, failure: null }
-        : await generateFixWithDiagnostics(findingInput, fileContent, `${repoContext.formattedPromptContext}${dependencyContext}`);
-      const fix = generation.fix;
-      if (!fix) {
-        const errorMessage = generation.failure === "file_too_large"
-          ? `Bankai could not prepare a fix because ${targetFilePath} exceeds the configured ${env.MAX_SCAN_FILE_BYTES.toLocaleString()} character limit. Reduce or split the file, or fix the finding manually.`
-          : generation.failure === "no_actionable_change"
-            ? "The AI reviewed the finding and source file but could not identify a safe, meaningful change. Add more precise remediation guidance or fix the issue manually, then retry. No repository changes were made."
-            : generation.failure === "invalid_response"
-              ? "The AI provider did not return a usable fix after two attempts. Retry once; if this persists, check the configured model's structured JSON response support. No repository changes were made."
-              : "The AI service did not complete fix generation after two attempts. Check the AI service configuration and availability, then retry. No repository changes were made.";
-        await setTicketError(ticketId, errorMessage);
-        return;
-      }
-      const suppliedContextPaths = new Set([
-        ...repoContext.importedFiles.map((file) => file.path),
-        ...repoContext.testFiles.map((file) => file.path),
-      ]);
-      if (!generatedFixPathsAreInScope(fix, targetFilePath, suppliedContextPaths)) {
-        await setTicketError(ticketId, "The generated patch included an invalid or out-of-scope repository path; no changes were committed.");
-        return;
-      }
-      // A low-confidence fix still becomes a PR — flagged so the human
-      // reviewer decides whether to merge it — rather than being dropped.
-      lowConfidence = !fix.confident;
-      lowConfidenceSummary = lowConfidence ? fix.summary : null;
-      fixSummary = fix.summary;
 
-      // filesToUpdate is model-provided and not guaranteed disjoint from the
-      // main file — the main file's fixedContent always wins on a collision.
-      const extraFiles = (fix.filesToUpdate ?? []).filter((f) => f.filePath !== targetFilePath);
-      const filesToCommit = [{ path: targetFilePath, content: fix.fixedContent }, ...extraFiles.map((f) => ({ path: f.filePath, content: f.fixedContent }))];
+      let filesToCommit: TreeContentEntry[];
+      let commitMessage: string;
+      if (!deterministicFix && kidoEnabled()) {
+        // Kido clones the pinned commit, can change several files, and checks its own work.
+        const kido = await remediateWithKido({ ticket, finding, targetFilePath, github, baseSha, tree, branch });
+        if (!kido) return;
+        engine = "Kido";
+        lowConfidence = kido.lowConfidence;
+        lowConfidenceSummary = kido.lowConfidence ? kido.reviewNote : null;
+        fixSummary = kido.outcome.result.summary;
+        kidoSection = kido.section;
+        filesToCommit = kido.files;
+        commitMessage = kidoCommitMessage(`fix: ${finding.title}`.slice(0, 200), kido.outcome);
+      } else {
+        const repoContext = await gatherRepoContext({
+          creds: github.creds,
+          ref: baseSha,
+          targetFilePath,
+          vulnerableFileContent: fileContent,
+        });
+        const dependencyContext = finding.finding_type === "pip-audit"
+          ? await loadPythonDependencyContext({
+              filePath: targetFilePath,
+              fileContent,
+              title: finding.title,
+              affectedPackages: finding.affected_packages ?? finding.component,
+            })
+          : "";
+        const generation = deterministicFix
+          ? { fix: { confident: true, fixedContent: deterministicFix.fixedContent, summary: deterministicFix.summary, filesToUpdate: undefined }, failure: null }
+          : await generateFixWithDiagnostics(findingInput, fileContent, `${repoContext.formattedPromptContext}${dependencyContext}`);
+        const fix = generation.fix;
+        if (!fix) {
+          const errorMessage = generation.failure === "file_too_large"
+            ? `Bankai could not prepare a fix because ${targetFilePath} exceeds the configured ${env.MAX_SCAN_FILE_BYTES.toLocaleString()} character limit. Reduce or split the file, or fix the finding manually.`
+            : generation.failure === "no_actionable_change"
+              ? "The AI reviewed the finding and source file but could not identify a safe, meaningful change. Add more precise remediation guidance or fix the issue manually, then retry. No repository changes were made."
+              : generation.failure === "invalid_response"
+                ? "The AI provider did not return a usable fix after two attempts. Retry once; if this persists, check the configured model's structured JSON response support. No repository changes were made."
+                : "The AI service did not complete fix generation after two attempts. Check the AI service configuration and availability, then retry. No repository changes were made.";
+          await setTicketError(ticketId, errorMessage);
+          return;
+        }
+        const suppliedContextPaths = new Set([
+          ...repoContext.importedFiles.map((file) => file.path),
+          ...repoContext.testFiles.map((file) => file.path),
+        ]);
+        if (!generatedFixPathsAreInScope(fix, targetFilePath, suppliedContextPaths)) {
+          await setTicketError(ticketId, "The generated patch included an invalid or out-of-scope repository path; no changes were committed.");
+          return;
+        }
+        // A low-confidence fix still becomes a PR — flagged so the human
+        // reviewer decides whether to merge it — rather than being dropped.
+        lowConfidence = !fix.confident;
+        lowConfidenceSummary = lowConfidence ? fix.summary : null;
+        fixSummary = fix.summary;
+
+        // filesToUpdate is model-provided and not guaranteed disjoint from the
+        // main file — the main file's fixedContent always wins on a collision.
+        const extraFiles = (fix.filesToUpdate ?? []).filter((f) => f.filePath !== targetFilePath);
+        filesToCommit = [{ path: targetFilePath, content: fix.fixedContent }, ...extraFiles.map((f) => ({ path: f.filePath, content: f.fixedContent }))];
+        commitMessage = `fix: ${finding.title}\n\n${fix.summary}\n\nAutomatically generated by Bankai for ${finding.cwe ?? "this"} finding.`;
+      }
 
       const { commitSha } = await commitFileToBranch(github.creds, {
         branch,
         baseSha,
-        message: `fix: ${finding.title}\n\n${fix.summary}\n\nAutomatically generated by Bankai for ${finding.cwe ?? "this"} finding.`,
+        message: commitMessage,
         files: filesToCommit,
       });
 
@@ -519,7 +626,7 @@ export async function processFixPrJob(job: Job<FixPrJobData>): Promise<void> {
       finding,
       branch,
       targetFilePath,
-      engine: env.AI_PROVIDER === "openrouter" ? "Bankai DeepSeek" : "Bankai Gemini",
+      engine,
       fixSummary: alreadyCommitted ? "A previous Bankai run already committed this fix; this run resumed at pull-request creation." : fixSummary,
       lowConfidence,
     });
@@ -539,7 +646,7 @@ export async function processFixPrJob(job: Job<FixPrJobData>): Promise<void> {
       head: branch,
       base: github.defaultBranch,
       title: prTitle,
-      body: `Automatically generated fix for a Bankai finding (${finding.cwe ?? "no CWE"}) in \`${targetFilePath}\`.\n\nA human must review and merge this pull request — Bankai never merges automatically.${lowConfidenceWarning}\n\n${evidenceBody}`,
+      body: `Automatically generated fix for a Bankai finding (${finding.cwe ?? "no CWE"}) in \`${targetFilePath}\`.\n\nA human must review and merge this pull request — Bankai never merges automatically.${lowConfidenceWarning}${kidoSection ? `\n\n${kidoSection}` : ""}\n\n${evidenceBody}`,
     });
 
     await supabase

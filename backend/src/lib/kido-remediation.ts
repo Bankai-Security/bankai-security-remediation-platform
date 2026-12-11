@@ -1,0 +1,230 @@
+// Turns a Kido run into something Bankai can commit: validates the change set against the exact
+// commit Kido cloned, maps outcomes to ticket messages, builds PR text, and opens the separate
+// "Bankai setup" pull request when Kido proposes a CI pipeline change it may not make itself.
+import { randomUUID } from "node:crypto";
+import { isSafePatchPath } from "./gemini-fix.js";
+import {
+  commitFileToBranch,
+  createBranch,
+  createPullRequest,
+  deleteBranch,
+  findOpenPullRequestByBranchPrefix,
+  getBlob,
+  getBranchHeadSha,
+  getTree,
+  type GitTreeEntry,
+  type GithubCredentials,
+  type TreeContentEntry,
+} from "./github.js";
+import { validateJenkinsfile } from "./jenkinsfile-generator.js";
+import type { KidoEscalation, KidoRunOutcome } from "./kido.js";
+
+export const KIDO_SETUP_BRANCH_PREFIXES = ["bankai/setup-", "bankai/jenkinsfile-"];
+const MAX_CHANGED_FILES = 40;
+const MAX_FILE_BYTES = 1_000_000;
+
+// Kido's remediation policy already refuses to edit these; Bankai checks again before committing.
+const PIPELINE_PATH = /(^|\/)Jenkinsfile[^/]*$|^\.github\/workflows\/|^\.gitlab-ci\.yml$|^azure-pipelines\.yml$|^\.circleci\/|^bitbucket-pipelines\.yml$/i;
+
+export interface KidoGoalFinding {
+  title: string;
+  severity?: string | null;
+  cwe?: string | null;
+  externalId?: string | null;
+  filePath: string;
+  lineStart?: number | null;
+  lineEnd?: number | null;
+  cves?: string | null;
+  affectedPackages?: string | null;
+  currentVersions?: string | null;
+  fixedVersions?: string | null;
+  remediationGuidance?: string | null;
+}
+
+function findingLines(finding: KidoGoalFinding): string[] {
+  const location = finding.lineStart != null
+    ? ` (line ${finding.lineStart}${finding.lineEnd && finding.lineEnd !== finding.lineStart ? `-${finding.lineEnd}` : ""})`
+    : "";
+  return [
+    `Finding: ${finding.title}`,
+    finding.severity ? `Severity: ${finding.severity}` : null,
+    finding.cwe ? `CWE: ${finding.cwe}` : null,
+    finding.externalId ? `Rule: ${finding.externalId}` : null,
+    `Location: ${finding.filePath}${location}`,
+    finding.cves ? `CVEs: ${finding.cves}` : null,
+    finding.affectedPackages ? `Affected packages: ${finding.affectedPackages}` : null,
+    finding.currentVersions ? `Current versions: ${finding.currentVersions}` : null,
+    finding.fixedVersions ? `Scanner-reported fixed versions: ${finding.fixedVersions}` : null,
+    finding.remediationGuidance ? `Guidance: ${finding.remediationGuidance.slice(0, 2_000)}` : null,
+  ].filter((line): line is string => Boolean(line));
+}
+
+export function buildKidoFixGoal(finding: KidoGoalFinding): string {
+  return [
+    "Remediate this security finding with the smallest safe change that keeps the build and tests passing.",
+    ...findingLines(finding),
+    "Fix the root cause rather than suppressing the scanner. For dependency findings, verify the target version with the lookup tools and prefer the lowest fixed version on the current major line; handle transitive dependencies with the ecosystem's override mechanism. Update related tests when behaviour intentionally changes, but never skip, delete or weaken tests. If the CI pipeline itself must change, propose it with propose_pipeline_change instead of editing it.",
+  ].join("\n");
+}
+
+export function buildKidoRetryGoal(finding: KidoGoalFinding, pullRequestNumber: number, retryCount: number): string {
+  return [
+    `Pull request #${pullRequestNumber} remediates the security finding below, but its CI build failed (automatic retry ${retryCount}). The failing build output is in the evidence.`,
+    ...findingLines(finding),
+    "Make the build pass while keeping the security fix in place. Do not revert the fix, and do not skip, delete or weaken tests. If the failure comes from the CI pipeline itself, propose the change with propose_pipeline_change instead of editing it.",
+  ].join("\n");
+}
+
+export type KidoChangeCheck = { ok: true; files: TreeContentEntry[] } | { ok: false; reason: string };
+
+/**
+ * Accepts Kido's change set only if it applies to exactly the commit Bankai pinned: Kido must have
+ * cloned `baseSha`, every modified or deleted file must still be the blob Kido started from, created
+ * files must be new, and no path may be unsafe or a CI pipeline file.
+ */
+export function checkKidoChanges(outcome: KidoRunOutcome, baseSha: string, tree: GitTreeEntry[]): KidoChangeCheck {
+  if (outcome.headSha !== baseSha) {
+    return { ok: false, reason: `Kido worked on commit ${outcome.headSha?.slice(0, 8) ?? "unknown"}, not ${baseSha.slice(0, 8)}.` };
+  }
+  const changes = outcome.result.changed_files;
+  if (changes.length === 0) return { ok: false, reason: "Kido made no file changes." };
+  if (changes.length > MAX_CHANGED_FILES) return { ok: false, reason: `Kido changed ${changes.length} files; the limit is ${MAX_CHANGED_FILES}.` };
+  const blobs = new Map(tree.filter((entry) => entry.type === "blob").map((entry) => [entry.path, entry.sha]));
+  const seen = new Set<string>();
+  const files: TreeContentEntry[] = [];
+  for (const change of changes) {
+    const path = change.path;
+    if (!isSafePatchPath(path)) return { ok: false, reason: `Kido returned an unsafe path: ${JSON.stringify(path).slice(0, 120)}.` };
+    if (PIPELINE_PATH.test(path)) return { ok: false, reason: `Kido edited the CI pipeline file ${path}, which must go through a setup pull request.` };
+    if (seen.has(path)) return { ok: false, reason: `Kido returned ${path} more than once.` };
+    seen.add(path);
+    const current = blobs.get(path);
+    if (change.op === "create") {
+      if (current) return { ok: false, reason: `${path} already exists at ${baseSha.slice(0, 8)}, so Kido cannot create it.` };
+    } else if (!current || current !== change.before_sha) {
+      return { ok: false, reason: `${path} differs from the version Kido read; no changes were committed.` };
+    }
+    if (change.op === "delete") {
+      files.push({ path, content: "", delete: true });
+      continue;
+    }
+    if (typeof change.content !== "string") return { ok: false, reason: `Kido returned no content for ${path}.` };
+    if (Buffer.byteLength(change.content, "utf8") > MAX_FILE_BYTES) return { ok: false, reason: `${path} is larger than ${MAX_FILE_BYTES} bytes.` };
+    files.push({ path, content: change.content });
+  }
+  return { ok: true, files };
+}
+
+/** What Bankai should do with a finished run. */
+export type KidoDecision =
+  | { action: "commit"; lowConfidence: boolean }
+  | { action: "escalate_only" }
+  | { action: "stop"; message: string };
+
+export function decideKidoOutcome(outcome: KidoRunOutcome): KidoDecision {
+  const { result } = outcome;
+  const summary = result.summary?.trim() ? ` Kido's summary: ${result.summary.trim().slice(0, 600)}` : "";
+  switch (result.status) {
+    case "completed":
+      if (result.changed_files.length === 0) return result.escalation ? { action: "escalate_only" } : { action: "stop", message: `Kido finished without changing any files.${summary}` };
+      // Self-review that still asked for revisions (or could not run) is surfaced to the reviewer.
+      return { action: "commit", lowConfidence: result.review?.verdict !== "approve" };
+    case "escalated":
+      return { action: "escalate_only" };
+    case "no_change":
+      return { action: "stop", message: `Kido found no safe change to make.${summary}` };
+    case "guard_rejected":
+      return { action: "stop", message: `Kido's change was rejected by its safety checks (${result.violations.slice(0, 3).join("; ").slice(0, 600) || "test integrity"}). Nothing was committed.` };
+    case "gave_up":
+      return { action: "stop", message: `Kido could not complete the fix.${summary}` };
+    case "budget_exhausted":
+      return { action: "stop", message: `Kido ran out of its step or token budget before finishing. Nothing was committed.${summary}` };
+    case "cancelled":
+      return { action: "stop", message: "The Kido run was cancelled. Nothing was committed." };
+    default:
+      return { action: "stop", message: `Kido failed: ${result.summary?.slice(0, 600) || "unknown error"}. Nothing was committed.` };
+  }
+}
+
+export function kidoCommitMessage(subject: string, outcome: KidoRunOutcome): string {
+  const summary = outcome.result.summary?.trim().slice(0, 2_000);
+  return `${subject}\n\n${summary ? `${summary}\n\n` : ""}Changes prepared by Kido (run ${outcome.runId}) for Bankai.`;
+}
+
+/** Markdown for the PR body: Kido's own description plus the run's facts. */
+export function kidoPullRequestSection(outcome: KidoRunOutcome, setupPullRequestUrl?: string | null): string {
+  const { result } = outcome;
+  const tokens = typeof result.usage?.total_tokens === "number" ? result.usage.total_tokens.toLocaleString("en-US") : null;
+  const issues = result.review?.verdict === "revise" ? result.review.issues ?? [] : [];
+  return [
+    "## Kido",
+    "",
+    result.pr_description?.trim() || (result.summary?.trim() ? `### Summary\n${result.summary.trim()}` : null),
+    issues.length ? `### Open review notes\n${issues.slice(0, 8).map((issue) => `- ${issue}`).join("\n")}` : null,
+    setupPullRequestUrl ? `### CI pipeline change\nKido also proposed a CI pipeline change. It is in a separate setup pull request for review: ${setupPullRequestUrl}` : null,
+    `<sub>Kido run \`${outcome.runId}\` · ${result.steps} steps${tokens ? ` · ${tokens} tokens` : ""} · self-review: ${result.review?.verdict ?? "not run"} · files: ${result.changed_files.map((file) => `\`${file.path}\``).join(", ") || "none"}</sub>`,
+  ].filter((part): part is string => Boolean(part)).join("\n\n");
+}
+
+export type KidoSetupResult =
+  | { status: "opened" | "existing"; url: string; number: number }
+  | { status: "refused"; reason: string };
+
+/**
+ * Opens a "Bankai setup" PR against the default branch with Kido's proposed pipeline file. A human
+ * reviews and merges it; Bankai never pushes to an existing setup PR, which may hold someone's edits.
+ */
+export async function openKidoSetupPullRequest(
+  creds: GithubCredentials,
+  defaultBranch: string,
+  escalation: KidoEscalation,
+  context: { ticketKey: string; findingTitle: string },
+): Promise<KidoSetupResult> {
+  const path = escalation.path;
+  const isJenkinsfile = path === "Jenkinsfile";
+  if (!isJenkinsfile && !/^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(path)) {
+    return { status: "refused", reason: `Bankai only opens setup pull requests for the root Jenkinsfile or a GitHub Actions workflow, not ${path}.` };
+  }
+  if (isJenkinsfile) {
+    const invalid = validateJenkinsfile(escalation.proposed_content);
+    if (invalid) return { status: "refused", reason: `Kido's proposed Jenkinsfile was not accepted: ${invalid}` };
+  }
+  const open = await findOpenPullRequestByBranchPrefix(creds, KIDO_SETUP_BRANCH_PREFIXES, defaultBranch).catch(() => null);
+  if (open) return { status: "existing", url: open.url, number: open.number };
+
+  const baseSha = await getBranchHeadSha(creds, defaultBranch);
+  const entry = (await getTree(creds, baseSha)).find((item) => item.type === "blob" && item.path === path);
+  const current = entry ? await getBlob(creds, entry.sha) : null;
+  if ((current ?? null) !== (escalation.current_content ?? null)) {
+    return { status: "refused", reason: `${path} on ${defaultBranch} changed since Kido read it, so its proposal was not applied. Review the pipeline manually.` };
+  }
+  const branchName = `bankai/setup-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+  await createBranch(creds, { baseBranch: defaultBranch, branchName });
+  try {
+    await commitFileToBranch(creds, {
+      branch: branchName,
+      baseSha,
+      message: `ci: Kido's proposed ${path} change for ${context.ticketKey}\n\n${escalation.reason.slice(0, 1_500)}`,
+      files: [{ path, content: escalation.proposed_content }],
+    });
+    const pr = await createPullRequest(creds, {
+      head: branchName,
+      base: defaultBranch,
+      title: `Bankai setup: update ${path} for ${context.ticketKey}`.slice(0, 240),
+      body: [
+        `Kido proposed this CI pipeline change while remediating **${context.findingTitle}** (${context.ticketKey}).`,
+        "Kido may not edit pipeline files in remediation pull requests, so the change is here for review.",
+        escalation.reason ? `### Reason\n${escalation.reason.slice(0, 3_000)}` : null,
+        "A human must review and merge this pull request. Bankai never merges automatically.",
+      ].filter(Boolean).join("\n\n"),
+    });
+    return { status: "opened", url: pr.url, number: pr.number };
+  } catch (error) {
+    await deleteBranch(creds, branchName).catch(() => false);
+    throw error;
+  }
+}
+
+export function cloneUrlFor(creds: GithubCredentials): string {
+  return `https://github.com/${creds.repo}.git`;
+}

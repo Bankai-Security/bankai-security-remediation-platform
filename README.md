@@ -102,6 +102,14 @@ For a ticket with a connected GitHub repo, Bankai:
 4. Hands the pull request to the user for review; Bankai records whether it is open, closed,
    or merged, and never merges it automatically.
 
+**With Kido.** When `KIDO_URL` is set, steps 1–3 go through the Kido agent instead. Kido clones the
+exact commit, can change several files (code, manifests, tests), checks its work, and writes a PR
+description. Bankai accepts the change set only if it applies to that commit, touches no CI pipeline
+file and passed Kido's test-integrity checks, then commits it to the ticket's branch. When a Jenkins build
+fails, the retry job sends the build output to Kido. If Kido decides the pipeline itself must change, Bankai
+opens a separate `bankai/setup-*` pull request for a human to merge. Simple dependency bumps that
+Bankai can apply deterministically are still applied without a model.
+
 ### 5. Manual pull request review
 Bankai leaves build, test, and merge decisions to the repository's normal review process.
 Ticket completion is recorded after the remediation pull request is merged.
@@ -323,6 +331,10 @@ npm run build
 | `OPENROUTER_API_KEY` | yes | OpenRouter key for Bankai triage and patch generation |
 | `OPENROUTER_MODEL_NAME` | no | OpenRouter model used by Bankai |
 | `AI_PROVIDER` | no | `openrouter` (default), or `gemini` for legacy compatibility |
+| `KIDO_URL` | no | Base URL of the Kido service (`kido serve`). When set, fix and Jenkins-retry jobs use Kido; when empty, Bankai's built-in patch generation is used |
+| `KIDO_SERVICE_TOKEN` | with `KIDO_URL` | Shared secret (16+ characters) matching the Kido service's `KIDO_SERVICE_TOKEN` |
+| `KIDO_MODEL` | no | Overrides the model configured on the Kido service |
+| `KIDO_RUN_TIMEOUT_MS` | no | How long a job waits for a Kido run before cancelling it (default 20 minutes) |
 | `REDIS_URL` | no | Defaults to `redis://localhost:6379` |
 | `BACKEND_PUBLIC_URL` | no | Publicly reachable backend URL, used to auto-register GitHub push webhooks |
 | `MAX_SCAN_FILES` / `MAX_SCAN_FILE_BYTES` / `MAX_SCAN_TOTAL_BYTES` | no | Bound repo-scan volume/latency |
