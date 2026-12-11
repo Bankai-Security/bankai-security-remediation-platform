@@ -70,7 +70,7 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
         await needsReview(input, `${err instanceof KidoError ? err.message : "Kido could not run."} Review the Jenkins output and PR.`); return;
       }
       logger.info({ ticketId: input.ticketId, kidoRunId: outcome.runId, status: outcome.result.status, steps: outcome.result.steps,
-        files: outcome.result.changed_files.length, usage: outcome.result.usage }, "Kido retry run finished");
+        files: outcome.result.changed_files.length, usage: outcome.result.usage, review: outcome.result.review }, "Kido retry run finished");
       let setupNote = "";
       if (outcome.result.escalation) {
         try {

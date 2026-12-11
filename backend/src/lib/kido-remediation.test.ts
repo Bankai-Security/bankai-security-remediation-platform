@@ -13,7 +13,7 @@ const github = vi.hoisted(() => ({
 }));
 vi.mock("./github.js", () => github);
 
-const { buildKidoFixGoal, buildKidoRetryGoal, checkKidoChanges, decideKidoOutcome, kidoPullRequestSection, openKidoSetupPullRequest } =
+const { buildKidoFixGoal, buildKidoRetryGoal, checkKidoChanges, decideKidoOutcome, kidoPullRequestSection, kidoReviewNote, openKidoSetupPullRequest } =
   await import("./kido-remediation.js");
 
 const BASE = "c".repeat(40);
@@ -90,6 +90,16 @@ describe("goals and PR text", () => {
     expect(goal).toContain("CVE-2021-44228");
     expect(goal).toContain("propose_pipeline_change");
     expect(buildKidoRetryGoal(finding, 42, 2)).toMatch(/#42[\s\S]*retry 2[\s\S]*Do not revert the fix/);
+  });
+
+  it("says why the self-review could not run", () => {
+    expect(kidoReviewNote(outcome({ review: { verdict: "unavailable", error: "ProtocolError: Invalid JSON response" } }).result))
+      .toBe("Kido's self-review could not run (`ProtocolError: Invalid JSON response`).");
+    expect(kidoReviewNote(outcome({ review: { verdict: "unavailable", error: "HTTPStatusError: `402`\nPayment Required" } }).result))
+      .toBe("Kido's self-review could not run (`HTTPStatusError: '402' Payment Required`).");
+    expect(kidoReviewNote(outcome({ review: { verdict: "unavailable" } }).result)).toBe("Kido's self-review could not run.");
+    expect(kidoReviewNote(outcome({ review: { verdict: "revise", issues: ["a", "b", "c", "d"] } }).result)).toBe("a b c");
+    expect(kidoReviewNote(outcome({ review: { verdict: "approve" } }).result)).toBeNull();
   });
 
   it("includes Kido's description, open review notes and the setup PR", () => {

@@ -32,7 +32,8 @@ export interface KidoResult {
   violations: string[];
   usage: Record<string, number | boolean>;
   checks: Array<{ path: string; ok: boolean; kind: string; hard: boolean; errors: Array<{ line?: number; message: string }> }>;
-  review: { verdict: "approve" | "revise" | "unavailable"; issues?: string[]; revisions?: number } | null;
+  /** `error` says why the review could not run when the verdict is "unavailable". */
+  review: { verdict: "approve" | "revise" | "unavailable"; issues?: string[]; revisions?: number; error?: string } | null;
   pr_description: string | null;
 }
 

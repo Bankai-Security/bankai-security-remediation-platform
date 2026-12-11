@@ -23,6 +23,7 @@ import {
   decideKidoOutcome,
   kidoCommitMessage,
   kidoPullRequestSection,
+  kidoReviewNote,
   openKidoSetupPullRequest,
 } from "../lib/kido-remediation.js";
 import { transitionIssue, type JiraCredentials } from "../lib/jira.js";
@@ -105,7 +106,7 @@ async function remediateWithKido(input: {
     return null;
   }
   logger.info({ ticketId: ticket.id, kidoRunId: outcome.runId, status: outcome.result.status, steps: outcome.result.steps,
-    files: outcome.result.changed_files.length, usage: outcome.result.usage }, "Kido remediation run finished");
+    files: outcome.result.changed_files.length, usage: outcome.result.usage, review: outcome.result.review }, "Kido remediation run finished");
 
   let setupUrl: string | null = null;
   let setupNote: string | null = null;
@@ -136,12 +137,11 @@ async function remediateWithKido(input: {
     await setTicketError(ticket.id, `${checked.reason} Kido's changes were not committed.`);
     return null;
   }
-  const issues = outcome.result.review?.issues ?? [];
   return {
     files: checked.files,
     outcome,
     lowConfidence: decision.lowConfidence,
-    reviewNote: issues.length ? issues.slice(0, 3).join(" ") : outcome.result.review?.verdict === "unavailable" ? "Kido's self-review could not run." : null,
+    reviewNote: kidoReviewNote(outcome.result),
     section: kidoPullRequestSection(outcome, setupUrl) + (setupNote ? `\n\n> ${setupNote}` : ""),
   };
 }

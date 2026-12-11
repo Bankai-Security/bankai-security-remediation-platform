@@ -146,6 +146,16 @@ export function decideKidoOutcome(outcome: KidoRunOutcome): KidoDecision {
   }
 }
 
+/** The reviewer-facing note for a run Bankai flags as low confidence, or null when there is nothing to say. */
+export function kidoReviewNote(result: KidoRunOutcome["result"]): string | null {
+  const review = result.review;
+  const issues = review?.issues ?? [];
+  if (issues.length) return issues.slice(0, 3).join(" ");
+  if (review?.verdict !== "unavailable") return null;
+  const reason = typeof review.error === "string" ? review.error.replace(/\s+/g, " ").replaceAll("`", "'").trim().slice(0, 200) : "";
+  return `Kido's self-review could not run${reason ? ` (\`${reason}\`)` : ""}.`;
+}
+
 export function kidoCommitMessage(subject: string, outcome: KidoRunOutcome): string {
   const summary = outcome.result.summary?.trim().slice(0, 2_000);
   return `${subject}\n\n${summary ? `${summary}\n\n` : ""}Changes prepared by Kido (run ${outcome.runId}) for Bankai.`;
