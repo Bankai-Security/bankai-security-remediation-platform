@@ -7,6 +7,9 @@ import { loadGithubCreds } from "../lib/ticketing.js";
 import { supabaseAdmin } from "../lib/supabase.js";
 import { publishJenkinsEvidence } from "../lib/jenkins-evidence.js";
 import type { JenkinsRetryJobData } from "../lib/queue.js";
+import { kidoEnabled, KidoError, runKido } from "../lib/kido.js";
+import { buildKidoRetryGoal, checkKidoChanges, cloneUrlFor, decideKidoOutcome, kidoCommitMessage, openKidoSetupPullRequest } from "../lib/kido-remediation.js";
+import type { TreeContentEntry } from "../lib/github.js";
 
 function redactLog(value: string): string {
   return value.replace(/(password|token|secret|authorization|api[_-]?key)(\s*[=:]\s*)([^\s,;]+)/gi, "$1$2[REDACTED]")
@@ -25,7 +28,7 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
   const input = job.data;
   try {
     const { data: row, error } = await supabaseAdmin.from("tickets")
-      .select("id, finding_id, github_branch_name, github_pr_number, github_fix_commit_sha, ci_status, findings ( title, cwe, file_path, line_start, line_end, description, rationale, remediation_guidance )")
+      .select("id, key, finding_id, github_branch_name, github_pr_number, github_fix_commit_sha, ci_status, findings ( title, severity, cwe, external_id, file_path, line_start, line_end, description, rationale, remediation_guidance, cves, affected_packages, current_versions, fixed_versions )")
       .eq("id", input.ticketId).eq("project_id", input.projectId).maybeSingle();
     if (error) throw error;
     if (!row) { await needsReview(input, "The remediation ticket could not be found for this retry."); return; }
@@ -46,10 +49,51 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
       await needsReview(input, "The PR branch changed after Bankai's fix. Review the new commit before asking Bankai to retry."); return;
     }
     const tree = await getTree(github.creds, headSha);
+    const failureLog = redactLog(input.failureLog);
+    let files: TreeContentEntry[];
+    let message: string;
+    if (kidoEnabled()) {
+      // Kido works on the PR head with the build output as evidence and may change several files.
+      let outcome: Awaited<ReturnType<typeof runKido>>;
+      try {
+        outcome = await runKido({
+          cloneUrl: cloneUrlFor(github.creds), sha: headSha, token: github.creds.token, evidence: failureLog,
+          goal: buildKidoRetryGoal({
+            title: finding.title, severity: finding.severity, cwe: finding.cwe, externalId: finding.external_id, filePath: targetPath,
+            lineStart: finding.line_start, lineEnd: finding.line_end, cves: finding.cves, affectedPackages: finding.affected_packages,
+            currentVersions: finding.current_versions, fixedVersions: finding.fixed_versions, remediationGuidance: finding.remediation_guidance,
+          }, row.github_pr_number, input.retryCount),
+        });
+      } catch (err) {
+        logger.error({ err, ticketId: input.ticketId }, "Kido retry run failed");
+        await needsReview(input, `${err instanceof KidoError ? err.message : "Kido could not run."} Review the Jenkins output and PR.`); return;
+      }
+      logger.info({ ticketId: input.ticketId, kidoRunId: outcome.runId, status: outcome.result.status, steps: outcome.result.steps,
+        files: outcome.result.changed_files.length, usage: outcome.result.usage }, "Kido retry run finished");
+      let setupNote = "";
+      if (outcome.result.escalation) {
+        try {
+          const setup = await openKidoSetupPullRequest(github.creds, github.defaultBranch, outcome.result.escalation,
+            { ticketKey: row.key, findingTitle: finding.title });
+          setupNote = setup.status === "refused" ? ` ${setup.reason}` : ` Kido proposed a CI pipeline change for review: ${setup.url}.`;
+        } catch (err) {
+          logger.error({ err, ticketId: input.ticketId }, "Could not open the setup pull request for Kido's pipeline proposal");
+          setupNote = " Kido proposed a CI pipeline change, but Bankai could not open the setup pull request.";
+        }
+      }
+      const decision = decideKidoOutcome(outcome);
+      if (decision.action === "escalate_only") {
+        await needsReview(input, `The build failure needs a CI pipeline change.${setupNote || " No setup pull request could be opened."} Merge it, then re-run verification.`); return;
+      }
+      if (decision.action === "stop") { await needsReview(input, `${decision.message}${setupNote}`); return; }
+      const checked = checkKidoChanges(outcome, headSha, tree);
+      if (!checked.ok) { await needsReview(input, `${checked.reason} Kido's retry was not committed.${setupNote}`); return; }
+      files = checked.files;
+      message = kidoCommitMessage(`fix: address Jenkins feedback for PR #${row.github_pr_number}`, outcome);
+    } else {
     const file = tree.find((entry) => entry.path === targetPath);
     if (!file) { await needsReview(input, "The finding file is no longer present on the PR branch."); return; }
     const content = await getBlob(github.creds, file.sha);
-    const failureLog = redactLog(input.failureLog);
     const context = await gatherRepoContext({ creds: github.creds, ref: headSha, targetFilePath: targetPath, vulnerableFileContent: content, failingLog: failureLog });
     const fix = await generateFix({
       title: finding.title, cwe: finding.cwe, filePath: targetPath, lineStart: finding.line_start, lineEnd: finding.line_end,
@@ -59,11 +103,14 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
     if (!fix || fix.fixedContent === content) { await needsReview(input, "Bankai could not produce a targeted change from the Jenkins failure. Review the build output and PR."); return; }
     const supplied = new Set([...context.importedFiles, ...context.testFiles].map((item) => item.path));
     if (!generatedFixPathsAreInScope(fix, targetPath, supplied)) { await needsReview(input, "The proposed retry included an out-of-scope repository file and was not committed."); return; }
+    files = [{ path: targetPath, content: fix.fixedContent }, ...(fix.filesToUpdate ?? []).filter((item) => item.filePath !== targetPath).map((item) => ({ path: item.filePath, content: item.fixedContent }))];
+    message = `fix: address Jenkins feedback for PR #${row.github_pr_number}\n\n${fix.summary}`;
+    }
+    // The run can take minutes: re-check that nobody resolved or superseded this retry meanwhile.
     const { data: currentTicket } = await supabaseAdmin.from("tickets").select("ci_status").eq("id", input.ticketId).eq("project_id", input.projectId).maybeSingle();
     if (currentTicket?.ci_status !== "retrying") return;
-    const files = [{ path: targetPath, content: fix.fixedContent }, ...(fix.filesToUpdate ?? []).filter((item) => item.filePath !== targetPath).map((item) => ({ path: item.filePath, content: item.fixedContent }))];
     const { commitSha } = await commitFileToBranch(github.creds, {
-      branch: row.github_branch_name, baseSha: headSha, message: `fix: address Jenkins feedback for PR #${row.github_pr_number}\n\n${fix.summary}`, files,
+      branch: row.github_branch_name, baseSha: headSha, message, files,
     });
     const {data: project} = await supabaseAdmin.from("projects").select("jenkins_deployment_config").eq("id", input.projectId).single();
     const { data: newRun, error: insertError } = await supabaseAdmin.from("pipeline_runs").insert({ ticket_id: input.ticketId, project_id: input.projectId,

@@ -351,6 +351,8 @@ export async function getCommitDiff(creds: GithubCredentials, baseSha: string, c
 export interface TreeContentEntry {
   path: string;
   content: string;
+  /** Remove this path from the tree instead of writing it (content is ignored). */
+  delete?: boolean;
 }
 
 // Inline `content` on each tree entry — GitHub creates the underlying blob
@@ -365,7 +367,9 @@ export async function createTree(
     method: "POST",
     body: JSON.stringify({
       base_tree: baseTreeSha,
-      tree: entries.map((e) => ({ path: e.path, mode: "100644", type: "blob", content: e.content })),
+      tree: entries.map((e) => e.delete
+        ? { path: e.path, mode: "100644", type: "blob", sha: null }
+        : { path: e.path, mode: "100644", type: "blob", content: e.content }),
     }),
   });
   if (!res.ok) {
