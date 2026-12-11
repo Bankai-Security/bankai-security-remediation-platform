@@ -112,7 +112,9 @@ export function resetPassword(input: { accessToken: string; newPassword: string 
 // whole browser), not a fetch — callers should pass the result to
 // openOAuthUrl. Works for both login and signup.
 export function ssoAuthorizeUrl(provider: 'google' | 'github', desktop = false): string {
-  const url = new URL(`${API_BASE_URL}/api/auth/sso/${provider}`);
+  // API_BASE_URL is '' when the API is served from the same origin, so give
+  // URL a base; otherwise a relative path throws "Invalid URL".
+  const url = new URL(`/api/auth/sso/${provider}`, API_BASE_URL || window.location.origin);
   if (desktop) url.searchParams.set('desktop', '1');
   return url.toString();
 }
