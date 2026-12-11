@@ -715,6 +715,8 @@ export function reopenTicket(projectId: string, ticketId: string): Promise<{ tic
   return apiFetch(`/projects/${projectId}/tickets/${ticketId}/reopen`, { method: "POST" });
 }
 
+// Re-runs Bankai's fix. Without a PR it retries a failed generation; with an
+// unmerged PR it closes that PR, deletes its branch and starts over from Fix.
 export function retryTicketFix(projectId: string, ticketId: string): Promise<{ queued: boolean }> {
   return apiFetch(`/projects/${projectId}/tickets/${ticketId}/retry-fix`, { method: "POST" });
 }

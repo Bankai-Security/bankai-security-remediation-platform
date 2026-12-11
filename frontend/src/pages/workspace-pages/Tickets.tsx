@@ -42,6 +42,13 @@ function canRetryFix(t: Ticket): boolean {
   return !t.githubPrNumber && !!t.githubPrError;
 }
 
+// Once a PR exists (open or closed, never merged) the user can throw that fix
+// away and have Bankai generate a fresh one: the old PR is closed, its branch
+// deleted, and the ticket runs through Fix → CI → Deploy → Verify again.
+function canRedoFix(t: Ticket): boolean {
+  return t.githubPrNumber != null && t.githubPrState !== 'merged' && t.status !== 'Done';
+}
+
 function prBadgeTitle(t: Ticket): string {
   const state = t.githubPrState === 'merged' ? ' (merged)' : t.githubPrState === 'closed' ? ' (closed)' : '';
   const lowConfidence = t.githubPrLowConfidence ? ' — low-confidence AI fix, review carefully before merging' : '';
@@ -187,6 +194,23 @@ export default function Tickets() {
       setTickets(refreshed);
     } catch {
       // The ticket's githubPrError is the durable source of truth.
+    } finally {
+      setRetryingFixId(null);
+    }
+  };
+
+  const handleRedoFix = async (t: Ticket) => {
+    if (!project) return;
+    const prNote = t.githubPrState === 'open' ? `close PR #${t.githubPrNumber}, ` : '';
+    if (!window.confirm(`Redo the fix for ${t.key}? Bankai will ${prNote}delete its branch, write a new fix, open a new pull request and run the pipeline again.`)) return;
+    setRetryingFixId(t.id);
+    setStatusError(null);
+    try {
+      await retryTicketFix(project.id, t.id);
+      const { tickets: refreshed } = await listTickets(project.id);
+      setTickets(refreshed);
+    } catch (reason) {
+      setStatusError(reason instanceof ApiError ? reason.message : 'Could not redo the fix.');
     } finally {
       setRetryingFixId(null);
     }
@@ -451,15 +475,26 @@ export default function Tickets() {
       const verificationOnly = t.cdStatus === 'passed' && t.cdVerificationStatus === 'needs_review';
       return <button type="button" className="tcp-retry" onClick={() => void (verificationOnly ? handleRetryJenkinsDeploymentVerification(t.id) : handleRetryJenkinsDeployment(t.id))} disabled={retryingDeploymentId === t.id}>{retryingDeploymentId === t.id ? 'Retrying…' : verificationOnly ? 'Retry verification' : 'Retry deploy'}</button>;
     }
+    if (canRedoFix(t)) return redoFixButton(t);
     return undefined;
+  }
+
+  function redoFixButton(t: Ticket, quiet = false) {
+    return <button type="button" className={`tcp-retry${quiet ? ' tcp-retry--quiet' : ''}`} onClick={(e) => { e.stopPropagation(); void handleRedoFix(t); }} disabled={retryingFixId === t.id}
+      title="Close the current pull request and have Bankai write a new fix">{retryingFixId === t.id ? 'Redoing…' : 'Redo fix'}</button>;
   }
 
   function detailActions(t: Ticket) {
     if (!editable) return undefined;
     const cancelCi = t.ciStatus === 'queued' || t.ciStatus === 'retrying' || (t.ciStatus === 'running' && Boolean(t.ciRunUrl && window.bankaiDesktop));
     const stopDeploy = t.cdStatus === 'running' && Boolean(window.bankaiDesktop) && isJenkinsBuildUrl(t.cdRunUrl);
-    if (!cancelCi && !stopDeploy) return undefined;
+    // When a CI/deploy retry owns the primary slot, keep Redo fix reachable here.
+    const pipelineRetryIsPrimary = verificationProvider === 'jenkins'
+      && (canRetryJenkinsVerification(t) || (Boolean(window.bankaiDesktop) && canRetryDeploymentFor(t)));
+    const redo = canRedoFix(t) && pipelineRetryIsPrimary;
+    if (!cancelCi && !stopDeploy && !redo) return undefined;
     return <>
+      {redo && redoFixButton(t, true)}
       {cancelCi && <button type="button" className="tcp-retry tcp-retry--quiet" onClick={() => void handleCancelPipeline(t.id)}>{t.ciStatus === 'queued' ? 'Cancel queued run' : t.ciStatus === 'running' ? 'Stop CI run' : 'Cancel AI retry'}</button>}
       {stopDeploy && <button type="button" className="tcp-retry tcp-retry--quiet" onClick={() => void handleStopDeployment(t.id)}>Stop deployment</button>}
     </>;

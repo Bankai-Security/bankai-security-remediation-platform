@@ -1,7 +1,7 @@
 import type { Request, Response } from "express";
 import { loadPipelineTicketStates } from "../lib/pipeline-ticket-state.js";
 import { recordActivity } from "../lib/activity.js";
-import { getPullRequest, GithubApiError } from "../lib/github.js";
+import { closePullRequest, deleteBranch, getPullRequest, GithubApiError } from "../lib/github.js";
 import { HttpError } from "../lib/http-error.js";
 import {
   addIssueToSprint,
@@ -16,7 +16,7 @@ import { logger } from "../lib/logger.js";
 import { enqueueFixPrResume } from "../lib/queue.js";
 import { requireRole } from "../lib/roles.js";
 import { computeSlaStatus, ttrStatusLabel } from "../lib/sla.js";
-import { createUserScopedSupabaseClient } from "../lib/supabase.js";
+import { createUserScopedSupabaseClient, supabaseAdmin } from "../lib/supabase.js";
 import type { Severity } from "../lib/finding-types.js";
 import type { TicketStatus } from "../lib/ticket-status-sync.js";
 import { reconciledTicketStatus } from "../lib/ticket-status-sync.js";
@@ -136,7 +136,7 @@ export async function createTickets(req: Request, res: Response): Promise<void> 
         if (ticket.github_pr_state === "merged") continue;
         if (ticket.github_pr_number != null && ticket.github_pr_state === "open") { skipped.push(finding.id); continue; }
         if (ticket.github_pr_number != null) {
-          await supabase.from("tickets").update({ github_pr_error: "The previous pull request is closed. Reopen it or create a fresh ticket before retrying remediation." }).eq("id", ticket.id);
+          await supabase.from("tickets").update({ github_pr_error: "The previous pull request is closed. Use Redo fix on the ticket to have Bankai write a new one." }).eq("id", ticket.id);
           failed.push(finding.id);
           continue;
         }
@@ -526,17 +526,24 @@ export async function reopenTicketHandler(req: Request, res: Response): Promise<
   res.status(200).json({ ticket: toPublicTicket(ticketRow) });
 }
 
-// Manual escape hatch for tickets where Bankai created the remediation branch
-// but Gemini/fix generation failed before a pull request existed.
+// Manual "run Bankai's fix again" for a ticket. Two cases:
+//  - fix generation failed before a pull request existed: clear the error and
+//    re-queue the worker on the existing branch (the original escape hatch);
+//  - a pull request already exists (open or closed, never merged): close it,
+//    delete its branch, reset every PR/CI/CD column so the ticket looks freshly
+//    created, then re-queue. The worker recreates the branch from the current
+//    default branch, generates a new fix, opens a new PR, and starts the
+//    pipeline again. Earlier pipeline runs stay in history.
 export async function retryTicketFix(req: Request, res: Response): Promise<void> {
   requireRole(req.project!.myRole, ["owner", "admin", "editor"]);
   const supabase = userScopedClient(req);
+  const projectId = req.project!.id;
 
   const { data, error } = await supabase
     .from("tickets")
-    .select("id, github_branch_name, github_pr_number, github_pr_error")
+    .select("id, key, status, jira_issue_key, github_branch_name, github_pr_number, github_pr_state, github_pr_error")
     .eq("id", req.params.ticketId)
-    .eq("project_id", req.project!.id)
+    .eq("project_id", projectId)
     .maybeSingle();
 
   if (error) {
@@ -545,25 +552,118 @@ export async function retryTicketFix(req: Request, res: Response): Promise<void>
   if (!data) {
     throw new HttpError(404, "Ticket not found");
   }
-  if (data.github_pr_number != null) {
-    throw new HttpError(422, "This ticket already has a pull request. Review it in GitHub.");
-  }
-  if (!data.github_pr_error) {
-    throw new HttpError(422, "This ticket has no failed remediation to retry.");
+  if (data.github_pr_state === "merged" || data.status === "Done") {
+    throw new HttpError(422, "This ticket's fix is already merged. Reopen the ticket if the vulnerability came back.");
   }
 
-  const { error: updateError } = await supabase
+  if (data.github_pr_number == null) {
+    if (!data.github_pr_error) {
+      throw new HttpError(422, "Bankai is still working on this ticket's fix.");
+    }
+    const { error: updateError } = await supabase
+      .from("tickets")
+      .update({ status: "In Progress", github_pr_error: null })
+      .eq("id", data.id);
+    if (updateError) {
+      throw new HttpError(500, "Could not retry this ticket's fix generation.");
+    }
+    await enqueueFixPrResume({ ticketId: data.id, projectId, requestId: String(req.id) });
+    res.status(202).json({ queued: true });
+    return;
+  }
+
+  const prNumber = data.github_pr_number as number;
+  const github = await loadGithubCreds(supabase, projectId);
+  if (!github) {
+    throw new HttpError(409, "Reconnect the GitHub repository before redoing this fix.");
+  }
+
+  // GitHub first: if this fails nothing in Bankai has changed yet.
+  try {
+    if (data.github_pr_state !== "closed") {
+      await closePullRequest(
+        github.creds,
+        prNumber,
+        "Bankai is generating a fresh fix for this vulnerability, so this pull request was closed. A new pull request will replace it.",
+      );
+    }
+  } catch (err) {
+    logger.error({ err, ticketId: data.id, prNumber }, "Could not close the previous remediation PR");
+    throw new HttpError(502, err instanceof GithubApiError ? err.message : "Could not close the previous pull request on GitHub.");
+  }
+  if (data.github_branch_name && !(await deleteBranch(github.creds, data.github_branch_name))) {
+    // The worker would otherwise reuse a branch that still carries the old fix.
+    throw new HttpError(502, `Closed PR #${prNumber}, but could not delete branch ${data.github_branch_name}. Delete it in GitHub, then redo the fix.`);
+  }
+
+  // Guarded on the PR number so a concurrent redo or webhook can't be clobbered.
+  const { data: reset, error: resetError } = await supabase
     .from("tickets")
     .update({
       status: "In Progress",
+      github_branch_name: null,
+      github_branch_url: null,
+      github_branch_error: null,
+      github_pr_number: null,
+      github_pr_url: null,
+      github_pr_state: null,
       github_pr_error: null,
+      github_pr_low_confidence: false,
+      github_fix_commit_sha: null,
+      security_verified_commit_sha: null,
+      ci_status: null,
+      ci_run_url: null,
+      ci_error: null,
+      ci_fix_attempt: 1,
+      cd_status: "not_configured",
+      cd_verification_status: "not_configured",
+      cd_verification_environment: null,
+      cd_verification_error: null,
+      cd_run_url: null,
+      cd_error: null,
+      cd_target_url: null,
     })
-    .eq("id", data.id);
-  if (updateError) {
-    throw new HttpError(500, "Could not retry this ticket's fix generation.");
+    .eq("id", data.id)
+    .eq("project_id", projectId)
+    .eq("github_pr_number", prNumber)
+    .select("id")
+    .maybeSingle();
+  if (resetError || !reset) {
+    logger.error({ err: resetError, ticketId: data.id, prNumber }, "Could not reset ticket for a fix redo");
+    throw new HttpError(409, "This ticket changed while redoing the fix. Refresh and try again.");
   }
 
-  await enqueueFixPrResume({ ticketId: data.id, projectId: req.project!.id, requestId: String(req.id) });
+  const { error: runsError } = await supabaseAdmin
+    .from("pipeline_runs")
+    .update({ status: "cancelled", conclusion: "cancelled", completed_at: new Date().toISOString() })
+    .eq("ticket_id", data.id)
+    .eq("project_id", projectId)
+    .in("status", ["queued", "in_progress"]);
+  if (runsError) {
+    logger.error({ err: runsError, ticketId: data.id }, "Could not cancel pipeline runs for the superseded PR");
+  }
+
+  await enqueueFixPrResume({ ticketId: data.id, projectId, requestId: String(req.id) });
+
+  if (data.jira_issue_key) {
+    try {
+      const jira = await loadJiraCreds(supabase, projectId);
+      if (jira) void transitionIssue(jira.creds, data.jira_issue_key as string, "In Progress");
+    } catch (err) {
+      logger.error({ err, ticketId: data.id }, "Could not move the Jira issue back to In Progress");
+    }
+  }
+
+  await recordActivity(supabase, {
+    projectId,
+    actorId: req.user!.id,
+    actorLabel: displayNameFromUser(req.user!),
+    eventType: "ticket",
+    summary: "asked Bankai to redo the fix for",
+    linkLabel: data.key as string,
+    linkTo: "tickets",
+    meta: `Closed PR #${prNumber}; a new fix and pull request are on the way.`,
+  });
 
   res.status(202).json({ queued: true });
 }

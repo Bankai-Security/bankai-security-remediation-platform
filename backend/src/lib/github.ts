@@ -547,6 +547,27 @@ export async function getPullRequest(creds: GithubCredentials, prNumber: number)
   return toCreatedPullRequest((await res.json()) as GithubPullRequestApiBody);
 }
 
+/**
+ * Closes a pull request without merging, leaving a comment that says why. The
+ * comment is best-effort; closing is not. A PR that is already closed or gone
+ * counts as success.
+ */
+export async function closePullRequest(creds: GithubCredentials, prNumber: number, comment?: string): Promise<void> {
+  if (comment) {
+    await githubFetch(creds, `/repos/${creds.repo}/issues/${prNumber}/comments`, {
+      method: "POST",
+      body: JSON.stringify({ body: comment }),
+    }).catch(() => null);
+  }
+  const res = await githubFetch(creds, `/repos/${creds.repo}/pulls/${prNumber}`, {
+    method: "PATCH",
+    body: JSON.stringify({ state: "closed" }),
+  });
+  if (res.ok || res.status === 404) return;
+  const body = (await res.json().catch(() => ({}))) as { message?: string };
+  throw new GithubApiError(body.message ?? `Could not close pull request #${prNumber} (status ${res.status}).`, res.status);
+}
+
 const JENKINS_EVIDENCE_MARKER = "<!-- bankai-jenkins-evidence -->";
 const PR_SCAN_EVIDENCE_MARKER = "<!-- bankai-pr-scan-evidence -->";
 const HOSTED_CI_EVIDENCE_MARKER = "<!-- bankai-hosted-ci-evidence -->";
