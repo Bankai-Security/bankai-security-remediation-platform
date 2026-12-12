@@ -11,7 +11,7 @@ const { ensureManagedRepository, bankaiCredentialsPluginSource } = require('./je
 const { getJenkinsBuildCommit, findMatchingBuild } = require('./jenkins-revision.cjs');
 const { prepareJob } = require('./jenkins-direct.cjs');
 const { app, BrowserWindow, WebContentsView, Menu, Tray, shell, ipcMain, safeStorage, powerSaveBlocker, nativeTheme } = require('electron');
-const { usesCustomTitleBar, titleBarOverlay, windowBackground, nextZoomFactor, isWindowCommand } = require('./window-chrome.cjs');
+const { usesCustomTitleBar, titleBarOverlay, windowBackground, nextZoomFactor, isWindowCommand, titleBarIsDark } = require('./window-chrome.cjs');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { buildEndpoint, resolveQueueUrl } = require('./jenkins-build-request.cjs');
@@ -709,9 +709,10 @@ function sendWindowState() {
   const state = windowState();
   if (state) mainWindow.webContents.send('bankai:window-state', state);
 }
+let pageTitleBarTheme = 'system';
 function applyTitleBarTheme() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  const dark = nativeTheme.shouldUseDarkColors;
+  const dark = titleBarIsDark(pageTitleBarTheme, nativeTheme.shouldUseDarkColors);
   mainWindow.setBackgroundColor(windowBackground(dark));
   if (usesCustomTitleBar()) mainWindow.setTitleBarOverlay(titleBarOverlay(dark, mainWindow.webContents.getZoomFactor()));
 }
@@ -845,6 +846,12 @@ ipcMain.handle('bankai:jenkins-browser-close', (event) => {
 ipcMain.handle('bankai:window-state', (event) => {
   assertBankaiSender(event);
   return windowState();
+});
+ipcMain.handle('bankai:title-bar-theme', (event, theme) => {
+  assertBankaiSender(event);
+  pageTitleBarTheme = theme === 'light' ? 'light' : 'system';
+  applyTitleBarTheme();
+  return true;
 });
 ipcMain.handle('bankai:window-command', (event, command) => {
   assertBankaiSender(event);

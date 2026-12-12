@@ -89,6 +89,16 @@ describe('DesktopTitleBar', () => {
     expect(command).toHaveBeenCalledWith('zoomReset');
   });
 
+  it('turns light on the always-light legal pages and asks the window to match', async () => {
+    const setTheme = vi.fn().mockResolvedValue(true);
+    installBridge();
+    (window as unknown as { bankaiDesktop: { windowChrome: { setTheme: unknown } } }).bankaiDesktop.windowChrome.setTheme = setTheme;
+    renderBar('/terms');
+    const bar = await screen.findByRole('menubar');
+    expect(bar.closest('header')).toHaveClass('bankai-titlebar--light');
+    expect(setTheme).toHaveBeenCalledWith('light');
+  });
+
   it('checks for updates from Help', async () => {
     const { checkForUpdates } = installBridge();
     renderBar();

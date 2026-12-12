@@ -26,6 +26,9 @@ const PROJECT_PAGES = [
   { path: 'jenkins', label: 'Jenkins' },
 ] as const;
 
+// Pages drawn in the landing page's always-light style. The title bar turns light on them to match.
+const LIGHT_ONLY_PATHS = ['/', '/terms', '/privacy'];
+
 type MenuAction = {
   kind: 'item';
   id: string;
@@ -65,6 +68,12 @@ function TitleBar() {
   const altAlone = useRef(false);
 
   const projectId = matchPath('/workspace/:projectId/*', location.pathname)?.params.projectId ?? null;
+  const lightOnly = LIGHT_ONLY_PATHS.includes(location.pathname);
+
+  // The native minimize / maximize / close buttons follow the same theme as the bar.
+  useEffect(() => {
+    void chrome.setTheme?.(lightOnly ? 'light' : 'system').catch(() => undefined);
+  }, [chrome, lightOnly]);
 
   useEffect(() => {
     let live = true;
@@ -310,7 +319,7 @@ function TitleBar() {
   return (
     <>
       <header
-        className={`bankai-titlebar${state?.fullScreen ? ' bankai-titlebar--fullscreen' : ''}${armed ? ' bankai-titlebar--armed' : ''}`}
+        className={`bankai-titlebar${lightOnly ? ' bankai-titlebar--light' : ''}${state?.fullScreen ? ' bankai-titlebar--fullscreen' : ''}${armed ? ' bankai-titlebar--armed' : ''}`}
         ref={barRef}
       >
         <div className="bankai-titlebar-brand" aria-hidden="true">
@@ -328,6 +337,7 @@ function TitleBar() {
                   role="menuitem"
                   aria-haspopup="menu"
                   aria-expanded={expanded}
+                  aria-label={menu.label}
                   className={`bankai-titlebar-trigger${expanded ? ' is-open' : ''}${armed && openMenu === null && barFocus === index ? ' is-focused' : ''}`}
                   tabIndex={-1}
                   // Keep focus where it was, so Edit > Paste lands in the field the person was typing in.

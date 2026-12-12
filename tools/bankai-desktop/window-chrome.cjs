@@ -42,11 +42,17 @@ function nextZoomFactor(current, direction) {
   return [...ZOOM_FACTORS].reverse().find((step) => step < value - 0.001) ?? ZOOM_FACTORS[0];
 }
 
+// Some pages (the legal pages) are always light. The page can ask for a light title bar there; otherwise the bar
+// follows the Windows light / dark setting.
+function titleBarIsDark(pageTheme, systemDark) {
+  return pageTheme === 'light' ? false : Boolean(systemDark);
+}
+
 function isWindowCommand(value) {
   return typeof value === 'string' && WINDOW_COMMANDS.includes(value);
 }
 
 module.exports = {
   TITLE_BAR_HEIGHT, ZOOM_FACTORS, WINDOW_COMMANDS,
-  usesCustomTitleBar, titleBarOverlay, windowBackground, nextZoomFactor, isWindowCommand,
+  usesCustomTitleBar, titleBarOverlay, windowBackground, nextZoomFactor, isWindowCommand, titleBarIsDark,
 };

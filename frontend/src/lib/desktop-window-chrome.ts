@@ -23,6 +23,8 @@ export type DesktopWindowChrome = {
   getState: () => Promise<DesktopWindowState | null>;
   command: (name: DesktopWindowCommand) => Promise<boolean>;
   checkForUpdates: () => Promise<DesktopUpdateCheck>;
+  /** Older Desktop builds lack this; the page's own bar still turns light without it. */
+  setTheme?: (theme: 'light' | 'system') => Promise<boolean>;
   onStateChange: (callback: (state: DesktopWindowState) => void) => () => void;
 };
 

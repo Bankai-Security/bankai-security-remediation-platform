@@ -20,6 +20,21 @@
   app-region: drag;
 }
 
+/* On always-light pages (Terms, Privacy) the bar keeps the light tokens even in dark mode. */
+.bankai-titlebar--light {
+  color-scheme: light;
+  --color-bg: #F4F4F5;
+  --color-surface: #FCFCFD;
+  --color-border: #E5E5EA;
+  --color-divider: #E5E5EA;
+  --color-fill: #E9E9EB;
+  --color-text: #1C1C1E;
+  --color-text-subtle: #3A3A3C;
+  --color-text-muted: #8A8A8E;
+  --color-text-faint: #C7C7CC;
+  --color-blue: #2563EB;
+}
+
 .bankai-titlebar--fullscreen {
   padding-right: 0;
 }

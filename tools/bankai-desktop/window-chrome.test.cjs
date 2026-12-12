@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { usesCustomTitleBar, titleBarOverlay, windowBackground, nextZoomFactor, isWindowCommand, TITLE_BAR_HEIGHT } = require('./window-chrome.cjs');
+const { usesCustomTitleBar, titleBarOverlay, windowBackground, nextZoomFactor, isWindowCommand, titleBarIsDark, TITLE_BAR_HEIGHT } = require('./window-chrome.cjs');
 
 test('only Windows draws the Bankai title bar', () => {
   assert.equal(usesCustomTitleBar('win32'), true);
@@ -29,6 +29,13 @@ test('zoom steps through the browser zoom levels and stops at the ends', () => {
   assert.equal(nextZoomFactor(1.75, 0), 1);
   assert.equal(nextZoomFactor(1.04, 1), 1.1);
   assert.equal(nextZoomFactor(Number.NaN, 1), 1.1);
+});
+
+test('a light-only page keeps the title bar light in dark mode', () => {
+  assert.equal(titleBarIsDark('light', true), false);
+  assert.equal(titleBarIsDark('system', true), true);
+  assert.equal(titleBarIsDark('system', false), false);
+  assert.equal(titleBarIsDark('dark-ish', true), true);
 });
 
 test('the page may only send known window commands', () => {

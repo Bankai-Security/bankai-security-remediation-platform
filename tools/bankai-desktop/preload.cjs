@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('bankaiDesktop', Object.freeze({
     getState: () => ipcRenderer.invoke('bankai:window-state'),
     command: (name) => ipcRenderer.invoke('bankai:window-command', name),
     checkForUpdates: () => ipcRenderer.invoke('bankai:check-for-updates'),
+    setTheme: (theme) => ipcRenderer.invoke('bankai:title-bar-theme', theme),
     onStateChange: (callback) => {
       const listener = (_event, state) => callback(state);
       ipcRenderer.on('bankai:window-state', listener);
