@@ -12,6 +12,7 @@ import {
   getBlob,
   getTree,
   GithubApiError,
+  explainGithubError,
   type GitTreeEntry,
   type TreeContentEntry,
 } from "../lib/github.js";
@@ -728,7 +729,7 @@ export async function processFixPrJob(job: Job<FixPrJobData>): Promise<void> {
       meta: `${finding.title} · PR #${pr.number}`,
     });
   } catch (err) {
-    const message = err instanceof GithubApiError ? err.message : "Could not generate and open a fix pull request.";
+    const message = err instanceof GithubApiError ? `${explainGithubError(err)}.`.replace(/\.\.$/, ".") : "Could not generate and open a fix pull request.";
     logger.error({ err, ticketId, projectId }, "fix-pr job failed");
     await setTicketError(ticketId, message);
   }

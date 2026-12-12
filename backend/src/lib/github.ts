@@ -16,6 +16,19 @@ export class GithubApiError extends Error {
   }
 }
 
+/**
+ * GitHub's error in words a user can act on. A 403 "Resource not accessible by integration" means Bankai fell back
+ * to its GitHub App (the saved sign-in token stopped working) and the app's installation cannot write to the repo.
+ */
+export function explainGithubError(error: GithubApiError): string {
+  if (error.status === 403 && /resource not accessible by integration/i.test(error.message)) {
+    return "GitHub refused the write: your saved GitHub sign-in no longer works, and the Bankai GitHub App it fell back to has no write access to this repository. "
+      + "Reconnect GitHub in Bankai, or give the Bankai GitHub App \"Contents: Read and write\" and \"Pull requests: Read and write\" and approve the update on the repository's installation";
+  }
+  if (error.status === 401) return "GitHub rejected Bankai's credentials. Reconnect GitHub in Bankai";
+  return error.message;
+}
+
 function githubFetch(creds: GithubCredentials, path: string, init: RequestInit = {}): Promise<Response> {
   return fetch(`https://api.github.com${path}`, {
     ...init,

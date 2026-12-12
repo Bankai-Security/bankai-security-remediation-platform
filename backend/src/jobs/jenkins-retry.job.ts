@@ -2,7 +2,7 @@ import type { Job } from "bullmq";
 import { generatedFixPathsAreInScope, generateFix, isSafePatchPath, normalizeRepositoryFilePath } from "../lib/gemini-fix.js";
 import { gatherRepoContext } from "../lib/repo-context.js";
 import { repairNpmLockfiles } from "../lib/npm-lockfile.js";
-import { commitFileToBranch, getBlob, getBranchHeadSha, getPullRequest, getTree } from "../lib/github.js";
+import { commitFileToBranch, explainGithubError, getBlob, getBranchHeadSha, getPullRequest, getTree, GithubApiError } from "../lib/github.js";
 import { logger } from "../lib/logger.js";
 import { loadGithubCreds } from "../lib/ticketing.js";
 import { supabaseAdmin } from "../lib/supabase.js";
@@ -16,6 +16,9 @@ import { stageLabel, type PipelineStage } from "../lib/remediation-loop.js";
 
 /** The ticket message for an error the job did not expect: where it happened and what it said, without secrets. */
 export function unexpectedFailureMessage(step: string, error: unknown): string {
+  if (error instanceof GithubApiError && (error.status === 401 || error.status === 403)) {
+    return `Bankai's fix attempt failed while ${step}. ${explainGithubError(error)}, then retry CI.`;
+  }
   const raw = error instanceof Error ? error.message
     : error && typeof error === "object" && "message" in error && typeof error.message === "string" ? error.message : String(error);
   const detail = redactLog(raw).replace(/\s+/g, " ").trim().slice(0, 300);
