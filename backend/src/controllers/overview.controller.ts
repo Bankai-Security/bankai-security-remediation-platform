@@ -23,7 +23,7 @@ export async function getOverview(req: Request, res: Response): Promise<void> {
       .select("id, severity, service, bucket, sla_due_date, source")
       .eq("project_id", projectId)
       .neq("source", "jira_import"),
-    supabase.from("tickets").select("id, status, created_at, updated_at").eq("project_id", projectId),
+    supabase.from("tickets").select("id, status, created_at, updated_at, completed_at").eq("project_id", projectId),
     supabase
       .from("scans")
       .select("id, row_count, created_at, status")
@@ -61,7 +61,7 @@ export async function getOverview(req: Request, res: Response): Promise<void> {
     doneTickets.length > 0
       ? Math.round(
           (doneTickets.reduce(
-            (sum, t) => sum + (new Date(t.updated_at).getTime() - new Date(t.created_at).getTime()) / 86_400_000,
+            (sum, t) => sum + (new Date(t.completed_at ?? t.updated_at).getTime() - new Date(t.created_at).getTime()) / 86_400_000,
             0,
           ) /
             doneTickets.length) *

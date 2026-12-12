@@ -4,6 +4,7 @@ export { default as ReportIntake } from './ReportIntake';
 export { default as AITriage } from './AITriage';
 export { default as Tickets } from './Tickets';
 export { default as Activity } from './Activity';
+export { default as History } from './History';
 export { default as Settings } from './Settings';
 export { default as IntakeDetail } from './IntakeDetail';
 export { default as DefectGenerationDetail } from './DefectGenerationDetail';

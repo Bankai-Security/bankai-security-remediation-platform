@@ -782,6 +782,46 @@ export function getOverview(projectId: string): Promise<{ overview: Overview }> 
 }
 
 // ---------------------------------------------------------------------
+// History
+// ---------------------------------------------------------------------
+
+export type RemediationMethod = "pull_request" | "collateral" | "rescan";
+
+export interface HistoryLedgerEntry {
+  id: string;
+  title: string;
+  cve: string | null;
+  severity: Severity;
+  service: string | null;
+  firstSeenAt: string;
+  remediatedAt: string | null;
+  daysToRemediate: number | null;
+  method: RemediationMethod | null;
+  ticketKey: string | null;
+  prNumber: number | null;
+  prUrl: string | null;
+}
+
+export interface RemediationHistory {
+  kpis: {
+    lifetimeCvits: number;
+    remediated: number;
+    open: number;
+    remediationRatePct: number;
+    medianDaysToRemediate: number | null;
+    fastestDays: number | null;
+    slowestDays: number | null;
+  };
+  monthly: { month: string; found: number; remediated: number; openAtEnd: number }[];
+  bySeverity: { label: Severity; found: number; remediated: number }[];
+  ledger: HistoryLedgerEntry[];
+}
+
+export function getHistory(projectId: string): Promise<{ history: RemediationHistory }> {
+  return apiFetch(`/projects/${projectId}/history`, { method: "GET" });
+}
+
+// ---------------------------------------------------------------------
 // Activity
 // ---------------------------------------------------------------------
 

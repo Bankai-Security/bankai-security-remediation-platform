@@ -46,6 +46,13 @@ const ICONS: Record<string, ReactElement> = {
       <path d="M2.5 10h3.2l2.1-5 3.9 10 2.1-5h3.7" />
     </svg>
   ),
+  history: (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3.2 10a6.8 6.8 0 1 0 2-4.8" />
+      <path d="M2.8 2.8v3.4h3.4" />
+      <path d="M10 6.5V10l2.5 1.8" />
+    </svg>
+  ),
   jenkins: <img src={jenkinsLogo} alt="" width="18" height="18" className="sidebar-jenkins-icon" />,
 };
 
@@ -56,6 +63,7 @@ const NAV_ITEMS = [
   { key: 'triage', label: 'AI Triage', path: 'triage' },
   { key: 'tickets', label: 'Tickets', path: 'tickets' },
   { key: 'activity', label: 'Activity', path: 'activity' },
+  { key: 'history', label: 'History', path: 'history' },
   { key: 'jenkins', label: 'Jenkins', path: 'jenkins' },
 ];
 

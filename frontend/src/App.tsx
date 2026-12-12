@@ -43,6 +43,7 @@ import {
   AITriage,
   Tickets,
   Activity,
+  History,
   Settings,
   IntakeDetail,
   DefectGenerationDetail,
@@ -99,6 +100,7 @@ export default function App() {
           <Route path="triage" element={<AITriage />} />
           <Route path="tickets" element={<Tickets />} />
           <Route path="activity" element={<Activity />} />
+          <Route path="history" element={<History />} />
           <Route path="jenkins" element={<JenkinsDownload />} />
           <Route path="settings" element={<Settings />} />
         </Route>

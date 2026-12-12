@@ -8,6 +8,7 @@ import { createProjectSchema, deleteProjectSchema, updateProjectSettingsSchema }
 import { activityRouter } from "./activity.routes.js";
 import { findingRouter } from "./finding.routes.js";
 import { githubRouter } from "./github.routes.js";
+import { historyRouter } from "./history.routes.js";
 import { jiraRouter } from "./jira.routes.js";
 import { memberRouter } from "./member.routes.js";
 import { overviewRouter } from "./overview.routes.js";
@@ -40,6 +41,7 @@ projectScoped.use("/github", githubRouter);
 projectScoped.use("/sla", slaRouter);
 projectScoped.use("/members", memberRouter);
 projectScoped.use("/overview", overviewRouter);
+projectScoped.use("/history", historyRouter);
 projectScoped.use("/pipeline", pipelineRouter);
 projectScoped.use("/verification", verificationRouter);
 projectScoped.use("/activity", activityRouter);
