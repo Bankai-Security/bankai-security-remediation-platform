@@ -60,7 +60,7 @@ export default function JenkinsDownload() {
               <a className="jenkins-desktop-existing-link" href={openDesktopLink}>Already installed? Open Bankai Desktop</a>
             </div>
             <p className="jenkins-download-note">Jenkins runs in the desktop app. Scanning, triage, remediation, and PR review remain available here.</p>
-            <div className="jenkins-download-project">{project?.name ?? 'Current project'}<span className="jenkins-download-project-context">will be included when you continue</span></div>
+            <div className="jenkins-download-project">{project?.name ?? 'Current project'}<span className="jenkins-download-project-context">after installing, choose Open Bankai Desktop above to continue with this project</span></div>
           </div>
         )}
       </div>
