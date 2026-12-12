@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { AUTO_FIX_RESET } from "../lib/auto-fix.js";
 import { loadPipelineTicketStates } from "../lib/pipeline-ticket-state.js";
 import { recordActivity } from "../lib/activity.js";
 import { closePullRequest, deleteBranch, getPullRequest, GithubApiError } from "../lib/github.js";
@@ -622,6 +623,7 @@ export async function retryTicketFix(req: Request, res: Response): Promise<void>
       cd_run_url: null,
       cd_error: null,
       cd_target_url: null,
+      ...AUTO_FIX_RESET,
     })
     .eq("id", data.id)
     .eq("project_id", projectId)

@@ -89,7 +89,10 @@ describe("goals and PR text", () => {
     const goal = buildKidoFixGoal(finding);
     expect(goal).toContain("CVE-2021-44228");
     expect(goal).toContain("propose_pipeline_change");
-    expect(buildKidoRetryGoal(finding, 42, 2)).toMatch(/#42[\s\S]*retry 2[\s\S]*Do not revert the fix/);
+    expect(buildKidoRetryGoal(finding, 42, 2)).toMatch(/#42[\s\S]*CI build failed \(automatic fix attempt 2\)[\s\S]*Do not revert the fix/);
+    expect(buildKidoRetryGoal(finding, 42, 3, "deploy")).toMatch(/CI build passed, but deploying it failed[\s\S]*Dockerfile[\s\S]*propose_pipeline_change/);
+    expect(buildKidoRetryGoal(finding, 42, 4, "verify")).toMatch(/failed its verification checks[\s\S]*health, readiness, version or smoke/);
+    expect(buildKidoRetryGoal(finding, 42, 2)).toContain("make no change and explain the cause");
   });
 
   it("says why the self-review could not run", () => {

@@ -63,14 +63,43 @@ function verifyState(t: Ticket): StageState {
   }
 }
 
+/** Kido's fix loop is working on this open PR (fixing, waiting for a setup PR, or re-running CI). */
+export function autoFixActive(t: Ticket): boolean {
+  const status = t.autoFix?.status;
+  return t.githubPrState === 'open' && (status === 'fixing' || status === 'waiting_setup' || status === 'rebuilding');
+}
+
 /** The remediation loop as four stages, in order, for the ticket card's rail. */
 export function ticketStages(t: Ticket): Stage[] {
-  return [
+  const stages: Stage[] = [
     { key: 'fix', label: 'Fix', state: fixState(t) },
     { key: 'ci', label: 'CI', state: ciState(t) },
     { key: 'deploy', label: 'Deploy', state: deployState(t) },
     { key: 'verify', label: isLimitedVerification(t) ? 'Verified (limited)' : 'Verify', state: verifyState(t) },
   ];
+  // The failed stage Kido is working on is in progress, not an error.
+  if (autoFixActive(t) && t.autoFix?.status === 'fixing' && t.autoFix.stage) {
+    const stage = stages.find((item) => item.key === t.autoFix!.stage);
+    if (stage && stage.state !== 'off') stage.state = 'active';
+  }
+  return stages;
+}
+
+const AUTO_FIX_STAGE: Record<string, string> = { ci: 'CI failure', deploy: 'deployment failure', verify: 'verification failure' };
+
+/** The loop's own headline, when it is working or has stopped on this open PR. */
+function autoFixHeadline(t: Ticket): Headline | null {
+  const loop = t.autoFix;
+  if (!loop || t.githubPrState !== 'open') return null;
+  const detail = loop.message || undefined;
+  switch (loop.status) {
+    case 'fixing': return { tone: 'active', text: `Kido is fixing the ${AUTO_FIX_STAGE[loop.stage ?? 'ci']}`, detail };
+    case 'waiting_setup': return { tone: 'review', text: 'Waiting for the setup pull request',
+      detail: `Merge ${loop.setupPrUrl ?? 'it'} and Bankai re-runs the pipeline automatically.` };
+    case 'rebuilding': return { tone: 'active', text: 'Re-running the pipeline', detail };
+    case 'stopped': return { tone: 'error', text: 'Kido stopped', detail };
+    default: return null;
+  }
 }
 
 const CI_TEXT: Record<string, string> = {
@@ -88,6 +117,9 @@ export function ticketHeadline(t: Ticket): Headline {
   if (fix.state === 'error') return { tone: 'error', text: 'Automatic fix needs attention', detail: (t.githubPrError ?? t.githubBranchError) || undefined };
   if (fix.state === 'active') return { tone: 'active', text: 'Preparing the fix pull request' };
   if (fix.state === 'idle') return { tone: 'idle', text: 'No fix started' };
+  // A stopped loop only explains a stage that is still failing; a later pass supersedes it.
+  const loop = autoFixHeadline(t);
+  if (loop && (t.autoFix?.status !== 'stopped' || [ci, deploy, verify].some((stage) => stage.state === 'error' || stage.state === 'review'))) return loop;
   if (ci.state !== 'done') {
     if (ci.state === 'idle' && !t.ciStatus) return { tone: 'idle', text: 'Pull request open' };
     return { tone: ci.state === 'error' ? 'error' : ci.state === 'active' ? 'active' : 'idle', text: CI_TEXT[t.ciStatus ?? ''] ?? 'CI pending', detail: t.ciError || undefined };

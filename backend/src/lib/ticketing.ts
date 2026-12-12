@@ -1,4 +1,5 @@
 import { resolveRepositoryToken } from "./github-repo-access.js";
+import { AUTO_FIX_RESET } from "./auto-fix.js";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { recordActivity } from "./activity.js";
 import { normalizeDate, normalizeSeverity, type FindingUpsertRow } from "./csv-ingest.js";
@@ -72,6 +73,10 @@ export interface TicketRow {
   cd_run_url?: string | null;
   cd_error?: string | null;
   cd_target_url?: string | null;
+  auto_fix_status?: string | null;
+  auto_fix_stage?: string | null;
+  auto_fix_setup_pr_url?: string | null;
+  auto_fix_message?: string | null;
   source?: "csv" | "github_ai" | "jira_import";
   // Only present when selected via SELECT_TICKET's join — absent on rows
   // returned directly from the create_project_ticket* RPCs.
@@ -113,12 +118,18 @@ export function toPublicTicket(row: TicketRow) {
     cdRunUrl: row.cd_run_url ?? null,
     cdError: row.cd_error ?? null,
     cdTargetUrl: row.cd_target_url ?? null,
+    autoFix: {
+      status: row.auto_fix_status ?? "idle",
+      stage: row.auto_fix_stage ?? null,
+      setupPrUrl: row.auto_fix_setup_pr_url ?? null,
+      message: row.auto_fix_message ?? null,
+    },
     createdAt: row.created_at,
   };
 }
 
 export const SELECT_TICKET =
-  "id, key, title, service, severity, status, due_date, finding_id, created_at, jira_issue_key, jira_issue_url, jira_sync_error, github_branch_name, github_branch_url, github_branch_error, github_pr_number, github_pr_url, github_pr_state, github_fix_commit_sha, github_pr_error, github_pr_low_confidence, ci_status, ci_run_url, ci_error, cd_status, cd_run_url, cd_error, cd_target_url, cd_verification_status, cd_verification_environment, cd_verification_error, findings ( external_id )";
+  "id, key, title, service, severity, status, due_date, finding_id, created_at, jira_issue_key, jira_issue_url, jira_sync_error, github_branch_name, github_branch_url, github_branch_error, github_pr_number, github_pr_url, github_pr_state, github_fix_commit_sha, github_pr_error, github_pr_low_confidence, ci_status, ci_run_url, ci_error, cd_status, cd_run_url, cd_error, cd_target_url, cd_verification_status, cd_verification_environment, cd_verification_error, auto_fix_status, auto_fix_stage, auto_fix_setup_pr_url, auto_fix_message, findings ( external_id )";
 
 // Repairs legacy or racing writes that marked a ticket Done before its PR merged.
 export async function repairPrematureDoneTickets(supabase: SupabaseClient, projectId: string): Promise<number> {
@@ -691,7 +702,7 @@ export async function markTicketPrMerged(
   const { data: updated, error: updateError } = await supabase
     .from("tickets")
     .update({
-      github_pr_state: "merged", github_pr_error: null, status: "Done",
+      github_pr_state: "merged", github_pr_error: null, status: "Done", ...AUTO_FIX_RESET,
       ...(ticket.ci_status === "queued" || ticket.ci_status === "running" || ticket.ci_status === "retrying"
         ? { ci_status: "cancelled", ci_error: "The pull request merged before Jenkins verification finished." }
         : {}),
@@ -829,7 +840,7 @@ export async function markTicketPrClosedWithoutMerge(
   const hasActiveCi = ticket?.ci_status === "queued" || ticket?.ci_status === "running" || ticket?.ci_status === "retrying";
   const { error } = await supabase
     .from("tickets")
-    .update({ github_pr_state: "closed", github_pr_error: "Pull request was closed without being merged.",
+    .update({ github_pr_state: "closed", github_pr_error: "Pull request was closed without being merged.", ...AUTO_FIX_RESET,
       ...(hasActiveCi ? { ci_status: "cancelled", ci_error: "The pull request was closed without merging; Jenkins verification was stopped." } : {}) })
     .eq("project_id", input.projectId)
     .eq("github_pr_number", input.prNumber);

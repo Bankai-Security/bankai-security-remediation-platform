@@ -5,13 +5,13 @@ import { HttpError } from "../lib/http-error.js";
 import { recordActivity } from "../lib/activity.js";
 import { requireRole } from "../lib/roles.js";
 import { supabaseAdmin } from "../lib/supabase.js";
-import { enqueueJenkinsRetry } from "../lib/queue.js";
+import { AUTO_FIX_RESET, startAutoFix, type AutoFixResult } from "../lib/auto-fix.js";
+import { verificationEvidence } from "../lib/remediation-loop.js";
 import { publishJenkinsEvidence } from "../lib/jenkins-evidence.js";
 import { getBranchHeadSha, getPullRequest, GithubApiError } from "../lib/github.js";
 import { loadGithubCreds } from "../lib/ticketing.js";
 import { canRebuildWithoutImage, ownsDeploymentVerification } from "../lib/remediation-verification-state.js";
 
-const MAX_RETRIES = 2;
 const JENKINS_RUN_STALE_MS = 2 * 60_000;
 
 export async function heartbeatJenkinsRun(req: Request, res: Response): Promise<void> {
@@ -373,32 +373,27 @@ export async function finishJenkinsRun(req: Request, res: Response): Promise<voi
   if (!savedRun) throw new HttpError(409, "A duplicate Jenkins result was already processed for this run.");
 
   let ciStatus = state === "passed" ? "passed" : state === "cancelled" ? "cancelled" : "failed";
-  const eligible = state === "failed"
-    && /(test|assert|compil|lint|checkstyle|build failed|failed to compile|failure:|error:)/i.test(log)
-    && !/(401|403|credential|permission|authentication|agent offline|connection refused|timed? out|no space left|jenkins.*unavailable|setup:|configuration|branch discovery|no matching)/i.test(log);
-  if (eligible && run.retry_count < MAX_RETRIES) {
-    const { data: retryTicket } = await supabaseAdmin.from("tickets").update({ ci_status: "retrying", ci_run_url: validBuildUrl, ci_error: summary })
-      .eq("id", run.ticket_id).eq("project_id", req.project!.id).eq("github_fix_commit_sha", run.commit_sha).select("id").maybeSingle();
-    if (!retryTicket) {
+  let ciError: string | null = summary;
+  let autoFix: AutoFixResult | null = null;
+  if (state === "failed") {
+    // Every failed build goes to the remediation loop: Kido, a one-time rebuild, or a stop with the reason.
+    autoFix = await startAutoFix({ projectId: req.project!.id, run, stage: "ci", log, actorId: req.user!.id });
+    if (autoFix.status === "superseded") {
       res.status(200).json({ ciStatus: "queued", retrying: false, superseded: true });
       return;
     }
-    try {
-      await enqueueJenkinsRetry({ ticketId: run.ticket_id, projectId: req.project!.id, runId: run.id, retryCount: run.retry_count + 1, failureLog: log });
-      ciStatus = "retrying";
-      await recordActivity(supabaseAdmin, { projectId: req.project!.id, actorId: req.user!.id, actorLabel: "Bankai AI", eventType: "pipeline",
-        summary: "queued a targeted Jenkins remediation retry for", linkLabel: `PR #${run.pull_request_number}`, linkTo: "tickets", meta: `retry ${run.retry_count + 1}` });
-    } catch {
-      ciStatus = "needs_review";
-    }
-  } else if (state === "failed" && (run.retry_count >= MAX_RETRIES || !eligible)) ciStatus = "needs_review";
-  const ciError = ciStatus === "needs_review" ? (eligible ? "The automatic retry limit was reached. Review the Jenkins build and update the pull request." : "Jenkins failed for a setup or environment reason. Fix the Jenkins configuration, then review the pull request.") : summary;
-  if (ciStatus !== "retrying") {
-    const { error: ticketUpdateError } = await supabaseAdmin.from("tickets").update({ ci_status: ciStatus, ci_run_url: validBuildUrl, ci_error: ciError })
+    if (autoFix.status === "fixing") ciStatus = "retrying";
+    else if (autoFix.status === "rebuilding") ciStatus = "queued";
+    else { ciStatus = "needs_review"; ciError = autoFix.message; }
+  }
+  if (ciStatus !== "retrying" && ciStatus !== "queued") {
+    const { error: ticketUpdateError } = await supabaseAdmin.from("tickets").update({ ci_status: ciStatus, ci_run_url: validBuildUrl, ci_error: ciError,
+      // A passing build ends a one-time rebuild; a stopped loop keeps its message.
+      ...(state === "passed" ? AUTO_FIX_RESET : {}) })
       .eq("id", run.ticket_id).eq("project_id", req.project!.id).eq("github_fix_commit_sha", run.commit_sha);
     if (ticketUpdateError) throw new HttpError(500, "The Jenkins result was saved, but the ticket status could not be updated.");
   }
-  if (ciStatus !== "retrying") await publishJenkinsEvidence(req.project!.id, run.ticket_id);
+  if (ciStatus !== "retrying" && ciStatus !== "queued") await publishJenkinsEvidence(req.project!.id, run.ticket_id);
   await recordActivity(supabaseAdmin, { projectId: req.project!.id, actorId: req.user!.id, actorLabel: "Bankai Desktop", eventType: "pipeline",
     summary: state === "passed" ? "passed Jenkins verification for" : state === "failed" ? `reported Jenkins ${ciStatus} for` : "cancelled Jenkins verification for",
     linkLabel: `PR #${run.pull_request_number}`, linkTo: "tickets", meta: `commit ${run.commit_sha ?? "unknown"} · build ${buildNumber ?? "unknown"}` });
@@ -699,7 +694,7 @@ export async function reportJenkinsDeployment(req: Request, res: Response): Prom
     || (verificationEnvironment != null && (typeof verificationEnvironment !== "string" || !verificationEnvironment.trim() || verificationEnvironment.length > 100))) {
     throw new HttpError(400, "The Jenkins deployment update is invalid.");
   }
-  const { data: run, error: loadError } = await supabaseAdmin.from("pipeline_runs").select("id,ticket_id,commit_sha,artifact_digest,artifact_manifest_digest,artifact_uri,automation_version,workflow_configuration,conclusion,claimed_by,jenkins_build_url,html_url,jenkins_job_url,deployment_job_url,deployment_build_url,deployment_status,pull_request_number,verification_expected_environment")
+  const { data: run, error: loadError } = await supabaseAdmin.from("pipeline_runs").select("id,ticket_id,commit_sha,artifact_digest,artifact_manifest_digest,artifact_uri,automation_version,workflow_configuration,conclusion,claimed_by,jenkins_build_url,html_url,jenkins_job_url,deployment_job_url,deployment_build_url,deployment_status,pull_request_number,verification_expected_environment,retry_count,auto_rebuilt")
     .eq("id", req.params.runId).eq("project_id", req.project!.id).eq("claimed_by", deviceId).maybeSingle();
   if (loadError || !run || run.conclusion !== "passed" || !run.commit_sha) throw new HttpError(409, "Deployment is only available after the matching Jenkins build passes.");
   const { data: ticket, error: ticketLoadError } = await supabaseAdmin.from("tickets").select("github_pr_state,github_pr_number,github_branch_name,github_fix_commit_sha").eq("id", run.ticket_id).eq("project_id", req.project!.id).maybeSingle();
@@ -799,6 +794,15 @@ export async function reportJenkinsDeployment(req: Request, res: Response): Prom
     cd_run_url: safeBuildUrl ?? (state === "running" ? safeDeploymentJobUrl ?? run.deployment_job_url : undefined), cd_error: finalError, cd_target_url: safeTargetUrl }).eq("id", run.ticket_id).eq("project_id", req.project!.id)
     .eq("github_fix_commit_sha", run.commit_sha).eq("github_pr_state", "open");
   if (ticketError) throw new HttpError(500, "Could not update the ticket deployment status.");
+  if (finalState === "failed") {
+    // The deployment's console output is the evidence; older desktops only send a short error.
+    const deployLog = typeof req.body?.failureLog === "string" && req.body.failureLog.trim() ? redact(req.body.failureLog) : finalError ?? "Jenkins reported a failed deployment.";
+    const autoFix = await startAutoFix({ projectId: req.project!.id, run, stage: "deploy", log: deployLog, actorId: req.user!.id });
+    if (autoFix.status === "stopped") {
+      await supabaseAdmin.from("tickets").update({ cd_error: autoFix.message.slice(0, 1500) })
+        .eq("id", run.ticket_id).eq("project_id", req.project!.id).eq("github_fix_commit_sha", run.commit_sha);
+    }
+  }
   if (finished) await recordActivity(supabaseAdmin, { projectId: req.project!.id, actorId: req.user!.id, actorLabel: "Bankai Desktop", eventType: "pipeline",
     summary: `${finalState === "passed" ? "completed" : finalState === "failed" ? "failed" : finalState === "cancelled" ? "cancelled" : "could not confirm"} Jenkins deployment for`,
     linkLabel: `PR #${run.pull_request_number}`, linkTo: "tickets", meta: Number.isInteger(buildNumber) ? `build ${buildNumber}` : null });
@@ -857,7 +861,7 @@ export async function reportJenkinsDeploymentVerification(req: Request, res: Res
     throw new HttpError(400, "The Jenkins deployment verification report is invalid.");
   }
   const { data: run, error } = await supabaseAdmin.from("pipeline_runs")
-    .select("id,ticket_id,commit_sha,artifact_digest,automation_version,claimed_by,deployment_status,deployment_build_url,verification_status,verification_report,verification_expected_environment,verification_build_url,verification_device_id,workflow_configuration")
+    .select("id,ticket_id,commit_sha,artifact_digest,automation_version,claimed_by,deployment_status,deployment_build_url,verification_status,verification_report,verification_expected_environment,verification_build_url,verification_device_id,workflow_configuration,retry_count,auto_rebuilt,pull_request_number")
     .eq("id", req.params.runId).eq("project_id", req.project!.id).maybeSingle();
   if (error || !run || !run.workflow_configuration?.enabled || !run.commit_sha || !["passed", "failed"].includes(run.deployment_status ?? "")) throw new HttpError(409, "Verification requires a completed configured deployment for this pipeline run.");
   if (!ownsDeploymentVerification(run, deviceId)) {
@@ -929,6 +933,14 @@ export async function reportJenkinsDeploymentVerification(req: Request, res: Res
   if (!updatedTicket) {
     res.status(200).json({ verificationStatus: result, superseded: true }); return;
   }
+  // A deployment that itself failed was already sent to the loop by its own report; here only the app's checks failed.
+  if (result === "failed" && run.deployment_status === "passed" && report.deploymentOutcome !== "failed") {
+    const autoFix = await startAutoFix({ projectId: req.project!.id, run, stage: "verify", log: verificationEvidence(report), actorId: req.user!.id });
+    if (autoFix.status === "stopped") {
+      await supabaseAdmin.from("tickets").update({ cd_verification_error: autoFix.message.slice(0, 500) })
+        .eq("id", run.ticket_id).eq("project_id", req.project!.id).eq("github_fix_commit_sha", run.commit_sha);
+    }
+  }
   await publishJenkinsEvidence(req.project!.id, run.ticket_id);
   res.status(200).json({ verificationStatus: result });
 }
@@ -937,9 +949,13 @@ export async function cancelQueuedJenkinsRun(req: Request, res: Response): Promi
   requireRole(req.project!.myRole, ["owner", "admin", "editor"]);
   const ticketId = Array.isArray(req.params.ticketId) ? req.params.ticketId[0] : req.params.ticketId;
   if (!ticketId) throw new HttpError(400, "A ticket ID is required.");
-  const { data: ticket } = await supabaseAdmin.from("tickets").select("ci_status").eq("id", ticketId).eq("project_id", req.project!.id).maybeSingle();
-  if (ticket?.ci_status === "retrying") {
-    await supabaseAdmin.from("tickets").update({ ci_status: "cancelled", ci_error: "The AI retry was cancelled. Review the PR branch for any changes that were already in progress." })
+  const { data: ticket } = await supabaseAdmin.from("tickets").select("ci_status,auto_fix_status").eq("id", ticketId).eq("project_id", req.project!.id).maybeSingle();
+  if (ticket?.ci_status === "retrying" || ticket?.auto_fix_status === "fixing") {
+    const message = "The AI retry was cancelled. Review the PR branch for any changes that were already in progress.";
+    // Moving the loop off "fixing" is what stops the running job from committing.
+    await supabaseAdmin.from("tickets").update({ auto_fix_status: "stopped", auto_fix_message: message })
+      .eq("id", ticketId).eq("project_id", req.project!.id).eq("auto_fix_status", "fixing");
+    await supabaseAdmin.from("tickets").update({ ci_status: "cancelled", ci_error: message })
       .eq("id", ticketId).eq("project_id", req.project!.id).eq("ci_status", "retrying");
     await publishJenkinsEvidence(req.project!.id, ticketId);
     res.status(200).json({ cancelled: true }); return;
@@ -1046,11 +1062,14 @@ export async function retryJenkinsVerification(req: Request, res: Response): Pro
       jenkins_build_url: resumeRecordedBuild ? run!.jenkins_build_url : null,
       jenkins_build_number: resumeRecordedBuild ? run!.jenkins_build_number : null,
       failure_summary: null, updated_at: now, manual_retry_requested: !resumeRecordedBuild, ...runConfiguration, ...clearedImage,
+      // A manual retry gives Kido a fresh set of fix attempts.
+      retry_count: 0, auto_rebuilt: false,
     }).eq("id", run!.id).in("status", ["needs_review", "completed"]).select("id").maybeSingle();
     if (queueError) throw new HttpError(500, "Could not queue the Jenkins verification retry.");
     if (!queued) throw new HttpError(409, "This Jenkins run changed before the retry could be queued.");
+    // A manual retry restarts Kido's loop for this commit.
     const { error: updateTicketError } = await supabaseAdmin.from("tickets").update({ ci_status: "queued", ci_error: null,
-      ci_run_url: resumeRecordedBuild ? run!.jenkins_build_url : null })
+      ci_run_url: resumeRecordedBuild ? run!.jenkins_build_url : null, ...AUTO_FIX_RESET })
       .eq("id", ticketId).eq("project_id", req.project!.id).eq("github_fix_commit_sha", ticket.github_fix_commit_sha).in("ci_status", rebuild ? ["passed"] : ["needs_review", "failed"]);
     if (updateTicketError) throw new HttpError(500, "The Jenkins retry was queued, but the ticket status could not be updated.");
   } else {
@@ -1072,13 +1091,13 @@ export async function retryJenkinsVerification(req: Request, res: Response): Pro
       const { data: requeued, error: requeueError } = await supabaseAdmin.from("pipeline_runs").update({
         status: "queued", conclusion: null, claimed_by: null, claimed_at: null, started_at: null, completed_at: null,
         jenkins_job_url: null, html_url: null, jenkins_build_url: null, jenkins_build_number: null, failure_summary: null,
-        manual_retry_requested: true, updated_at: now, ...runConfiguration, ...clearedImage,
+        manual_retry_requested: true, updated_at: now, ...runConfiguration, ...clearedImage, retry_count: 0, auto_rebuilt: false,
       }).eq("id", latestRun.id).in("status", ["needs_review", "completed", "cancelled"]).select("id").maybeSingle();
       if (requeueError) throw new HttpError(500, "Could not requeue Jenkins verification for the latest pull request commit.");
       if (!requeued) throw new HttpError(409, "The Jenkins run changed before it could be retried.");
     }
     let updateTicketQuery = supabaseAdmin.from("tickets").update({
-      github_fix_commit_sha: headSha, ci_status: "queued", ci_error: null, ci_run_url: null,
+      github_fix_commit_sha: headSha, ci_status: "queued", ci_error: null, ci_run_url: null, ...AUTO_FIX_RESET,
     }).eq("id", ticketId).eq("project_id", req.project!.id);
     updateTicketQuery = ticket.github_fix_commit_sha
       ? updateTicketQuery.eq("github_fix_commit_sha", ticket.github_fix_commit_sha)

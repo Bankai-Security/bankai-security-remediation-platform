@@ -2,6 +2,8 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Request, Response } from "express";
 import { decrypt } from "../lib/crypto.js";
 import { enqueueRepoScan } from "../lib/queue.js";
+import { resumeAfterSetupPullRequest } from "../lib/auto-fix.js";
+import { KIDO_SETUP_BRANCH_PREFIXES } from "../lib/kido-remediation.js";
 import { getPullRequest, upsertHostedCiEvidenceComment } from "../lib/github.js";
 import { issueRepositoryAppCredentials } from "../lib/github-app-token.js";
 import { logger } from "../lib/logger.js";
@@ -386,6 +388,11 @@ async function handlePullRequestEvent(projectId: string, project: WebhookProject
       await supabaseAdmin.from("tickets").update({ ci_status: "pending_setup", ci_error: "The hosted CI setup pull request was closed without merging." })
         .eq("project_id", projectId).eq("github_pr_state", "open");
     }
+  }
+
+  // A setup PR Kido opened for a failed pipeline: resume (or stop) the tickets waiting on it.
+  if (payload.number && KIDO_SETUP_BRANCH_PREFIXES.some((prefix) => payload.pull_request?.head?.ref?.startsWith(prefix))) {
+    await resumeAfterSetupPullRequest(projectId, payload.number, payload.pull_request?.merged === true);
   }
 
   if (payload.pull_request?.merged) {

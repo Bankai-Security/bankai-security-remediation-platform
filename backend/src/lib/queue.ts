@@ -72,12 +72,14 @@ export async function enqueueFixPrResume(data: FixPrJobData, delay = 0): Promise
   return job.id ? { id: job.id } : {};
 }
 
-export interface JenkinsRetryJobData { requestId?: string; ticketId: string; projectId: string; runId: string; retryCount: number; failureLog: string; }
+/** One Kido fix attempt for a failed stage. `failureLog` is the stage's evidence (build log or failed checks); `stage` defaults to CI for jobs queued before the loop existed. */
+export interface JenkinsRetryJobData { requestId?: string; ticketId: string; projectId: string; runId: string; retryCount: number; failureLog: string; stage?: "ci" | "deploy" | "verify"; }
 export const JENKINS_RETRY_QUEUE_NAME = "jenkins-retry";
 export const jenkinsRetryQueue = new Queue<JenkinsRetryJobData>(JENKINS_RETRY_QUEUE_NAME, { connection: redisConnection });
 export async function enqueueJenkinsRetry(data: JenkinsRetryJobData): Promise<void> {
   await jenkinsRetryQueue.add("retry", data, {
-    jobId: `jenkins-retry-${data.runId}`,
+    // The ticket lock prevents concurrent attempts; the id only needs to be unique, so a re-queued run can be retried again.
+    jobId: `jenkins-retry-${data.runId}-${data.stage ?? "ci"}-${data.retryCount}-${Date.now()}`,
     removeOnComplete: { age: 60 * 60 },
     removeOnFail: { age: 24 * 60 * 60 },
   });

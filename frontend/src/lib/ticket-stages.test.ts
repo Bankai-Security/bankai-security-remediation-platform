@@ -59,3 +59,30 @@ describe('ticketStages', () => {
     expect(ticketHeadline(ticket).detail).toContain('Dockerfile');
   });
 });
+
+describe("Kido's fix loop on the card", () => {
+  const loop = (autoFix: Ticket['autoFix'], over: Partial<Ticket> = {}) => t({ autoFix, ...over });
+
+  it('shows Kido working on a failed deployment, with the attempt', () => {
+    const ticket = loop({ status: 'fixing', stage: 'deploy', setupPrUrl: null, message: 'Attempt 2 of 5.' }, { cdStatus: 'failed', cdVerificationStatus: 'not_configured' });
+    expect(states(ticket)).toBe('fix:done ci:done deploy:active verify:idle');
+    expect(ticketHeadline(ticket)).toEqual({ tone: 'active', text: 'Kido is fixing the deployment failure', detail: 'Attempt 2 of 5.' });
+  });
+
+  it('asks for the setup pull request to be merged', () => {
+    const ticket = loop({ status: 'waiting_setup', stage: 'ci', setupPrUrl: 'https://github.com/o/r/pull/7', message: null }, { ciStatus: 'needs_review' });
+    expect(ticketHeadline(ticket)).toEqual({ tone: 'review', text: 'Waiting for the setup pull request',
+      detail: 'Merge https://github.com/o/r/pull/7 and Bankai re-runs the pipeline automatically.' });
+  });
+
+  it("shows Kido's reason when the loop stops on a failing stage", () => {
+    const message = 'Kido made 5 fix attempts and the deployment verification still fails.';
+    const ticket = loop({ status: 'stopped', stage: 'verify', setupPrUrl: null, message }, { cdVerificationStatus: 'failed' });
+    expect(ticketHeadline(ticket)).toEqual({ tone: 'error', text: 'Kido stopped', detail: message });
+  });
+
+  it('ignores a stopped loop once every stage passes, and any loop on a closed PR', () => {
+    expect(ticketHeadline(loop({ status: 'stopped', stage: 'ci', setupPrUrl: null, message: 'old' }))).toEqual({ tone: 'done', text: 'Ready for manual merge' });
+    expect(ticketHeadline(loop({ status: 'fixing', stage: 'ci', setupPrUrl: null, message: null }, { githubPrState: 'merged' })).text).toBe('Ready for manual merge');
+  });
+});

@@ -24,6 +24,10 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
     // Stable across restarts: the backend hands a run's verification to the device holding its claim.
     const workerId = desktopPipelineId();
     const desktopId = () => workerId;
+    // The console output Kido works from when a deployment fails; a read error still leaves the report useful.
+    const deploymentLog = (buildUrl: string | null | undefined) => buildUrl
+      ? desktop.getJenkinsBuildLog(buildUrl).catch(() => "Jenkins deployment failed; console output could not be retrieved.")
+      : Promise.resolve(undefined);
     let leaseRunId: string | null = null;
     let stopped = false;
     let working = false;
@@ -54,7 +58,8 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
             const outcome = report.deploymentOutcome ?? deploymentOutcome;
             await reportJenkinsDeployment(projectId, runId, { deviceId: desktopId(), state: outcome === "passed" ? "passed" : "failed", buildUrl,
               checkedOutCommitSha: report.rolloutCommitSha ?? report.observedCommitSha, observedArtifactDigest: report.rolloutArtifactDigest ?? report.observedArtifactDigest,
-              verificationEnvironment: expectedEnvironment, error: outcome === "failed" ? "Trusted executor could not complete rollout." : undefined });
+              verificationEnvironment: expectedEnvironment, error: outcome === "failed" ? "Trusted executor could not complete rollout." : undefined,
+              failureLog: outcome === "failed" ? await deploymentLog(buildUrl) : undefined });
             await reportJenkinsDeploymentVerification(projectId, runId, { deviceId: desktopId(), state: outcome === "failed" || hasFailedCheck ? "failed" : "passed",
               environment: report.environment, buildUrl, observedArtifactDigest: report.observedArtifactDigest, observedCommitSha: report.observedCommitSha, deploymentOutcome: outcome,
               deploymentCompletedAt: report.deploymentCompletedAt ?? deploymentCompletedAt, checks });
@@ -223,7 +228,8 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
                 observedArtifactDigest: resumedDeployment.bankaiArtifactDigest ?? undefined });
             } else if (resumedDeployment.state === "failure" || resumedDeployment.state === "aborted") {
               await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: resumedDeployment.state === "aborted" ? "cancelled" : "failed",
-                buildUrl: run.deploymentBuildUrl, buildNumber: resumedDeployment.number });
+                buildUrl: run.deploymentBuildUrl, buildNumber: resumedDeployment.number,
+                failureLog: resumedDeployment.state === "failure" ? await deploymentLog(run.deploymentBuildUrl) : undefined });
             }
             return;
           }
@@ -275,7 +281,8 @@ export default function JenkinsPipelineAgent({ projectId }: { projectId: string 
                   observedArtifactDigest: deployment.bankaiArtifactDigest ?? undefined, targetUrl: deployment.targetUrl });
               } else {
                 await reportJenkinsDeployment(projectId, run.runId, {deviceId:desktopId(),state:deployment.state === "aborted" ? "cancelled" : "failed",
-                  buildUrl:deployment.buildUrl,buildNumber:deployment.number,error:"Trusted deployment failed. Review its build output."});
+                  buildUrl:deployment.buildUrl,buildNumber:deployment.number,error:"Trusted deployment failed. Review its build output.",
+                  failureLog: deployment.state === "aborted" ? undefined : await deploymentLog(deployment.buildUrl)});
               }
             } catch (reason) {
               await reportJenkinsDeployment(projectId, run.runId, { deviceId: desktopId(), state: "needs_review",

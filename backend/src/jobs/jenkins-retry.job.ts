@@ -11,17 +11,42 @@ import type { JenkinsRetryJobData } from "../lib/queue.js";
 import { kidoEnabled, KidoError, runKido } from "../lib/kido.js";
 import { buildKidoRetryGoal, checkKidoChanges, cloneUrlFor, decideKidoOutcome, kidoCommitMessage, openKidoSetupPullRequest } from "../lib/kido-remediation.js";
 import type { TreeContentEntry } from "../lib/github.js";
+import { AUTO_FIX_RESET, ownsAutoFix } from "../lib/auto-fix.js";
+import { stageLabel, type PipelineStage } from "../lib/remediation-loop.js";
 
 function redactLog(value: string): string {
   return value.replace(/(password|token|secret|authorization|api[_-]?key)(\s*[=:]\s*)([^\s,;]+)/gi, "$1$2[REDACTED]")
     .replace(/gh[pousr]_[A-Za-z0-9_]{20,}/g, "[REDACTED_GITHUB_TOKEN]").slice(0, 12_000);
 }
 
+/** The ticket fields that show a stage's problem; CI also has its run marked for review. */
+function stageError(stage: PipelineStage, message: string): Record<string, string> {
+  if (stage === "deploy") return { cd_error: message.slice(0, 1500) };
+  if (stage === "verify") return { cd_verification_error: message.slice(0, 500) };
+  return { ci_status: "needs_review", ci_error: message };
+}
+
+/** Ends this attempt: the loop stops and the ticket shows why. Only the job that still owns the loop writes. */
 async function needsReview(data: JenkinsRetryJobData, message: string): Promise<void> {
-  const { data: ticket } = await supabaseAdmin.from("tickets").select("ci_status").eq("id", data.ticketId).eq("project_id", data.projectId).maybeSingle();
-  if (ticket?.ci_status !== "retrying") return;
-  await supabaseAdmin.from("tickets").update({ ci_status: "needs_review", ci_error: message }).eq("id", data.ticketId).eq("project_id", data.projectId).eq("ci_status", "retrying");
-  await supabaseAdmin.from("pipeline_runs").update({ status: "needs_review", conclusion: "needs_review", failure_summary: message.slice(0, 1500), completed_at: new Date().toISOString() }).eq("id", data.runId).eq("project_id", data.projectId);
+  const stage = data.stage ?? "ci";
+  const { data: ticket } = await supabaseAdmin.from("tickets").select("ci_status,auto_fix_status").eq("id", data.ticketId).eq("project_id", data.projectId).maybeSingle();
+  if (!ownsAutoFix(ticket)) return;
+  await supabaseAdmin.from("tickets").update({ ...stageError(stage, message), auto_fix_status: "stopped", auto_fix_stage: stage, auto_fix_message: message.slice(0, 1500) })
+    .eq("id", data.ticketId).eq("project_id", data.projectId).or("auto_fix_status.eq.fixing,ci_status.eq.retrying");
+  if (stage === "ci") {
+    await supabaseAdmin.from("pipeline_runs").update({ status: "needs_review", conclusion: "needs_review", failure_summary: message.slice(0, 1500), completed_at: new Date().toISOString() }).eq("id", data.runId).eq("project_id", data.projectId);
+  }
+  await publishJenkinsEvidence(data.projectId, data.ticketId);
+}
+
+/** Kido needs a pipeline change first: the loop waits for the setup PR, and its merge resumes CI. */
+async function waitForSetup(data: JenkinsRetryJobData, setupUrl: string, message: string): Promise<void> {
+  const stage = data.stage ?? "ci";
+  const { data: ticket } = await supabaseAdmin.from("tickets").select("ci_status,auto_fix_status").eq("id", data.ticketId).eq("project_id", data.projectId).maybeSingle();
+  if (!ownsAutoFix(ticket)) return;
+  await supabaseAdmin.from("tickets").update({ ...stageError(stage, message), auto_fix_status: "waiting_setup", auto_fix_stage: stage,
+    auto_fix_setup_pr_url: setupUrl, auto_fix_message: message.slice(0, 1500) })
+    .eq("id", data.ticketId).eq("project_id", data.projectId).or("auto_fix_status.eq.fixing,ci_status.eq.retrying");
   await publishJenkinsEvidence(data.projectId, data.ticketId);
 }
 
@@ -29,11 +54,12 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
   const input = job.data;
   try {
     const { data: row, error } = await supabaseAdmin.from("tickets")
-      .select("id, key, finding_id, github_branch_name, github_pr_number, github_fix_commit_sha, ci_status, findings ( title, severity, cwe, external_id, file_path, line_start, line_end, description, rationale, remediation_guidance, cves, affected_packages, current_versions, fixed_versions )")
+      .select("id, key, finding_id, github_branch_name, github_pr_number, github_fix_commit_sha, ci_status, auto_fix_status, findings ( title, severity, cwe, external_id, file_path, line_start, line_end, description, rationale, remediation_guidance, cves, affected_packages, current_versions, fixed_versions )")
       .eq("id", input.ticketId).eq("project_id", input.projectId).maybeSingle();
     if (error) throw error;
     if (!row) { await needsReview(input, "The remediation ticket could not be found for this retry."); return; }
-    if (row?.ci_status !== "retrying") return;
+    if (!ownsAutoFix(row)) return;
+    const stage = input.stage ?? "ci";
     if (!row.github_branch_name || !row.github_pr_number || !row.github_fix_commit_sha) {
       await needsReview(input, "The remediation PR or its latest commit could not be found. Review the ticket before retrying."); return;
     }
@@ -63,7 +89,7 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
             title: finding.title, severity: finding.severity, cwe: finding.cwe, externalId: finding.external_id, filePath: targetPath,
             lineStart: finding.line_start, lineEnd: finding.line_end, cves: finding.cves, affectedPackages: finding.affected_packages,
             currentVersions: finding.current_versions, fixedVersions: finding.fixed_versions, remediationGuidance: finding.remediation_guidance,
-          }, row.github_pr_number, input.retryCount),
+          }, row.github_pr_number, input.retryCount, stage),
         });
       } catch (err) {
         logger.error({ err, ticketId: input.ticketId }, "Kido retry run failed");
@@ -72,10 +98,12 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
       logger.info({ ticketId: input.ticketId, kidoRunId: outcome.runId, status: outcome.result.status, steps: outcome.result.steps,
         files: outcome.result.changed_files.length, usage: outcome.result.usage, review: outcome.result.review }, "Kido retry run finished");
       let setupNote = "";
+      let setupUrl: string | null = null;
       if (outcome.result.escalation) {
         try {
           const setup = await openKidoSetupPullRequest(github.creds, github.defaultBranch, outcome.result.escalation,
             { ticketKey: row.key, findingTitle: finding.title });
+          if (setup.status !== "refused") setupUrl = setup.url;
           setupNote = setup.status === "refused" ? ` ${setup.reason}` : ` Kido proposed a CI pipeline change for review: ${setup.url}.`;
         } catch (err) {
           logger.error({ err, ticketId: input.ticketId }, "Could not open the setup pull request for Kido's pipeline proposal");
@@ -84,7 +112,10 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
       }
       const decision = decideKidoOutcome(outcome);
       if (decision.action === "escalate_only") {
-        await needsReview(input, `The build failure needs a CI pipeline change.${setupNote || " No setup pull request could be opened."} Merge it, then re-run verification.`); return;
+        if (setupUrl) {
+          await waitForSetup(input, setupUrl, `The ${stageLabel(stage)} needs a pipeline change. Review and merge the setup pull request (${setupUrl}); Bankai then re-runs CI automatically.`); return;
+        }
+        await needsReview(input, `The ${stageLabel(stage)} needs a pipeline change.${setupNote || " No setup pull request could be opened."}`); return;
       }
       if (decision.action === "stop") { await needsReview(input, `${decision.message}${setupNote}`); return; }
       const checked = checkKidoChanges(outcome, headSha, tree);
@@ -92,6 +123,7 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
       files = checked.files;
       message = kidoCommitMessage(`fix: address Jenkins feedback for PR #${row.github_pr_number}`, outcome);
     } else {
+    if (stage !== "ci") { await needsReview(input, `Automatic fixes for a failed ${stageLabel(stage)} need Kido, which is not configured.`); return; }
     const file = tree.find((entry) => entry.path === targetPath);
     if (!file) { await needsReview(input, "The finding file is no longer present on the PR branch."); return; }
     const content = await getBlob(github.creds, file.sha);
@@ -116,8 +148,8 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
     files = lockfiles.files;
     if (lockfiles.repaired.length) logger.warn({ ticketId: input.ticketId, repaired: lockfiles.repaired }, "Replaced model-written npm lockfile metadata with registry values");
     // The run can take minutes: re-check that nobody resolved or superseded this retry meanwhile.
-    const { data: currentTicket } = await supabaseAdmin.from("tickets").select("ci_status").eq("id", input.ticketId).eq("project_id", input.projectId).maybeSingle();
-    if (currentTicket?.ci_status !== "retrying") return;
+    const { data: currentTicket } = await supabaseAdmin.from("tickets").select("ci_status,auto_fix_status").eq("id", input.ticketId).eq("project_id", input.projectId).maybeSingle();
+    if (!ownsAutoFix(currentTicket)) return;
     const { commitSha } = await commitFileToBranch(github.creds, {
       branch: row.github_branch_name, baseSha: headSha, message, files,
     });
@@ -127,8 +159,11 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
       retry_count: input.retryCount, status: "queued", automation_version: project?.jenkins_deployment_config?.enabled ? 1 : 0,
       workflow_configuration: project?.jenkins_deployment_config }).select("id").single();
     if (insertError) throw insertError;
-    const { data: updatedTicket } = await supabaseAdmin.from("tickets").update({ github_fix_commit_sha: commitSha, ci_status: "queued", ci_error: null, ci_run_url: null })
-      .eq("id", input.ticketId).eq("project_id", input.projectId).eq("ci_status", "retrying").select("id").maybeSingle();
+    // A new commit restarts the whole pipeline: CI, then deployment and verification for that commit.
+    const { data: updatedTicket } = await supabaseAdmin.from("tickets").update({ github_fix_commit_sha: commitSha, ci_status: "queued", ci_error: null, ci_run_url: null,
+      cd_status: "not_configured", cd_error: null, cd_run_url: null, cd_target_url: null,
+      cd_verification_status: "not_configured", cd_verification_error: null, cd_verification_environment: null, ...AUTO_FIX_RESET })
+      .eq("id", input.ticketId).eq("project_id", input.projectId).or("auto_fix_status.eq.fixing,ci_status.eq.retrying").select("id").maybeSingle();
     if (!updatedTicket) {
       await supabaseAdmin.from("pipeline_runs").update({ status: "cancelled", conclusion: "cancelled", completed_at: new Date().toISOString() }).eq("id", newRun.id).eq("status", "queued");
     }

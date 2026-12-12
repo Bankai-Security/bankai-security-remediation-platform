@@ -610,6 +610,13 @@ export interface Ticket {
   cdRunUrl: string | null;
   cdError: string | null;
   cdTargetUrl: string | null;
+  /** Kido's fix loop across CI, deployment and verification. */
+  autoFix?: {
+    status: "idle" | "fixing" | "waiting_setup" | "rebuilding" | "stopped";
+    stage: "ci" | "deploy" | "verify" | null;
+    setupPrUrl: string | null;
+    message: string | null;
+  };
   createdAt: string;
 }
 
@@ -651,6 +658,8 @@ export function reportJenkinsPipelineProgress(projectId: string, runId: string, 
 export function reportJenkinsDeployment(projectId: string, runId: string, input: {
   deviceId: string; state: "running" | "passed" | "failed" | "needs_review" | "cancelled";
   observedArtifactDigest?: string; jobUrl?: string; buildUrl?: string; buildNumber?: number | null; targetUrl?: string | null; error?: string; verificationEnvironment?: string; checkedOutCommitSha?: string | null;
+  /** The failed deployment's console output (its last 12 KB, redacted by the desktop): Kido's evidence. */
+  failureLog?: string;
 }): Promise<{ cdStatus: string }> {
   return apiFetch(`/projects/${projectId}/pipeline/runs/${runId}/deployment`, { method: "POST", body: JSON.stringify(input) });
 }

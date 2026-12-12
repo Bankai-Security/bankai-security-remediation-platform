@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { canRetryJenkinsVerification } from '../../lib/jenkins-retry';
+import { autoFixActive } from '../../lib/ticket-stages';
 import { desktopPipelineId } from '../../lib/desktop-device-id';
 import { Link } from 'react-router-dom';
 import WorkspaceBreadcrumb from '../../components/WorkspaceBreadcrumb';
@@ -470,6 +471,8 @@ export default function Tickets() {
   function primaryAction(t: Ticket) {
     if (!editable) return undefined;
     if (canRetryFix(t)) return <button type="button" className="tcp-retry" onClick={() => void handleRetryFix(t.id)} disabled={retryingFixId === t.id}>{retryingFixId === t.id ? 'Retrying…' : 'Retry fix'}</button>;
+    // Kido's loop owns the PR while it works; retrying by hand would race it.
+    if (autoFixActive(t)) return undefined;
     if (verificationProvider === 'jenkins' && canRetryJenkinsVerification(t)) return <button type="button" className="tcp-retry" onClick={() => void handleRetryJenkins(t.id)} disabled={retryingPipelineId === t.id}>{retryingPipelineId === t.id ? 'Retrying…' : 'Retry CI'}</button>;
     if (verificationProvider === 'jenkins' && window.bankaiDesktop && canRetryDeploymentFor(t)) {
       const verificationOnly = t.cdStatus === 'passed' && t.cdVerificationStatus === 'needs_review';

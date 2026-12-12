@@ -26,6 +26,8 @@ export interface StateRun {
   artifact_digest: string | null; artifact_manifest_digest: string | null;
   verification_commit_sha: string | null; verification_artifact_digest: string | null;
   artifact_uri: string | null; automation_version: number | null;
+  /** Why the run was sent for review: Kido's reason, or the Jenkins problem Bankai recorded. */
+  failure_summary?: string | null;
 }
 
 export interface StateInput {
@@ -88,8 +90,8 @@ export function deriveVerificationState(input: StateInput): StateResult {
 
   if (run.status === "queued") return timed("queued", run.created_at, "Waiting for Jenkins");
   if (run.status === "running" || run.status === "in_progress") return timed("ci_running", run.claimed_at, "CI running");
-  if (run.status === "needs_review" || run.conclusion === "needs_review") return result("infra_error", "Jenkins failed for a setup or environment reason",
-    {nextAction:"Fix the Jenkins configuration reported on the build, then retry."});
+  if (run.status === "needs_review" || run.conclusion === "needs_review") return result("infra_error",
+    run.failure_summary?.trim() || "Jenkins could not finish this build", {nextAction:"Review the reason and the build output, then retry."});
   if (run.status === "cancelled") return run.conclusion === "superseded"
     ? result("superseded", "A newer commit was pushed to the pull request") : result("skipped", "The run was cancelled");
   if (run.conclusion !== "passed") return result("ci_failed", "CI failed");

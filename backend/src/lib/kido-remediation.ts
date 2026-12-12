@@ -67,11 +67,21 @@ export function buildKidoFixGoal(finding: KidoGoalFinding): string {
   ].join("\n");
 }
 
-export function buildKidoRetryGoal(finding: KidoGoalFinding, pullRequestNumber: number, retryCount: number): string {
+export function buildKidoRetryGoal(finding: KidoGoalFinding, pullRequestNumber: number, retryCount: number, stage: "ci" | "deploy" | "verify" = "ci"): string {
+  const situation = {
+    ci: `Pull request #${pullRequestNumber} remediates the security finding below, but its CI build failed (automatic fix attempt ${retryCount}). The failing build output is in the evidence.`,
+    deploy: `Pull request #${pullRequestNumber} remediates the security finding below. Its CI build passed, but deploying it failed (automatic fix attempt ${retryCount}). The deployment output is in the evidence.`,
+    verify: `Pull request #${pullRequestNumber} remediates the security finding below. It built and deployed, but the deployed application failed its verification checks (automatic fix attempt ${retryCount}). The failed checks are in the evidence.`,
+  }[stage];
+  const task = {
+    ci: "Make the build pass.",
+    deploy: "Make the deployment succeed by fixing the cause in the repository: the application, its Dockerfile, its start command or its runtime configuration.",
+    verify: "Make the deployed application pass its checks, for example a health, readiness, version or smoke endpoint that errors or is missing.",
+  }[stage];
   return [
-    `Pull request #${pullRequestNumber} remediates the security finding below, but its CI build failed (automatic retry ${retryCount}). The failing build output is in the evidence.`,
+    situation,
     ...findingLines(finding),
-    "Make the build pass while keeping the security fix in place. Do not revert the fix, and do not skip, delete or weaken tests. If the failure comes from the CI pipeline itself, propose the change with propose_pipeline_change instead of editing it.",
+    `${task} Keep the security fix in place. Do not revert the fix, and do not skip, delete or weaken tests. If the failure comes from the CI or deployment pipeline itself, propose the change with propose_pipeline_change instead of editing it. If nothing in the repository can fix it (for example a Jenkins agent, credential or infrastructure problem), make no change and explain the cause in your summary.`,
   ].join("\n");
 }
 
