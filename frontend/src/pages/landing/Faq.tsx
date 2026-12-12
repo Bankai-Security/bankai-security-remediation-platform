@@ -8,6 +8,14 @@ const QUESTIONS = [
     a: 'Any scanner that exports CSV. Column aliasing normalizes differing vendor schemas (severity, CVSS, CWE, CVEs, affected and fixed versions) into one canonical finding shape. You can also run AI repo scans directly against a connected GitHub repository, or import existing Jira issues as findings.',
   },
   {
+    q: 'What is Kido?',
+    a: 'Kido is Bankai\'s fix agent, built into Bankai. It works from the exact commit that was scanned, can change several files at once (code, manifests, tests), runs checks and a self-review, and writes the pull request description. When a Jenkins build fails, Kido reads the build output and tries again. Kido never commits or pushes: Bankai validates every change and commits it.',
+  },
+  {
+    q: 'Do I need Bankai Desktop?',
+    a: 'Only to run CI, deployment and verification on Jenkins. Bankai Desktop sets up Docker and Jenkins on your computer, or connects to the Jenkins you already run. Scanning, triage, tickets and pull request review all work in the browser. It is available for Windows today; macOS and Linux are coming soon.',
+  },
+  {
     q: 'How are AI fixes reviewed?',
     a: 'Bankai creates a remediation branch and pull request. Your team reviews the diff and merges it manually in GitHub.',
   },
@@ -21,7 +29,7 @@ const QUESTIONS = [
   },
   {
     q: 'What does Bankai do with my code?',
-    a: 'Repo scans and fix generation send bounded slices of source to Google Gemini, capped by configurable file-count and byte budgets. Tokens and webhook secrets are encrypted at rest, sessions are httpOnly cookies, and every project is isolated by Postgres row-level security.',
+    a: 'Repo scans send bounded slices of source to the configured model provider, capped by configurable file-count and byte budgets. To write a fix, Kido clones the repository at the scanned commit and returns only the change; Bankai validates and commits it. Tokens and webhook secrets are encrypted at rest, sessions are httpOnly cookies, and every project is isolated by Postgres row-level security.',
   },
   {
     q: 'Can I self-host it?',

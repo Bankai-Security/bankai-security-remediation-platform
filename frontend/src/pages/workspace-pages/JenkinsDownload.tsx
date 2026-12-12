@@ -6,9 +6,8 @@ import './JenkinsDownload.css';
 import JenkinsDeploymentSetup from '../../components/JenkinsDeploymentSetup';
 import { canEdit } from '../../lib/roles';
 import { SETUP_STEPS, enableDefaultDeploymentVerification, openSetupPullRequestIfNeeded, setupStepState, type SetupStepId } from '../../lib/jenkins-auto-setup';
+import { desktopDeepLink, desktopDownloadHref } from '../../lib/desktop-download';
 
-
-const downloadUrl = import.meta.env.VITE_BANKAI_DESKTOP_DOWNLOAD_URL;
 type JenkinsJob = { name: string; url: string; color: string; supportsPullRequests?: boolean; isMultibranch?: boolean; directPullRequest?: boolean };
 type JenkinsConnection = { connected: boolean; url?: string; username?: string; managed?: boolean };
 type JenkinsConnectResult = JenkinsConnection & { jobs: JenkinsJob[]; pipeline: { name: string; url: string; created: boolean }; warnings?: string[] };
@@ -41,11 +40,8 @@ function jenkinsBrowserBounds(width: number): JenkinsBrowserBounds {
 export default function JenkinsDownload() {
   const { project } = useProject();
   const [desktopStatus] = useState<'web' | 'desktop'>(typeof window !== 'undefined' && Boolean(window.bankaiDesktop) ? 'desktop' : 'web');
-  const desktopHref = downloadUrl || 'https://github.com/Bankai-Security/bankai-security-remediation-platform/releases/latest';
-  const handoffUrl = new URL(desktopHref);
-  if (project?.id) handoffUrl.searchParams.set('project', project.id);
-  handoffUrl.searchParams.set('source', 'web-jenkins');
-  const desktopDeepLink = project?.id ? `bankai://open?project=${encodeURIComponent(project.id)}` : 'bankai://open';
+  const handoffUrl = desktopDownloadHref('web-jenkins', project?.id);
+  const openDesktopLink = desktopDeepLink(project?.id);
 
   return (
       <main className="ws-page jenkins-download-page">
@@ -57,11 +53,11 @@ export default function JenkinsDownload() {
             <JenkinsHeader />
             <p className="jenkins-download-copy">Connect Jenkins, run builds, and follow deployment results from the Bankai desktop app. Your repository workspace will be ready when you open it there.</p>
             <div className="jenkins-download-actions">
-              <a className="jenkins-download-cta" href={handoffUrl.toString()}>
+              <a className="jenkins-download-cta" href={handoffUrl}>
                 Download Bankai Desktop
                 <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 3v9m0 0 3.5-3.5M10 12 6.5 8.5M4 13.5v2A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5v-2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
               </a>
-              <a className="jenkins-desktop-existing-link" href={desktopDeepLink}>Already installed? Open Bankai Desktop</a>
+              <a className="jenkins-desktop-existing-link" href={openDesktopLink}>Already installed? Open Bankai Desktop</a>
             </div>
             <p className="jenkins-download-note">Jenkins runs in the desktop app. Scanning, triage, remediation, and PR review remain available here.</p>
             <div className="jenkins-download-project">{project?.name ?? 'Current project'}<span className="jenkins-download-project-context">will be included when you continue</span></div>

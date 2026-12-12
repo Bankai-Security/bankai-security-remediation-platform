@@ -15,7 +15,9 @@ export default function LandingFooter() {
         <nav className="ldg-footer-col" aria-label="Product">
           <h3 className="ldg-footer-head">Product</h3>
           <a href="#pipeline">Pipeline</a>
+          <a href="#kido">Kido</a>
           <a href="#features">Features</a>
+          <a href="#desktop">Bankai Desktop</a>
           <a href="#security">Security</a>
           <a href="#faq">FAQ</a>
         </nav>

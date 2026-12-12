@@ -251,7 +251,7 @@ Product-led developer-tool landing (NOT App-Store pattern):
 
 1. Sticky navbar — wordmark, anchor links (mono), Log in / Sign up CTAs
 2. Hero — kicker, headline, subcopy, dual CTA + ASCII pipeline art / terminal proof
-3. Social proof — integration strip (GitHub, Jira, Supabase, Gemini, Arcjet…) as mono ledger
+3. Social proof — integration strip (GitHub, Jira, Supabase, OpenRouter, Arcjet…) as mono ledger
 4. How it works — the pipeline as interactive terminal walkthrough
 5. Features — asymmetric bento (varied layouts per cell)
 6. Security / trust — audit-style ledger rows

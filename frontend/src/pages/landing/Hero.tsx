@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, useReducedMotion } from 'framer-motion';
 import { enterBlur, enterFade, staggerParent, tapScale } from '../../lib/animations';
+import { WindowsGlyph } from './BrandMarks';
 
 // Each line of the terminal is a row of typed spans so state words can carry
 // state colors (green = pass, red = critical) per the design system.
@@ -37,7 +38,12 @@ const SESSION: TermSegment[][] = [
     { text: '▸ fix-pr #87', tone: 'cmd' },
     { text: '    branch bankai/fix-bnk-114', tone: 'dim' },
   ],
-  [{ text: '  gemini patch  2 files  +18 -6', tone: 'text' }],
+  [{ text: '  kido patch  3 files  +18 -6  checks passed', tone: 'text' }],
+  [
+    { text: '▸ jenkins #32', tone: 'cmd' },
+    { text: '    on Bankai Desktop', tone: 'dim' },
+  ],
+  [{ text: '  build, tests, deploy verified', tone: 'ok' }],
   [
     { text: '▸ review PR #87', tone: 'cmd' },
     { text: '  waiting for your review', tone: 'dim' },
@@ -106,8 +112,8 @@ export default function Hero() {
           Bankai fixes.
         </motion.h1>
         <motion.p className="ldg-hero-sub" variants={enter}>
-          Raw vulnerability reports in. Pull requests ready for manual review. Ingest, triage,
-          ticket, fix, review: one loop.
+          Raw vulnerability reports in. Pull requests written by Kido, built on your Jenkins, ready
+          for manual review. Ingest, triage, ticket, fix, verify, review: one loop.
         </motion.p>
         <motion.div className="ldg-hero-ctas" variants={enter}>
           <motion.span whileTap={reduceMotion ? undefined : tapScale} className="ldg-inline-block">
@@ -119,6 +125,10 @@ export default function Hero() {
             See how it works
           </a>
         </motion.div>
+        <motion.p className="ldg-hero-desktop" variants={enter}>
+          <WindowsGlyph size={13} />
+          <a href="#desktop">Get Bankai Desktop for Windows</a>
+        </motion.p>
       </motion.div>
 
       <motion.div
@@ -127,7 +137,7 @@ export default function Hero() {
         initial="hidden"
         animate="visible"
       >
-        <div className="ldg-terminal" role="img" aria-label="Example remediation session: a scan finds 12 vulnerabilities, Bankai deduplicates them, opens ticket BNK-114, generates a fix pull request, and a human reviews and merges the pull request.">
+        <div className="ldg-terminal" role="img" aria-label="Example remediation session: a scan finds 12 vulnerabilities, Bankai deduplicates them, opens ticket BNK-114, Kido writes a fix pull request, Jenkins on Bankai Desktop builds and verifies it, and a human reviews and merges the pull request.">
           <div className="ldg-terminal-bar" aria-hidden="true">
             <span className="ldg-terminal-dot" />
             <span className="ldg-terminal-dot" />

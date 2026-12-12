@@ -4,7 +4,7 @@ import JiraIcon from '../../components/JiraIcon';
 import { enterBlur, enterFade, viewportOnce } from '../../lib/animations';
 import {
   DockerMark,
-  GeminiMark,
+  OpenRouterMark,
   GithubActionsMark,
   RedisMark,
   SupabaseMark,
@@ -14,7 +14,7 @@ const INTEGRATIONS = [
   { name: 'GitHub', icon: <GithubIcon size={24} /> },
   { name: 'Jira', icon: <JiraIcon size={22} /> },
   { name: 'Supabase', icon: <SupabaseMark size={22} /> },
-  { name: 'Google Gemini', icon: <GeminiMark size={22} /> },
+  { name: 'OpenRouter', icon: <OpenRouterMark size={22} /> },
   { name: 'GitHub Actions', icon: <GithubActionsMark size={22} /> },
   { name: 'Redis', icon: <RedisMark size={22} /> },
   { name: 'Docker', icon: <DockerMark size={22} /> },

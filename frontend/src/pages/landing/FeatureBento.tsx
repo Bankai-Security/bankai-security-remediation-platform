@@ -94,15 +94,15 @@ const CELLS: Cell[] = [
   {
     key: 'fix',
     className: 'ldg-cell-large',
-    title: 'AI-authored fix PRs',
-    body: 'Bounded repo context in, concrete patch out. Committed to a dedicated branch and opened as a real pull request against your repo.',
+    title: 'Fix PRs written by Kido',
+    body: 'Kido, Bankai\'s fix agent, changes code, manifests and tests from the exact scanned commit and checks its work. Bankai commits it to a dedicated branch and opens a real pull request.',
     visual: <DiffVisual />,
   },
   {
     key: 'ci',
     className: 'ldg-cell-wide',
-    title: 'Review every fix',
-    body: 'Bankai opens a pull request for every remediation. Review the code and merge it manually in GitHub.',
+    title: 'Built before you review',
+    body: 'Jenkins on Bankai Desktop builds, tests and verifies every fix pull request. You review green code and merge it manually in GitHub.',
     visual: <CiVisual />,
   },
   {

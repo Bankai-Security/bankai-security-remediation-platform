@@ -5,7 +5,7 @@ const REPO_URL = 'https://github.com/anubhavgpta/bankai-security-remediation-pla
 
 export default function Privacy() {
   return (
-    <LegalLayout kicker="Legal" title="Privacy Policy" updated="July 23, 2026">
+    <LegalLayout kicker="Legal" title="Privacy Policy" updated="December 12, 2026">
       <h2>1. Overview</h2>
       <p>
         This Privacy Policy describes what data the hosted Bankai service collects, how it is
@@ -61,10 +61,11 @@ export default function Privacy() {
 
       <h2>4. AI processing</h2>
       <p>
-        Bankai uses Google&rsquo;s Gemini API to analyze findings and generate fix proposals. When a
-        scan or fix generation runs, relevant material — the finding&rsquo;s details and the affected
-        file&rsquo;s contents, along with limited surrounding repository context — is transmitted to
-        Google for processing. This happens only for repositories you have explicitly connected,
+        Bankai uses OpenRouter to analyze findings and generate fix proposals. OpenRouter passes
+        each request to the AI model provider Bankai has selected. When a scan or fix generation
+        runs, relevant material — the finding&rsquo;s details and the affected file&rsquo;s contents,
+        along with limited surrounding repository context — is transmitted to OpenRouter and that
+        model provider for processing. This happens only for repositories you have explicitly connected,
         and only in the course of features you invoke. AI output is stored as part of your project
         content (findings, fix summaries, pull request text).
       </p>
@@ -79,8 +80,8 @@ export default function Privacy() {
           <strong>Railway</strong> — application hosting for the backend and background workers.
         </li>
         <li>
-          <strong>Google (Gemini API)</strong> — AI analysis and fix generation, as described
-          above.
+          <strong>OpenRouter</strong> — AI analysis and fix generation, routed to the selected AI
+          model provider, as described above.
         </li>
         <li>
           <strong>Arcjet</strong> — web application firewall, bot detection, and rate limiting
