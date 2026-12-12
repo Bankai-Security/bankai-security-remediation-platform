@@ -13,6 +13,7 @@ import {
   type Severity,
 } from '../../lib/api';
 import { canEdit } from '../../lib/roles';
+import { Link } from 'react-router-dom';
 import { useProject } from '../../lib/project-context';
 import './AITriage.css';
 
@@ -201,7 +202,8 @@ export default function AITriage() {
       const { findings: refreshed } = await listFindings(project.id);
       setFindings(refreshed);
       setSelected({});
-      setActionSuccess(`${result.queued.length} ticket(s) assigned to remediation. Bankai will generate a remediation branch and pull request for manual review.`);
+      const count = result.queued.length;
+      setActionSuccess(`${count} ${count === 1 ? 'ticket' : 'tickets'} queued. Bankai is opening a remediation branch and pull request for each one, ready for your review.`);
       if (result.failed.length > 0) {
         setActionError(`${result.failed.length} ticket(s) could not enter the queue. Open Tickets to see the stored error and retry.`);
       }
@@ -281,8 +283,27 @@ export default function AITriage() {
         </div>
       </div>
 
-      {actionError && <div className="new-project-error" role="alert" style={{ marginBottom: 14 }}>{actionError}</div>}
-      {actionSuccess && <div className="settings-success" role="status" style={{ marginBottom: 14 }}>{actionSuccess}</div>}
+      {actionError && (
+        <div className="triage-action-notice is-error" role="alert">
+          <span className="triage-action-notice-icon" aria-hidden="true">!</span>
+          <div className="triage-action-notice-content">
+            <div className="triage-action-notice-label">COULD NOT ASSIGN</div>
+            <p className="triage-action-notice-text">{actionError}</p>
+          </div>
+          <button type="button" className="triage-action-notice-close" aria-label="Dismiss" onClick={() => setActionError(null)}>×</button>
+        </div>
+      )}
+      {actionSuccess && (
+        <div className="triage-action-notice is-success" role="status">
+          <span className="triage-action-notice-icon" aria-hidden="true">✓</span>
+          <div className="triage-action-notice-content">
+            <div className="triage-action-notice-label">SENT TO REMEDIATION</div>
+            <p className="triage-action-notice-text">{actionSuccess}</p>
+          </div>
+          <Link className="triage-action-notice-link" to="../tickets">View tickets</Link>
+          <button type="button" className="triage-action-notice-close" aria-label="Dismiss" onClick={() => setActionSuccess(null)}>×</button>
+        </div>
+      )}
 
       {selCount > 0 && (
         <div className="triage-bulk-toolbar">

@@ -394,3 +394,85 @@
   line-height: 1.5;
 }
 
+
+/* Result of assigning findings to remediation: the scan notice's shape, in the outcome's colour. */
+.triage-action-notice {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-bottom: 14px;
+  padding: 11px 12px 11px 14px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 12px;
+  color: var(--color-text);
+}
+
+.triage-action-notice.is-success { background: var(--color-green-bg); }
+.triage-action-notice.is-error { background: var(--color-red-bg); }
+
+.triage-action-notice-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--color-fill);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.is-success .triage-action-notice-icon,
+.is-success .triage-action-notice-label { color: var(--color-green-text, var(--color-green)); }
+.is-error .triage-action-notice-icon,
+.is-error .triage-action-notice-label { color: var(--color-red-text, var(--color-red)); }
+
+.triage-action-notice-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.triage-action-notice-label {
+  margin-bottom: 3px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.triage-action-notice-text {
+  margin: 0;
+  color: var(--color-text-subtle);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.triage-action-notice-link {
+  flex: none;
+  color: var(--color-blue-text, var(--color-blue));
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.triage-action-notice-link:hover { text-decoration: underline; }
+
+.triage-action-notice-close {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.triage-action-notice-close:hover { background: var(--color-fill); color: var(--color-text); }
+.triage-action-notice-close:focus-visible,
+.triage-action-notice-link:focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; }
