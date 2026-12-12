@@ -123,10 +123,23 @@ jobs:
           tag="bankai-desktop-v$version"
           out=../../release/bankai-desktop
           test -f "$out/latest.yml" && test -f "$out/Bankai-Setup-$version.exe"
+          # A version with release-notes/<version>.md (a milestone such as a beta) publishes those notes, titled by
+          # the file's first "# " heading; every other version gets the standard one-line note.
+          notes_file="release-notes/$version.md"
+          title="Bankai Desktop $version"
+          if [ -f "$notes_file" ]; then
+            title=$(sed -n 's/^# //p' "$notes_file" | head -n 1)
+            sed '1{/^# /d}' "$notes_file" > "$RUNNER_TEMP/release-notes.md"
+          else
+            printf 'Bankai Desktop %s. Installed copies from 0.1.16 on update automatically.\n' "$version" > "$RUNNER_TEMP/release-notes.md"
+          fi
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "Bankai Desktop $version" \
-              --notes "Bankai Desktop $version. Installed copies from 0.1.16 on update automatically." \
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "$title" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
               --latest --target "$GITHUB_SHA"
           fi
+          # The same installer under a fixed name: the website's download buttons link to
+          # releases/latest/download/Bankai-Setup.exe, which always serves the newest version.
+          cp "$out/Bankai-Setup-$version.exe" "$out/Bankai-Setup.exe"
           gh release upload "$tag" "$out/Bankai-Setup-$version.exe" "$out/Bankai-Setup-$version.exe.blockmap" "$out/latest.yml" \
-            --repo "$GITHUB_REPOSITORY" --clobber
+            "$out/Bankai-Setup.exe" --repo "$GITHUB_REPOSITORY" --clobber
