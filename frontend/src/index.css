@@ -121,6 +121,16 @@ html, body {
 
 html { color-scheme: light dark; }
 
+/* Bankai Desktop on Windows draws its own title bar (components/DesktopTitleBar). Layouts subtract its height
+   from 100vh through --bankai-titlebar-h, which is 0 everywhere else. */
+:root[data-bankai-titlebar] {
+  --bankai-titlebar-h: 36px;
+}
+
+:root[data-bankai-titlebar] body {
+  padding-top: var(--bankai-titlebar-h);
+}
+
 input,
 textarea,
 select {
@@ -133,12 +143,12 @@ body {
 }
 
 #root {
-  min-height: 100vh;
+  min-height: calc(100vh - var(--bankai-titlebar-h, 0px));
 }
 
 .bankai-loading-screen {
   display: grid;
-  min-height: 100vh;
+  min-height: calc(100vh - var(--bankai-titlebar-h, 0px));
   place-items: center;
   overflow: hidden;
   background: #111214;

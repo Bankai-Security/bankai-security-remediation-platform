@@ -1,0 +1,309 @@
+/* Bankai Desktop title bar (Windows). Hue-less neutrals from index.css; color only for state.
+   Height must match TITLE_BAR_HEIGHT in tools/bankai-desktop/window-chrome.cjs. */
+
+.bankai-titlebar {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 9000;
+  display: flex;
+  align-items: center;
+  height: var(--bankai-titlebar-h, 36px);
+  /* Windows draws minimize / maximize / close over this space. */
+  padding: 0 144px 0 0;
+  box-sizing: border-box;
+  background: var(--color-bg);
+  border-bottom: 1px solid var(--color-divider);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  user-select: none;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+.bankai-titlebar--fullscreen {
+  padding-right: 0;
+}
+
+.bankai-titlebar-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 100%;
+  flex-shrink: 0;
+}
+
+.bankai-titlebar-mark {
+  width: 16px;
+  height: 13px;
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 5;
+  stroke-linejoin: bevel;
+}
+
+.bankai-titlebar-menubar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.bankai-titlebar-menu {
+  position: relative;
+}
+
+.bankai-titlebar-trigger {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-subtle);
+  font: 500 13px/1 var(--font-sans);
+  letter-spacing: -0.005em;
+  cursor: default;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.bankai-titlebar-trigger:hover,
+.bankai-titlebar-trigger.is-focused {
+  background: var(--color-fill);
+  color: var(--color-text);
+}
+
+.bankai-titlebar-trigger.is-open {
+  background: var(--color-fill);
+  color: var(--color-text);
+}
+
+.bankai-titlebar-trigger.is-focused {
+  box-shadow: inset 0 0 0 1.5px var(--color-blue);
+}
+
+/* Access-key underlines appear only once Alt is pressed, as in other Windows apps. */
+.bankai-titlebar--armed .bankai-titlebar-mnemonic {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.bankai-titlebar-drag {
+  flex: 1;
+  height: 100%;
+}
+
+.bankai-titlebar-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 248px;
+  padding: 6px;
+  box-sizing: border-box;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
+  transform-origin: top left;
+  animation: bankai-titlebar-in 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes bankai-titlebar-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+.bankai-titlebar-item {
+  display: grid;
+  grid-template-columns: 18px 1fr auto;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text);
+  font: 400 13px/1 var(--font-sans);
+  text-align: left;
+  cursor: default;
+}
+
+.bankai-titlebar-item.is-highlighted {
+  background: var(--color-fill);
+}
+
+.bankai-titlebar-item[aria-disabled='true'] {
+  color: var(--color-text-faint);
+}
+
+.bankai-titlebar-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bankai-titlebar-check svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.bankai-titlebar-label {
+  white-space: nowrap;
+}
+
+.bankai-titlebar-shortcut {
+  margin-left: 24px;
+  color: var(--color-text-muted);
+  font: 400 11px/1 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  letter-spacing: 0.02em;
+}
+
+.bankai-titlebar-item[aria-disabled='true'] .bankai-titlebar-shortcut {
+  color: var(--color-text-faint);
+}
+
+.bankai-titlebar-separator {
+  height: 1px;
+  margin: 6px 8px;
+  background: var(--color-divider);
+}
+
+/* About Bankai */
+
+.bankai-about-backdrop {
+  position: fixed;
+  inset: var(--bankai-titlebar-h, 0px) 0 0 0;
+  z-index: 8999;
+  display: grid;
+  place-items: center;
+  background: rgba(17, 18, 20, 0.32);
+  animation: bankai-about-fade 160ms ease;
+}
+
+@keyframes bankai-about-fade {
+  from { opacity: 0; }
+}
+
+.bankai-about {
+  width: min(380px, calc(100vw - 48px));
+  padding: 32px 32px 24px;
+  box-sizing: border-box;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  box-shadow: 0 24px 48px -20px rgba(0, 0, 0, 0.28);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  animation: bankai-titlebar-in 180ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.bankai-about-mark {
+  display: block;
+  width: 40px;
+  height: 33px;
+  margin-bottom: 20px;
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 5;
+  stroke-linejoin: bevel;
+}
+
+.bankai-about-title {
+  margin: 0 0 6px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.bankai-about-copy {
+  margin: 0 0 20px;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.bankai-about-meta {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 24px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  font: 400 12px/1.5 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+
+.bankai-about-meta > div {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  gap: 8px;
+}
+
+.bankai-about-meta dt {
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 11px;
+}
+
+.bankai-about-meta dd {
+  margin: 0;
+}
+
+.bankai-about-status--ok { color: var(--color-success); }
+.bankai-about-status--action { color: var(--color-blue-text); }
+.bankai-about-status--error { color: var(--color-error); }
+.bankai-about-status--muted { color: var(--color-text-muted); }
+
+.bankai-about-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.bankai-about-primary,
+.bankai-about-secondary {
+  height: 36px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font: 600 13px/1 var(--font-sans);
+  cursor: pointer;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.bankai-about-primary {
+  border: 0;
+  background: var(--color-blue);
+  color: #fff;
+}
+
+.bankai-about-primary:hover { background: var(--color-blue-dark); }
+
+.bankai-about-secondary {
+  border: 1px solid var(--color-border-strong);
+  background: transparent;
+  color: var(--color-text);
+}
+
+.bankai-about-secondary:hover:not(:disabled) { background: var(--color-fill); }
+.bankai-about-secondary:disabled { color: var(--color-text-muted); cursor: default; }
+
+.bankai-about-primary:focus-visible,
+.bankai-about-secondary:focus-visible {
+  outline: 2px solid var(--color-blue);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bankai-titlebar-dropdown,
+  .bankai-about,
+  .bankai-about-backdrop { animation: none; }
+}

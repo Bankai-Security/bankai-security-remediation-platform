@@ -40,6 +40,17 @@ contextBridge.exposeInMainWorld('bankaiDesktop', Object.freeze({
     ipcRenderer.on('bankai:jenkins-job-progress', listener);
     return () => ipcRenderer.removeListener('bankai:jenkins-job-progress', listener);
   },
+  // The Windows title bar and its menus (window-chrome.cjs).
+  windowChrome: Object.freeze({
+    getState: () => ipcRenderer.invoke('bankai:window-state'),
+    command: (name) => ipcRenderer.invoke('bankai:window-command', name),
+    checkForUpdates: () => ipcRenderer.invoke('bankai:check-for-updates'),
+    onStateChange: (callback) => {
+      const listener = (_event, state) => callback(state);
+      ipcRenderer.on('bankai:window-state', listener);
+      return () => ipcRenderer.removeListener('bankai:window-state', listener);
+    },
+  }),
   deviceId: ipcRenderer.sendSync('bankai:device-id'),
   platform: process.platform,
 }));

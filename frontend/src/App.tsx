@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import BrandLoadingScreen from './components/BrandLoadingScreen';
+import DesktopTitleBar from './components/DesktopTitleBar';
 import { useCurrentUser } from './lib/auth-context';
 import './app-mode.css';
 import AccountSettings from './pages/AccountSettings';
@@ -53,13 +54,15 @@ import {
 
 export default function App() {
   return (
+    <>
+    <DesktopTitleBar />
     <Routes>
       <Route path="/" element={<AppStart />} />
       <Route path="/auth/desktop-callback" element={<DesktopAuthCallback />} />
       <Route
         path="/terms"
         element={
-          <Suspense fallback={<div style={{ minHeight: '100vh', background: 'var(--color-bg)' }} />}>
+          <Suspense fallback={<div style={{ minHeight: 'calc(100vh - var(--bankai-titlebar-h, 0px))', background: 'var(--color-bg)' }} />}>
             <Terms />
           </Suspense>
         }
@@ -67,7 +70,7 @@ export default function App() {
       <Route
         path="/privacy"
         element={
-          <Suspense fallback={<div style={{ minHeight: '100vh', background: 'var(--color-bg)' }} />}>
+          <Suspense fallback={<div style={{ minHeight: 'calc(100vh - var(--bankai-titlebar-h, 0px))', background: 'var(--color-bg)' }} />}>
             <Privacy />
           </Suspense>
         }
@@ -108,5 +111,6 @@ export default function App() {
 
       <Route path="*" element={<Navigate to="/login" replace />} />
     </Routes>
+    </>
   );
 }

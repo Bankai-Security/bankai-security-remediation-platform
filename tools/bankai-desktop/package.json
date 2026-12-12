@@ -81,6 +81,7 @@
       "jenkins-parameters.cjs",
       "jenkins-revision.cjs",
       "preload.cjs",
+      "window-chrome.cjs",
       "package.json",
       "build/**/*"
     ],

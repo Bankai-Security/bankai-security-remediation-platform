@@ -1,7 +1,7 @@
 .sidebar-outer {
   position: sticky;
   top: 0;
-  height: 100vh;
+  height: calc(100vh - var(--bankai-titlebar-h, 0px));
   padding: 12px 0 12px 12px;
   box-sizing: border-box;
   flex-shrink: 0;

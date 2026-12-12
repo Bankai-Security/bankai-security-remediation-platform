@@ -1,6 +1,6 @@
 .workspace {
   display: flex;
-  height: 100vh;
+  height: calc(100vh - var(--bankai-titlebar-h, 0px));
   width: 100%;
   overflow: hidden;
   font-family: var(--font-sans);
@@ -10,6 +10,6 @@
 .workspace-content {
   flex: 1;
   min-width: 0;
-  height: 100vh;
+  height: calc(100vh - var(--bankai-titlebar-h, 0px));
   overflow-y: auto;
 }

@@ -10,7 +10,8 @@ const {startsInBackground, registerLoginItem, createActivityTracker, wireUpdateI
 const { ensureManagedRepository, bankaiCredentialsPluginSource } = require('./jenkins-managed.cjs');
 const { getJenkinsBuildCommit, findMatchingBuild } = require('./jenkins-revision.cjs');
 const { prepareJob } = require('./jenkins-direct.cjs');
-const { app, BrowserWindow, WebContentsView, Menu, Tray, shell, ipcMain, safeStorage, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, Tray, shell, ipcMain, safeStorage, powerSaveBlocker, nativeTheme } = require('electron');
+const { usesCustomTitleBar, titleBarOverlay, windowBackground, nextZoomFactor, isWindowCommand } = require('./window-chrome.cjs');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { buildEndpoint, resolveQueueUrl } = require('./jenkins-build-request.cjs');
@@ -25,8 +26,8 @@ const { isCurrentIndexing, indexingFinished, summarizeIndexingLog, rateLimitDela
 // long enough for that delay instead of reporting a false timeout.
 const JENKINS_BUILD_TIMEOUT_MS = 60 * 60_000;
 
-// Bankai uses in-window controls and has no native menu commands. Remove
-// Electron's default File/Edit/View/Window/Help menu on Windows.
+// On Windows the Bankai page draws its own title bar with File/Edit/View/Go/Help menus (see window-chrome.cjs), so
+// Electron's default native menu is removed.
 if (process.platform === 'win32') Menu.setApplicationMenu(null);
 
 // Host the same frontend origin as the web app. This keeps Bankai's cookie
@@ -664,9 +665,12 @@ function createTray() {
   tray.on('click', showMainWindow);
 }
 function createMainWindow(options = {}) {
+  const customTitleBar = usesCustomTitleBar();
   mainWindow = new BrowserWindow({
     width: 1440, height: 940, minWidth: 960, minHeight: 680, title: 'Bankai',
     autoHideMenuBar: true,
+    backgroundColor: windowBackground(nativeTheme.shouldUseDarkColors),
+    ...(customTitleBar ? { titleBarStyle: 'hidden', titleBarOverlay: titleBarOverlay(nativeTheme.shouldUseDarkColors) } : {}),
     icon: path.join(__dirname, 'build', 'icon.png'),
     show: !options.hidden,
     // The pipeline driver runs in this window. Its timers must keep firing while the window is hidden in the tray.
@@ -687,6 +691,56 @@ function createMainWindow(options = {}) {
     : projectId && /^[\w-]+$/.test(projectId) ? `/workspace/${projectId}/jenkins${startupResumeConnect ? '?resumeConnect=1' : ''}` : '/';
   mainWindow.loadURL(desktopPageUrl(route));
   mainWindow.on('closed', () => { closeJenkinsBrowser(); mainWindow = undefined; });
+  for (const name of ['enter-full-screen', 'leave-full-screen', 'maximize', 'unmaximize']) mainWindow.on(name, sendWindowState);
+  // Ctrl + mouse wheel zooms like a browser, in the same steps as View > Zoom In / Zoom Out.
+  mainWindow.webContents.on('zoom-changed', (_event, direction) => setZoom(direction === 'in' ? 1 : -1));
+}
+function windowState() {
+  if (!mainWindow || mainWindow.isDestroyed()) return null;
+  return {
+    customTitleBar: usesCustomTitleBar(),
+    fullScreen: mainWindow.isFullScreen(),
+    maximized: mainWindow.isMaximized(),
+    zoomFactor: mainWindow.webContents.getZoomFactor(),
+    version: app.getVersion(),
+  };
+}
+function sendWindowState() {
+  const state = windowState();
+  if (state) mainWindow.webContents.send('bankai:window-state', state);
+}
+function applyTitleBarTheme() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const dark = nativeTheme.shouldUseDarkColors;
+  mainWindow.setBackgroundColor(windowBackground(dark));
+  if (usesCustomTitleBar()) mainWindow.setTitleBarOverlay(titleBarOverlay(dark, mainWindow.webContents.getZoomFactor()));
+}
+function setZoom(direction) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.setZoomFactor(nextZoomFactor(mainWindow.webContents.getZoomFactor(), direction));
+  applyTitleBarTheme();
+  sendWindowState();
+}
+function runWindowCommand(command) {
+  const contents = mainWindow.webContents;
+  switch (command) {
+    case 'undo': return contents.undo();
+    case 'redo': return contents.redo();
+    case 'cut': return contents.cut();
+    case 'copy': return contents.copy();
+    case 'paste': return contents.paste();
+    case 'selectAll': return contents.selectAll();
+    case 'reload': return contents.reload();
+    case 'zoomIn': return setZoom(1);
+    case 'zoomOut': return setZoom(-1);
+    case 'zoomReset': return setZoom(0);
+    case 'toggleFullScreen': return mainWindow.setFullScreen(!mainWindow.isFullScreen());
+    case 'minimize': return mainWindow.minimize();
+    // Closing keeps Bankai in the tray, exactly like the window's close button.
+    case 'close': return mainWindow.close();
+    case 'quit': return quitBankai();
+    default: return undefined;
+  }
 }
 function validateJenkinsBrowserUrl(credentials, rawUrl) {
   let target;
@@ -701,17 +755,20 @@ function validateJenkinsBrowserUrl(credentials, rawUrl) {
 }
 function setJenkinsBrowserBounds(bounds) {
   if (!jenkinsBrowserView || !mainWindow || mainWindow.isDestroyed()) return { open: false };
-  const content = mainWindow.getContentBounds();
+  // The page measures in CSS pixels; the view is placed in window pixels, which differ once View > Zoom is used.
+  const zoom = mainWindow.webContents.getZoomFactor() || 1;
+  const windowContent = mainWindow.getContentBounds();
+  const content = { width: windowContent.width / zoom, height: windowContent.height / zoom };
   const width = Math.max(Math.min(content.width, 280), Math.min(Math.floor(Number(bounds?.width) || 0), content.width));
   const x = Math.max(0, Math.min(Math.floor(Number(bounds?.x) || 0), content.width - width));
   const height = Math.max(Math.min(content.height, 300), Math.min(Math.floor(Number(bounds?.height) || 0), content.height));
   const y = Math.max(0, Math.min(Math.floor(Number(bounds?.y) || 0), content.height - height));
   const appliedBounds = { x, y, width, height };
   jenkinsBrowserView.setBounds({
-    x: x + 1,
-    y: y + 56,
-    width: Math.max(1, width - 2),
-    height: Math.max(120, height - 57),
+    x: Math.round((x + 1) * zoom),
+    y: Math.round((y + 56) * zoom),
+    width: Math.round(Math.max(1, width - 2) * zoom),
+    height: Math.round(Math.max(120, height - 57) * zoom),
   });
   return { open: true, bounds: appliedBounds };
 }
@@ -784,6 +841,34 @@ ipcMain.handle('bankai:jenkins-browser-bounds', (event, bounds) => {
 ipcMain.handle('bankai:jenkins-browser-close', (event) => {
   assertBankaiSender(event);
   return closeJenkinsBrowser();
+});
+ipcMain.handle('bankai:window-state', (event) => {
+  assertBankaiSender(event);
+  return windowState();
+});
+ipcMain.handle('bankai:window-command', (event, command) => {
+  assertBankaiSender(event);
+  if (!isWindowCommand(command)) throw new Error('Unknown window command.');
+  runWindowCommand(command);
+  return true;
+});
+let updateCheck = null;
+ipcMain.handle('bankai:check-for-updates', async (event) => {
+  assertBankaiSender(event);
+  const current = app.getVersion();
+  if (!app.isPackaged) return { status: 'unavailable', current, message: 'Updates are checked only in installed builds.' };
+  updateCheck ??= require('electron-updater').autoUpdater.checkForUpdates()
+    .finally(() => { updateCheck = null; });
+  try {
+    const result = await updateCheck;
+    const latest = result?.updateInfo?.version;
+    // Downloads start on their own (see desktop-updater.cjs) and install when Bankai is closed to the tray and idle.
+    return latest && latest !== current
+      ? { status: 'available', current, latest }
+      : { status: 'current', current };
+  } catch (error) {
+    return { status: 'error', current, message: error?.message || 'The update check failed.' };
+  }
 });
 ipcMain.handle('bankai:open-external', (event, value) => {
   assertBankaiSender(event);
@@ -1010,6 +1095,7 @@ app.whenReady().then(async () => {
     hidden = false;
   }
   createMainWindow({ hidden });
+  nativeTheme.on('updated', applyTitleBarTheme);
   // Bring Bankai's own Jenkins back now if Docker or the PC restarted, before the first build needs it.
   void usableJenkinsCredentials().catch(() => undefined);
   createTray();
