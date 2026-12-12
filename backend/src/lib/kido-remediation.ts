@@ -81,7 +81,7 @@ export function buildKidoRetryGoal(finding: KidoGoalFinding, pullRequestNumber: 
   return [
     situation,
     ...findingLines(finding),
-    `${task} Keep the security fix in place. Do not revert the fix, and do not skip, delete or weaken tests. If the failure comes from the CI or deployment pipeline itself, propose the change with propose_pipeline_change instead of editing it. If nothing in the repository can fix it (for example a Jenkins agent, credential or infrastructure problem), make no change and explain the cause in your summary.`,
+    `${task} Keep the security fix in place. Do not revert the fix, and do not skip, delete or weaken tests. Dockerfiles, build scripts and application configuration are ordinary repository files: edit them directly. Only a CI pipeline definition (a Jenkinsfile or CI workflow file) must be proposed with propose_pipeline_change instead of edited. If nothing in the repository can fix the failure (for example a Jenkins agent, credential or infrastructure problem), make no change and explain the cause in your summary.`,
   ].join("\n");
 }
 
@@ -133,7 +133,7 @@ export type KidoDecision =
 
 export function decideKidoOutcome(outcome: KidoRunOutcome): KidoDecision {
   const { result } = outcome;
-  const summary = result.summary?.trim() ? ` Kido's summary: ${result.summary.trim().slice(0, 600)}` : "";
+  const summary = result.summary?.trim() ? ` Kido's summary: ${result.summary.trim().slice(0, 1200)}` : "";
   switch (result.status) {
     case "completed":
       if (result.changed_files.length === 0) return result.escalation ? { action: "escalate_only" } : { action: "stop", message: `Kido finished without changing any files.${summary}` };

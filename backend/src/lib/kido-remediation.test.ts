@@ -93,6 +93,7 @@ describe("goals and PR text", () => {
     expect(buildKidoRetryGoal(finding, 42, 3, "deploy")).toMatch(/CI build passed, but deploying it failed[\s\S]*Dockerfile[\s\S]*propose_pipeline_change/);
     expect(buildKidoRetryGoal(finding, 42, 4, "verify")).toMatch(/failed its verification checks[\s\S]*health, readiness, version or smoke/);
     expect(buildKidoRetryGoal(finding, 42, 2)).toContain("make no change and explain the cause");
+    expect(buildKidoRetryGoal(finding, 42, 2)).toContain("Dockerfiles, build scripts and application configuration are ordinary repository files: edit them directly");
   });
 
   it("says why the self-review could not run", () => {
