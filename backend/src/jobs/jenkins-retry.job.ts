@@ -14,6 +14,14 @@ import type { TreeContentEntry } from "../lib/github.js";
 import { AUTO_FIX_RESET, ownsAutoFix } from "../lib/auto-fix.js";
 import { stageLabel, type PipelineStage } from "../lib/remediation-loop.js";
 
+/** The ticket message for an error the job did not expect: where it happened and what it said, without secrets. */
+export function unexpectedFailureMessage(step: string, error: unknown): string {
+  const raw = error instanceof Error ? error.message
+    : error && typeof error === "object" && "message" in error && typeof error.message === "string" ? error.message : String(error);
+  const detail = redactLog(raw).replace(/\s+/g, " ").trim().slice(0, 300);
+  return `Bankai's fix attempt failed while ${step}${detail ? `: ${detail}` : ""}. Retry CI to try again.`;
+}
+
 function redactLog(value: string): string {
   return value.replace(/(password|token|secret|authorization|api[_-]?key)(\s*[=:]\s*)([^\s,;]+)/gi, "$1$2[REDACTED]")
     .replace(/gh[pousr]_[A-Za-z0-9_]{20,}/g, "[REDACTED_GITHUB_TOKEN]").slice(0, 12_000);
@@ -52,6 +60,8 @@ async function waitForSetup(data: JenkinsRetryJobData, setupUrl: string, message
 
 export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Promise<void> {
   const input = job.data;
+  // Names the step an unexpected error interrupted, so the ticket says where the attempt failed.
+  let step = "loading the ticket";
   try {
     const { data: row, error } = await supabaseAdmin.from("tickets")
       .select("id, key, finding_id, github_branch_name, github_pr_number, github_fix_commit_sha, ci_status, auto_fix_status, findings ( title, severity, cwe, external_id, file_path, line_start, line_end, description, rationale, remediation_guidance, cves, affected_packages, current_versions, fixed_versions )")
@@ -67,6 +77,7 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
     if (!finding?.file_path) { await needsReview(input, "The finding has no target file for an automated retry."); return; }
     const targetPath = normalizeRepositoryFilePath(finding.file_path);
     if (!isSafePatchPath(targetPath)) { await needsReview(input, "The finding target is not a safe repository path."); return; }
+    step = "reading the pull request from GitHub";
     const github = await loadGithubCreds(supabaseAdmin, input.projectId);
     if (!github) { await needsReview(input, "Reconnect GitHub before retrying this Jenkins failure."); return; }
     const pr = await getPullRequest(github.creds, row.github_pr_number);
@@ -75,12 +86,14 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
     if (headSha !== row.github_fix_commit_sha || (pr.headSha && pr.headSha !== headSha)) {
       await needsReview(input, "The PR branch changed after Bankai's fix. Review the new commit before asking Bankai to retry."); return;
     }
+    step = "reading the pull request's files";
     const tree = await getTree(github.creds, headSha);
     const failureLog = redactLog(input.failureLog);
     let files: TreeContentEntry[];
     let message: string;
     if (kidoEnabled()) {
       // Kido works on the PR head with the build output as evidence and may change several files.
+      step = "running Kido";
       let outcome: Awaited<ReturnType<typeof runKido>>;
       try {
         outcome = await runKido({
@@ -118,6 +131,7 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
         await needsReview(input, `The ${stageLabel(stage)} needs a pipeline change.${setupNote || " No setup pull request could be opened."}`); return;
       }
       if (decision.action === "stop") { await needsReview(input, `${decision.message}${setupNote}`); return; }
+      step = "checking Kido's changes";
       const checked = checkKidoChanges(outcome, headSha, tree);
       if (!checked.ok) { await needsReview(input, `${checked.reason} Kido's retry was not committed.${setupNote}`); return; }
       files = checked.files;
@@ -140,6 +154,7 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
     message = `fix: address Jenkins feedback for PR #${row.github_pr_number}\n\n${fix.summary}`;
     }
     // Never commit lockfile integrity or dependency metadata a model wrote: rebuild it from the registry.
+    step = "verifying the npm lockfile";
     const lockfiles = await repairNpmLockfiles(files, async (path) => {
       const blob = tree.find((item) => item.type === "blob" && item.path === path);
       return blob ? getBlob(github.creds, blob.sha) : null;
@@ -150,9 +165,11 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
     // The run can take minutes: re-check that nobody resolved or superseded this retry meanwhile.
     const { data: currentTicket } = await supabaseAdmin.from("tickets").select("ci_status,auto_fix_status").eq("id", input.ticketId).eq("project_id", input.projectId).maybeSingle();
     if (!ownsAutoFix(currentTicket)) return;
+    step = "committing to the pull request branch";
     const { commitSha } = await commitFileToBranch(github.creds, {
       branch: row.github_branch_name, baseSha: headSha, message, files,
     });
+    step = "queuing CI for the new commit";
     const {data: project} = await supabaseAdmin.from("projects").select("jenkins_deployment_config").eq("id", input.projectId).single();
     const { data: newRun, error: insertError } = await supabaseAdmin.from("pipeline_runs").insert({ ticket_id: input.ticketId, project_id: input.projectId,
       workflow_file: "Jenkinsfile", head_branch: row.github_branch_name, commit_sha: commitSha, pull_request_number: row.github_pr_number,
@@ -168,7 +185,7 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
       await supabaseAdmin.from("pipeline_runs").update({ status: "cancelled", conclusion: "cancelled", completed_at: new Date().toISOString() }).eq("id", newRun.id).eq("status", "queued");
     }
   } catch (error) {
-    logger.error({ err: error, ticketId: input.ticketId, projectId: input.projectId, retryCount: input.retryCount }, "Jenkins remediation retry failed");
-    await needsReview(input, "Bankai could not safely prepare a retry commit. Review the Jenkins output and PR, then retry manually if appropriate.");
+    logger.error({ err: error, ticketId: input.ticketId, projectId: input.projectId, retryCount: input.retryCount, step }, "Jenkins remediation retry failed");
+    await needsReview(input, unexpectedFailureMessage(step, error));
   }
 }
