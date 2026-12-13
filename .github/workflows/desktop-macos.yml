@@ -38,7 +38,7 @@ jobs:
         run: |
           cd release/bankai-desktop
           hdiutil verify ./*.dmg
-          lipo -verify_arch arm64 x86_64 mac-universal/Bankai.app/Contents/MacOS/Bankai
+          lipo mac-universal/Bankai.app/Contents/MacOS/Bankai -verify_arch arm64 x86_64
       - uses: actions/upload-artifact@v4
         with:
           name: Bankai-macOS-universal
