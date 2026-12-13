@@ -2,6 +2,11 @@ name: Build Bankai for macOS
 
 on:
   workflow_dispatch:
+    inputs:
+      signed:
+        description: Sign and notarize for distribution
+        type: boolean
+        default: true
   push:
     branches: [main]
     paths: ['.github/workflows/desktop-macos.yml']
@@ -33,7 +38,42 @@ jobs:
         run: |
           npm ci
           npm test
-          npm run package:mac
+      - name: Build test installer
+        if: ${{ !inputs.signed }}
+        working-directory: tools/bankai-desktop
+        run: npm run package:mac
+      - name: Sign and notarize Bankai.app
+        if: inputs.signed
+        working-directory: tools/bankai-desktop
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          : "${CSC_LINK:?Missing CSC_LINK}" "${CSC_KEY_PASSWORD:?Missing CSC_KEY_PASSWORD}"
+          : "${APPLE_ID:?Missing APPLE_ID}" "${APPLE_APP_SPECIFIC_PASSWORD:?Missing Apple password}" "${APPLE_TEAM_ID:?Missing team ID}"
+          npm run package:mac -- -c.forceCodeSigning=true -c.mac.hardenedRuntime=true -c.mac.notarize=true -c.dmg.sign=true
+      - name: Notarize and assess the distribution disk image
+        if: inputs.signed
+        working-directory: release/bankai-desktop
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          image=( ./*.dmg )
+          xcrun notarytool submit "${image[0]}" --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --output-format json > "$RUNNER_TEMP/notary-result.json"
+          jq -e '.status == "Accepted"' "$RUNNER_TEMP/notary-result.json"
+          xcrun stapler staple "${image[0]}"
+          xcrun stapler validate "${image[0]}"
+          spctl --assess --type open --context context:primary-signature "${image[0]}"
+          mountpoint=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" "${image[0]}"
+          trap 'hdiutil detach "$mountpoint"' EXIT
+          codesign --verify --deep --strict "$mountpoint/Bankai.app"
+          spctl --assess --type execute "$mountpoint/Bankai.app"
       - name: Check disk image and supported architectures
         run: |
           cd release/bankai-desktop
@@ -41,6 +81,6 @@ jobs:
           lipo mac-universal/Bankai.app/Contents/MacOS/Bankai -verify_arch arm64 x86_64
       - uses: actions/upload-artifact@v4
         with:
-          name: Bankai-macOS-universal
+          name: ${{ inputs.signed && 'Bankai-macOS-universal-notarized' || 'Bankai-macOS-universal' }}
           path: release/bankai-desktop/*.dmg
           if-no-files-found: error
