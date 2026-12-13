@@ -10,7 +10,7 @@
     "start:local": "cross-env BANKAI_WEB_URL=http://localhost:5173 electron .",
     "test": "node --test *.test.cjs",
     "package:win": "electron-builder --win nsis --publish never",
-    "package:mac": "electron-builder --mac dmg",
+    "package:mac": "electron-builder --mac dmg --universal --publish never",
     "package:linux": "electron-builder --linux AppImage"
   },
   "devDependencies": {

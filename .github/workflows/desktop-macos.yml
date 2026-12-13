@@ -1,0 +1,46 @@
+name: Build Bankai for macOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/desktop-macos.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Bundle Jenkins plugin
+        run: |
+          mvn -B -f tools/jenkins-bankai-credentials/pom.xml package
+          mkdir -p release/jenkins-plugin
+          cp tools/jenkins-bankai-credentials/target/*.hpi release/jenkins-plugin/bankai-credentials.hpi
+          cd release/jenkins-plugin
+          shasum -a 256 bankai-credentials.hpi > bankai-credentials.hpi.sha256
+      - name: Package desktop app
+        working-directory: tools/bankai-desktop
+        run: |
+          npm ci
+          npm test
+          npm run package:mac
+      - name: Check disk image and supported architectures
+        run: |
+          cd release/bankai-desktop
+          hdiutil verify ./*.dmg
+          lipo -verify_arch arm64 x86_64 mac-universal/Bankai.app/Contents/MacOS/Bankai
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bankai-macOS-universal
+          path: release/bankai-desktop/*.dmg
+          if-no-files-found: error
