@@ -100,10 +100,14 @@ function macMenuTemplate({ appName = 'Bankai', context = SIGNED_OUT, actions }) 
   ];
 }
 
-/** The message a Check for Updates… dialog shows for an update check result. */
-function updateCheckMessage(result) {
+/** The message a Check for Updates… dialog shows for an update check result. `ready`: downloaded, can restart now. */
+function updateCheckMessage(result, { ready = false, manual = false } = {}) {
   switch (result?.status) {
-    case 'available': return { message: `Bankai ${result.latest} is available.`, detail: 'It downloads in the background and installs the next time Bankai is idle in the menu bar.' };
+    case 'available': return manual
+      ? { message: `Bankai ${result.latest} is available.`, detail: "Bankai can't replace itself from where it is installed. Download the new version, then drag Bankai into Applications. Bankai updates itself when it runs from Applications on an administrator account." }
+      : ready
+      ? { message: `Bankai ${result.latest} is ready to install.`, detail: 'Restart Bankai now to update, or later: it installs by itself the next time Bankai is idle in the menu bar.' }
+      : { message: `Bankai ${result.latest} is available.`, detail: 'It downloads in the background and installs the next time Bankai is idle in the menu bar.' };
     case 'current': return { message: "You're up to date.", detail: `Bankai ${result.current} is the newest version.` };
     case 'unavailable': return { message: 'Updates are not available.', detail: result.message || '' };
     default: return { message: "Bankai couldn't check for updates.", detail: `${result?.message || 'The update check failed.'}\n\nYou can download the newest version from the Bankai website.` };

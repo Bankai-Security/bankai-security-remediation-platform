@@ -88,8 +88,8 @@ jobs:
       - run: npm test
 
   # Decides whether this version still needs its Mac build on the release. With Apple signing secrets it publishes the
-  # signed, notarized build with update files, so installed Mac copies update themselves; without them it publishes the
-  # unsigned beta DMG only, so the website's Mac download keeps working. Already published: nothing to do.
+  # signed, notarized build; without them the unsigned beta. Both come with the update zip and latest-mac.yml, so
+  # installed Mac copies update themselves (unsigned ones through mac-self-updater.cjs). Already published: skipped.
   desktop-mac-check:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [desktop-installer]
@@ -111,12 +111,12 @@ jobs:
           tag="bankai-desktop-v$version"
           assets=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
           if [ "$HAS_SIGNING" = "true" ]; then
-            signed=true; wanted=latest-mac.yml
+            signed=true
           else
-            signed=false; wanted="Bankai-$version-mac-universal.dmg"
-            echo "::notice::Apple signing secrets are not set, so $tag gets the unsigned Mac beta DMG and Mac copies cannot update themselves."
+            signed=false
+            echo "::notice::Apple signing secrets are not set, so $tag gets the unsigned Mac beta. It updates through Bankai's own updater, without Apple's signature check."
           fi
-          if grep -qxF "$wanted" <<< "$assets"; then build=false; else build=true; fi
+          if grep -qxF latest-mac.yml <<< "$assets"; then build=false; else build=true; fi
           echo "$tag: signed=$signed, needs Mac build=$build"
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "signed=$signed" >> "$GITHUB_OUTPUT"

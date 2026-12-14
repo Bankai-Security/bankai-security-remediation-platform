@@ -1,6 +1,6 @@
 {
   "name": "bankai-desktop",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "description": "Bankai Desktop shell for local Jenkins workflows",
   "main": "main.cjs",
@@ -83,6 +83,7 @@
       "preload.cjs",
       "window-chrome.cjs",
       "mac-menu.cjs",
+      "mac-self-updater.cjs",
       "package.json",
       "build/**/*"
     ],

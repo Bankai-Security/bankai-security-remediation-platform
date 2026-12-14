@@ -2,6 +2,7 @@ const {readCrumbs, controllerPreflight} = require('./jenkins-preflight.cjs');
 const {ensureRequiredPlugins, ensureLocalVerificationAgent, ensureLocalCiAgent, ensureRootUrl} = require('./jenkins-provision.cjs');
 const {syncVerificationJob} = require('./jenkins-executor.cjs');
 const {startAutoUpdates} = require('./desktop-updater.cjs');
+const {MacSelfUpdater, hasDeveloperIdSignature, appBundlePath} = require('./mac-self-updater.cjs');
 const {dockerCli, ensureDocker} = require('./docker-setup.cjs');
 const {ensureManagedController, ensureManagedControllerRunning, jenkinsAnswers, findLocalJenkins} = require('./jenkins-managed-controller.cjs');
 const {signInAndMintToken} = require('./jenkins-sso-token.cjs');
@@ -868,10 +869,22 @@ ipcMain.handle('bankai:check-for-updates', async (event) => {
   assertBankaiSender(event);
   return checkForUpdatesNow();
 });
+// The updater for this install: electron-updater on Windows and on a Developer ID signed Mac; Bankai's own Mac
+// updater (mac-self-updater.cjs) on an unsigned Mac, whose updates macOS would refuse through electron-updater.
+let updaterPromise = null;
+function getUpdater() {
+  updaterPromise ??= (async () => {
+    const { autoUpdater } = require('electron-updater');
+    if (process.platform !== 'darwin' || !app.isPackaged) return autoUpdater;
+    if (await hasDeveloperIdSignature(appBundlePath(process.execPath))) return autoUpdater;
+    return new MacSelfUpdater({ app, openExternal: (url) => void shell.openExternal(url) });
+  })();
+  return updaterPromise;
+}
 async function checkForUpdatesNow() {
   const current = app.getVersion();
   if (!app.isPackaged) return { status: 'unavailable', current, message: 'Updates are checked only in installed builds.' };
-  updateCheck ??= require('electron-updater').autoUpdater.checkForUpdates()
+  updateCheck ??= getUpdater().then((updater) => updater.checkForUpdates())
     .finally(() => { updateCheck = null; });
   try {
     const result = await updateCheck;
@@ -902,9 +915,18 @@ function installMacMenu(context) {
     forward: () => { if (history()?.canGoForward()) history().goForward(); },
     openExternal: (url) => void shell.openExternal(url),
     checkForUpdates: async () => {
-      const { message, detail } = updateCheckMessage(await checkForUpdatesNow());
-      const options = { type: 'info', message, detail, buttons: ['OK'] };
-      await (mainWindow && mainWindow.isVisible() ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options));
+      const result = await checkForUpdatesNow();
+      const updater = await getUpdater();
+      // Bankai's own Mac updater says when the new version is downloaded, so the dialog can offer to restart now.
+      const staged = result.status === 'available' && updater.downloaded?.version === result.latest ? updater.downloaded : null;
+      const ready = Boolean(staged?.canSwap);
+      // Downloaded but Bankai cannot replace itself here (not an administrator, or not in Applications): offer the DMG.
+      const manual = Boolean(staged && !staged.canSwap);
+      const { message, detail } = updateCheckMessage(result, { ready, manual });
+      const buttons = ready ? ['Restart Now', 'Later'] : manual ? ['Download', 'Later'] : ['OK'];
+      const options = { type: 'info', message, detail, buttons, defaultId: 0, cancelId: buttons.length - 1 };
+      const { response } = await (mainWindow && mainWindow.isVisible() ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options));
+      if ((ready || manual) && response === 0) await updater.quitAndInstall(false, true);
     },
   } })));
 }
@@ -1147,7 +1169,7 @@ app.whenReady().then(async () => {
   void usableJenkinsCredentials().catch(() => undefined);
   createTray();
   registerLoginItem(app);
-  const autoUpdater = require('electron-updater').autoUpdater;
+  const autoUpdater = await getUpdater();
   if (startAutoUpdates({ app, autoUpdater })) {
     wireUpdateInstall({ autoUpdater, activity, isWindowVisible: () => Boolean(mainWindow?.isVisible()),
       quitAndInstall: async () => {
