@@ -11,7 +11,8 @@ const {startsInBackground, registerLoginItem, createActivityTracker, wireUpdateI
 const { ensureManagedRepository, bankaiCredentialsPluginSource } = require('./jenkins-managed.cjs');
 const { getJenkinsBuildCommit, findMatchingBuild } = require('./jenkins-revision.cjs');
 const { prepareJob } = require('./jenkins-direct.cjs');
-const { app, BrowserWindow, WebContentsView, Menu, Tray, shell, ipcMain, safeStorage, powerSaveBlocker, nativeTheme, dialog } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, Tray, shell, ipcMain, safeStorage, powerSaveBlocker, nativeTheme, dialog, clipboard } = require('electron');
+const {managedJenkinsLogin, copyThenClear} = require('./jenkins-login.cjs');
 const { macMenuTemplate, menuContext, updateCheckMessage } = require('./mac-menu.cjs');
 const { usesCustomTitleBar, titleBarOverlay, windowBackground, nextZoomFactor, isWindowCommand, titleBarIsDark } = require('./window-chrome.cjs');
 const path = require('node:path');
@@ -948,6 +949,24 @@ ipcMain.handle('bankai:jenkins-get-connection', async (event) => {
   assertBankaiSender(event);
   const credentials = await readJenkinsCredentials();
   return credentials ? { connected: true, url: credentials.url, username: credentials.username, managed: credentials.managed === true } : { connected: false };
+});
+// The sign-in for Bankai's own Jenkins, so the user can open it in their own browser too. The password is sent to the
+// page only when the user asks to see it (never with the connection above); copying happens here, so the page that
+// asked to copy never receives it, and the clipboard is cleared after a minute.
+ipcMain.handle('bankai:jenkins-get-login', async (event) => {
+  assertBankaiSender(event);
+  return managedJenkinsLogin(await readJenkinsCredentials());
+});
+ipcMain.handle('bankai:jenkins-copy-password', async (event) => {
+  assertBankaiSender(event);
+  return copyThenClear({ clipboard, value: managedJenkinsLogin(await readJenkinsCredentials()).password });
+});
+// Opens Bankai's own Jenkins (a local http address, which bankai:open-external refuses) in the user's browser.
+ipcMain.handle('bankai:jenkins-open-in-browser', async (event) => {
+  assertBankaiSender(event);
+  const { url } = managedJenkinsLogin(await readJenkinsCredentials());
+  await shell.openExternal(validateJenkinsUrl(url));
+  return { opened: true };
 });
 // One-time provisioning shared by both connect paths: required plugins, root URL, local Docker agents when Jenkins runs
 // on this computer, then the repository pipeline. The connection is saved only after all of it succeeds, so Jenkins

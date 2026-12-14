@@ -8,6 +8,7 @@ import { canEdit } from '../../lib/roles';
 import { SETUP_STEPS, enableDefaultDeploymentVerification, openSetupPullRequestIfNeeded, setupStepState, type SetupStepId } from '../../lib/jenkins-auto-setup';
 import { desktopDeepLink, desktopDownloadHref, MAC_BETA_NOTE, visitorDesktopPlatform } from '../../lib/desktop-download';
 import { JENKINS_INSTALL_URL, setupBlocker, type SetupBlocker } from '../../lib/setup-blockers';
+import JenkinsLoginDetails from '../../components/JenkinsLoginDetails';
 
 type JenkinsJob = { name: string; url: string; color: string; supportsPullRequests?: boolean; isMultibranch?: boolean; directPullRequest?: boolean };
 type JenkinsConnection = { connected: boolean; url?: string; username?: string; managed?: boolean };
@@ -86,6 +87,9 @@ declare global {
       onJenkinsBrowserNavigation: (callback: (url: string) => void) => () => void;
       openExternal: (url: string) => Promise<void>;
       getJenkinsConnection: () => Promise<JenkinsConnection>;
+      getJenkinsLogin?: () => Promise<{ url: string; username: string; password: string }>;
+      copyJenkinsPassword?: () => Promise<{ copied: boolean; clearsInSeconds?: number }>;
+      openJenkinsInBrowser?: () => Promise<{ opened: boolean }>;
       connectJenkins: (input: { url: string; username: string; apiToken: string; repo: string; enrollment: JenkinsRepositoryEnrollment }) => Promise<JenkinsConnectResult>;
       prepareJenkinsAutoConnect?: (input: { projectId: string; url?: string }) => Promise<{ url: string; managed: boolean; username: string; rebootRequired?: undefined } | { rebootRequired: true; url?: undefined }>;
       finishJenkinsAutoConnect?: (input: { repo: string; enrollment: JenkinsRepositoryEnrollment }) => Promise<JenkinsConnectResult>;
@@ -579,6 +583,10 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
                     <button className="jk-button jk-button--quiet" type="button" onClick={() => void disconnect()} disabled={busy}>Disconnect</button>
                   </div>
                 </div>
+                {/* Bankai's own Jenkins: its sign-in, so it can be opened in any browser too (Desktop 0.2.3 and later). */}
+                {connection.managed && connection.url && api?.getJenkinsLogin && api.copyJenkinsPassword && api.openJenkinsInBrowser
+                  && <JenkinsLoginDetails url={connection.url} username={connection.username || 'bankai-admin'}
+                    bridge={{ getJenkinsLogin: api.getJenkinsLogin, copyJenkinsPassword: api.copyJenkinsPassword, openJenkinsInBrowser: api.openJenkinsInBrowser }} />}
                 {selectedJob && <p className="jk-hint">Pipeline: <span className="jk-mono">{jobs.find(job => job.url === selectedJob)?.name || selectedJob}</span></p>}
                 {run && <div className={`jenkins-run-status jenkins-run-status--${run.state}`} role="status">
                   <strong>{run.state === 'success' ? 'Build succeeded' : run.state === 'failure' ? 'Build failed' : run.state === 'aborted' ? 'Build was stopped' : run.state === 'running' ? 'Build is running' : 'Build is queued'}</strong>

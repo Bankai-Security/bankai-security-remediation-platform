@@ -243,6 +243,20 @@
 .jk-server-actions { display: flex; gap: 6px; flex: 0 0 auto; }
 .jk-mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .95em; }
 
+/* The sign-in of Bankai's own Jenkins (JenkinsLoginDetails). */
+.jk-login { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; padding: 16px 18px; border: 1px solid var(--color-border); border-radius: 12px; }
+.jk-login-head { display: flex; flex-direction: column; gap: 3px; }
+.jk-login-head strong { color: var(--color-text); font-size: 13.5px; font-weight: 650; }
+.jk-login-head span { color: var(--color-text-muted); font-size: 12px; }
+.jk-login-rows { display: flex; flex-direction: column; gap: 2px; margin: 0; }
+.jk-login-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 40px; padding: 4px 0; border-top: 1px solid var(--color-border); }
+.jk-login-row:first-child { border-top: 0; }
+.jk-login-row dt { color: var(--color-text-muted); font-size: 12px; font-weight: 600; }
+.jk-login-row dd { overflow: hidden; margin: 0; color: var(--color-text); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; user-select: all; }
+.jk-login-actions { display: flex; gap: 6px; }
+.jk-login-note { margin: 0; color: var(--color-success, #15803d); font-size: 12px; }
+.jk-login-error { margin: 0; color: var(--color-error, #b91c1c); font-size: 12px; }
+
 .jk-callout { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0; padding: 11px 14px; border: 1px solid var(--color-border); border-radius: 10px; color: var(--color-text-muted); font-size: 12px; line-height: 1.5; }
 .jk-callout a { color: var(--color-blue-text, var(--color-blue)); font-weight: 600; text-decoration: none; }
 .jk-callout a:hover { text-decoration: underline; }

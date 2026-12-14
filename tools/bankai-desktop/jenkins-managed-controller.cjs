@@ -1,5 +1,5 @@
-// A Jenkins controller Bankai Desktop runs for users who have none. The user never sees a Jenkins login: Desktop
-// generates the admin password, keeps it in the OS credential store and mints its own API token.
+// A Jenkins controller Bankai Desktop runs for users who have none. Desktop generates the admin password, keeps it in
+// the OS credential store and mints its own API token; the Jenkins page shows the sign-in so the user can open it too.
 const path = require('node:path');
 const {randomBytes, createHash} = require('node:crypto');
 const {mintApiToken, tokenNameForThisComputer} = require('./jenkins-token.cjs');
