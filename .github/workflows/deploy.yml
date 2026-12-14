@@ -87,6 +87,51 @@ jobs:
           node-version: 22
       - run: npm test
 
+  # Decides whether this version still needs its Mac build on the release. With Apple signing secrets it publishes the
+  # signed, notarized build with update files, so installed Mac copies update themselves; without them it publishes the
+  # unsigned beta DMG only, so the website's Mac download keeps working. Already published: nothing to do.
+  desktop-mac-check:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [desktop-installer]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+      signed: ${{ steps.check.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_SIGNING: ${{ secrets.CSC_LINK != '' && secrets.CSC_KEY_PASSWORD != '' && secrets.APPLE_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
+        shell: bash
+        run: |
+          version=$(node -p "require('./tools/bankai-desktop/package.json').version")
+          tag="bankai-desktop-v$version"
+          assets=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          if [ "$HAS_SIGNING" = "true" ]; then
+            signed=true; wanted=latest-mac.yml
+          else
+            signed=false; wanted="Bankai-$version-mac-universal.dmg"
+            echo "::notice::Apple signing secrets are not set, so $tag gets the unsigned Mac beta DMG and Mac copies cannot update themselves."
+          fi
+          if grep -qxF "$wanted" <<< "$assets"; then build=false; else build=true; fi
+          echo "$tag: signed=$signed, needs Mac build=$build"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "signed=$signed" >> "$GITHUB_OUTPUT"
+
+  desktop-mac:
+    needs: [desktop-mac-check]
+    if: needs.desktop-mac-check.outputs.build == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/desktop-macos.yml
+    with:
+      signed: ${{ needs.desktop-mac-check.outputs.signed == 'true' }}
+      publish: true
+    secrets: inherit
+
   desktop-installer:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [jenkins-credentials, desktop]

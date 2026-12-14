@@ -11,6 +11,15 @@ on:
         description: Add the Mac build to this version's Bankai Desktop release (unsigned publishes only the DMG, as a beta)
         type: boolean
         default: false
+  # Build and Deploy calls this after it publishes a new Bankai Desktop version, so Mac copies get it too.
+  workflow_call:
+    inputs:
+      signed:
+        type: boolean
+        default: true
+      publish:
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ['.github/workflows/desktop-macos.yml']
