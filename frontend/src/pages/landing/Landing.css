@@ -690,8 +690,21 @@
   color: var(--ldg-text-faint);
 }
 
-.ldg-desktop-platforms > span:first-child {
+.ldg-desktop-platforms > span:not(.ldg-chip) {
   margin-right: 4px;
+}
+
+/* Separates the Windows and Mac requirement lines. */
+.ldg-desktop-platforms > span:not(.ldg-chip) + span:not(.ldg-chip)::before {
+  content: '·';
+  margin-right: 14px;
+}
+
+.ldg-desktop-mac-note {
+  margin: 8px 0 0;
+  max-width: 52ch;
+  font: 400 13px/1.5 var(--ldg-font-display);
+  color: var(--ldg-text-faint);
 }
 
 .ldg-chip-soon {

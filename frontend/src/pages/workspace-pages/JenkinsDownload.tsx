@@ -6,7 +6,7 @@ import './JenkinsDownload.css';
 import JenkinsDeploymentSetup from '../../components/JenkinsDeploymentSetup';
 import { canEdit } from '../../lib/roles';
 import { SETUP_STEPS, enableDefaultDeploymentVerification, openSetupPullRequestIfNeeded, setupStepState, type SetupStepId } from '../../lib/jenkins-auto-setup';
-import { desktopDeepLink, desktopDownloadHref } from '../../lib/desktop-download';
+import { desktopDeepLink, desktopDownloadHref, MAC_BETA_NOTE, visitorDesktopPlatform } from '../../lib/desktop-download';
 
 type JenkinsJob = { name: string; url: string; color: string; supportsPullRequests?: boolean; isMultibranch?: boolean; directPullRequest?: boolean };
 type JenkinsConnection = { connected: boolean; url?: string; username?: string; managed?: boolean };
@@ -40,7 +40,9 @@ function jenkinsBrowserBounds(width: number): JenkinsBrowserBounds {
 export default function JenkinsDownload() {
   const { project } = useProject();
   const [desktopStatus] = useState<'web' | 'desktop'>(typeof window !== 'undefined' && Boolean(window.bankaiDesktop) ? 'desktop' : 'web');
-  const handoffUrl = desktopDownloadHref('web-jenkins', project?.id);
+  const platform = visitorDesktopPlatform();
+  const otherPlatform = platform === 'mac' ? 'windows' : 'mac';
+  const handoffUrl = desktopDownloadHref('web-jenkins', project?.id, platform);
   const openDesktopLink = desktopDeepLink(project?.id);
 
   return (
@@ -54,11 +56,17 @@ export default function JenkinsDownload() {
             <p className="jenkins-download-copy">Connect Jenkins, run builds, and follow deployment results from the Bankai desktop app. Your repository workspace will be ready when you open it there.</p>
             <div className="jenkins-download-actions">
               <a className="jenkins-download-cta" href={handoffUrl}>
-                Download Bankai Desktop
+                {platform === 'mac' ? 'Download Bankai Desktop for Mac' : 'Download Bankai Desktop for Windows'}
                 <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 3v9m0 0 3.5-3.5M10 12 6.5 8.5M4 13.5v2A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5v-2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
               </a>
               <a className="jenkins-desktop-existing-link" href={openDesktopLink}>Already installed? Open Bankai Desktop</a>
             </div>
+            <p className="jenkins-download-note">
+              <a className="jenkins-desktop-existing-link" href={desktopDownloadHref('web-jenkins', project?.id, otherPlatform)}>
+                {otherPlatform === 'mac' ? 'Download for Mac instead' : 'Download for Windows instead'}
+              </a>
+              {platform === 'mac' && <> · {MAC_BETA_NOTE}</>}
+            </p>
             <p className="jenkins-download-note">Jenkins runs in the desktop app. Scanning, triage, remediation, and PR review remain available here.</p>
             <div className="jenkins-download-project">{project?.name ?? 'Current project'}<span className="jenkins-download-project-context">after installing, choose Open Bankai Desktop above to continue with this project</span></div>
           </div>

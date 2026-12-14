@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, useReducedMotion } from 'framer-motion';
 import { enterBlur, enterFade, staggerParent, tapScale } from '../../lib/animations';
-import { WindowsGlyph } from './BrandMarks';
+import { AppleGlyph, WindowsGlyph } from './BrandMarks';
 
 // Each line of the terminal is a row of typed spans so state words can carry
 // state colors (green = pass, red = critical) per the design system.
@@ -127,7 +127,8 @@ export default function Hero() {
         </motion.div>
         <motion.p className="ldg-hero-desktop" variants={enter}>
           <WindowsGlyph size={13} />
-          <a href="#desktop">Get Bankai Desktop for Windows</a>
+          <AppleGlyph size={14} />
+          <a href="#desktop">Get Bankai Desktop for Windows and Mac</a>
         </motion.p>
       </motion.div>
 

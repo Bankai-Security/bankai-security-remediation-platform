@@ -13,7 +13,7 @@ const QUESTIONS = [
   },
   {
     q: 'Do I need Bankai Desktop?',
-    a: 'Only to run CI, deployment and verification on Jenkins. Bankai Desktop sets up Docker and Jenkins on your computer, or connects to the Jenkins you already run. Scanning, triage, tickets and pull request review all work in the browser. It is available for Windows today; macOS and Linux are coming soon.',
+    a: 'Only to run CI, deployment and verification on Jenkins. Bankai Desktop sets up Docker and Jenkins on your computer, or connects to the Jenkins you already run. Scanning, triage, tickets and pull request review all work in the browser. It is available for Windows and, as a beta, for macOS; Linux is coming soon.',
   },
   {
     q: 'How are AI fixes reviewed?',

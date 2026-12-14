@@ -1,7 +1,12 @@
 import { motion, useReducedMotion } from 'framer-motion';
 import { enterBlur, enterFade, tapScale, viewportOnce } from '../../lib/animations';
-import { desktopDeepLink, desktopDownloadHref } from '../../lib/desktop-download';
-import { WindowsGlyph } from './BrandMarks';
+import { desktopDeepLink, desktopDownloadHref, MAC_BETA_NOTE, visitorDesktopPlatform, type DesktopPlatform } from '../../lib/desktop-download';
+import { AppleGlyph, WindowsGlyph } from './BrandMarks';
+
+const DOWNLOADS: Record<DesktopPlatform, { label: string; Glyph: typeof WindowsGlyph }> = {
+  windows: { label: 'Download for Windows', Glyph: WindowsGlyph },
+  mac: { label: 'Download for Mac', Glyph: AppleGlyph },
+};
 
 // Mirrors the setup checklist Bankai Desktop shows when it connects Jenkins.
 const SETUP = [
@@ -15,6 +20,11 @@ const SETUP = [
 export default function Desktop() {
   const reduceMotion = useReducedMotion();
   const enter = reduceMotion ? enterFade : enterBlur;
+  // The visitor's own platform is the primary button; the other one sits beside it.
+  const primary = visitorDesktopPlatform();
+  const secondary: DesktopPlatform = primary === 'mac' ? 'windows' : 'mac';
+  const Primary = DOWNLOADS[primary];
+  const Secondary = DOWNLOADS[secondary];
 
   return (
     <section className="ldg-section ldg-desktop" id="desktop">
@@ -36,9 +46,15 @@ export default function Desktop() {
 
         <div className="ldg-desktop-actions">
           <motion.span whileTap={reduceMotion ? undefined : tapScale} className="ldg-inline-block">
-            <a href={desktopDownloadHref('landing')} className="ldg-btn-primary">
-              <WindowsGlyph />
-              Download for Windows
+            <a href={desktopDownloadHref('landing', undefined, primary)} className="ldg-btn-primary">
+              <Primary.Glyph />
+              {Primary.label}
+            </a>
+          </motion.span>
+          <motion.span whileTap={reduceMotion ? undefined : tapScale} className="ldg-inline-block">
+            <a href={desktopDownloadHref('landing', undefined, secondary)} className="ldg-btn-secondary">
+              <Secondary.Glyph />
+              {Secondary.label}
             </a>
           </motion.span>
           <a href={desktopDeepLink()} className="ldg-desktop-open">
@@ -46,10 +62,11 @@ export default function Desktop() {
           </a>
         </div>
         <p className="ldg-desktop-platforms">
-          <span>Windows 10 and 11, 64-bit installer</span>
-          <span className="ldg-chip ldg-chip-soon">macOS coming soon</span>
+          <span>Windows 10 and 11, 64-bit</span>
+          <span>macOS 11 or later, Apple Silicon and Intel</span>
           <span className="ldg-chip ldg-chip-soon">Linux coming soon</span>
         </p>
+        <p className="ldg-desktop-mac-note">{MAC_BETA_NOTE}</p>
       </motion.div>
 
       <motion.div
