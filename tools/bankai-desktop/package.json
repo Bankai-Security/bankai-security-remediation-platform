@@ -10,7 +10,7 @@
     "start:local": "cross-env BANKAI_WEB_URL=http://localhost:5173 electron .",
     "test": "node --test *.test.cjs",
     "package:win": "electron-builder --win nsis --publish never",
-    "package:mac": "electron-builder --mac dmg --universal --publish never",
+    "package:mac": "electron-builder --mac dmg zip --universal --publish never",
     "package:linux": "electron-builder --linux AppImage"
   },
   "devDependencies": {
@@ -101,8 +101,12 @@
       "artifactName": "Bankai-Setup-${version}.${ext}"
     },
     "mac": {
-      "target": "dmg",
-      "icon": "build/icon.icns"
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "icon": "build/icon.icns",
+      "artifactName": "Bankai-${version}-mac-${arch}.${ext}"
     },
     "linux": {
       "target": "AppImage",

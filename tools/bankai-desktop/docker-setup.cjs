@@ -1,5 +1,6 @@
-// Makes Docker Desktop (Linux engine) available on a Windows PC: detect it, install it with one elevation prompt,
-// start it and switch it to Linux containers. Every pipeline stage after this runs inside Docker.
+// Makes Docker Desktop (Linux engine) available: detect it, start it and, on Windows, install it with one elevation
+// prompt and switch it to Linux containers. On macOS it is detected and started; installing it is left to the user.
+// Every pipeline stage after this runs inside Docker.
 const path = require('node:path');
 
 const WINGET_ID = 'Docker.DockerDesktop';
@@ -11,8 +12,14 @@ function defaultExec(file, args, options = {}) {
     (error, stdout, stderr) => error ? reject(Object.assign(new Error(String(stderr || error.message).slice(0, 500)), {code: error.code})) : resolve(String(stdout))));
 }
 
-/** Machine-wide installs live in Program Files; newer per-user installs live in the user's AppData. */
-function dockerDesktopPaths(env = process.env) {
+const MAC_DOCKER_DOWNLOAD = 'https://www.docker.com/products/docker-desktop/';
+
+/**
+ * Windows: machine-wide installs live in Program Files; newer per-user installs live in the user's AppData.
+ * macOS: the app bundle in /Applications, or ~/Applications for a per-user copy.
+ */
+function dockerDesktopPaths(env = process.env, platform = process.platform) {
+  if (platform === 'darwin') return ['/Applications/Docker.app', ...(env.HOME ? [path.posix.join(env.HOME, 'Applications', 'Docker.app')] : [])];
   const roots = [env.ProgramFiles, env.ProgramW6432, 'C:\\Program Files'].filter(Boolean);
   const machine = [...new Set(roots)].map(root => path.win32.join(root, 'Docker', 'Docker', 'Docker Desktop.exe'));
   const user = env.LOCALAPPDATA ? [path.win32.join(env.LOCALAPPDATA, 'Programs', 'DockerDesktop', 'Docker Desktop.exe')] : [];
@@ -20,12 +27,26 @@ function dockerDesktopPaths(env = process.env) {
 }
 
 /**
- * The docker CLI a fresh install puts in Program Files is not on this process's PATH until Bankai restarts, so prefer the
- * absolute path when it exists.
+ * Absolute paths where the docker CLI is installed on macOS. An app opened from Finder gets only the system PATH
+ * (/usr/bin:/bin:/usr/sbin:/sbin), so a bare `docker` is not found there even when Docker Desktop is running.
+ */
+function macDockerCliPaths(env = process.env) {
+  return [
+    ...(env.HOME ? [path.posix.join(env.HOME, '.docker', 'bin', 'docker')] : []),
+    '/usr/local/bin/docker',
+    '/opt/homebrew/bin/docker',
+    ...dockerDesktopPaths(env, 'darwin').map(app => path.posix.join(app, 'Contents', 'Resources', 'bin', 'docker')),
+  ];
+}
+
+/**
+ * The docker CLI a fresh install puts in Program Files is not on this process's PATH until Bankai restarts, and a Mac
+ * app never sees the shell's PATH, so prefer the absolute path when it exists.
  */
 function dockerCli({env = process.env, existsSync = require('node:fs').existsSync, platform = process.platform} = {}) {
+  if (platform === 'darwin') return macDockerCliPaths(env).find(file => existsSync(file)) || 'docker';
   if (platform !== 'win32') return 'docker';
-  for (const desktop of dockerDesktopPaths(env)) {
+  for (const desktop of dockerDesktopPaths(env, 'win32')) {
     const cli = path.win32.join(path.win32.dirname(desktop), 'resources', 'bin', 'docker.exe');
     if (existsSync(cli)) return cli;
   }
@@ -40,13 +61,14 @@ async function exists(file, access) {
  * ready: the engine answers and runs Linux containers. windows-containers: it answers in Windows-container mode.
  * stopped: Docker Desktop is installed but its engine is not answering. missing: not installed.
  */
-async function detectDocker({exec = defaultExec, access = require('node:fs/promises').access, env = process.env, cli = dockerCli({env})} = {}) {
+async function detectDocker({exec = defaultExec, access = require('node:fs/promises').access, env = process.env, platform = process.platform,
+  cli = dockerCli({env, platform})} = {}) {
   try {
     const os = (await exec(cli, ['version', '--format', '{{.Server.Os}}'], {timeout: 20_000})).trim();
     if (os === 'linux') return {state: 'ready'};
     if (os === 'windows') return {state: 'windows-containers'};
   } catch { /* The CLI may be missing, or the engine stopped. */ }
-  for (const file of dockerDesktopPaths(env)) if (await exists(file, access)) return {state: 'stopped', desktopPath: file};
+  for (const file of dockerDesktopPaths(env, platform)) if (await exists(file, access)) return {state: 'stopped', desktopPath: file};
   // Installed somewhere Bankai does not know: a working CLI means Docker is there and must never be installed again.
   try { await exec(cli, ['--version'], {timeout: 20_000}); return {state: 'stopped', desktopPath: null}; }
   catch { return {state: 'missing'}; }
@@ -122,25 +144,29 @@ async function verifyDockerSignature(exec, file) {
 }
 
 /** Starts Docker Desktop and waits for a Linux engine. Switches a Windows-container engine to Linux. */
-async function startDocker({exec = defaultExec, spawn = defaultSpawn, sleep = defaultSleep, timeoutMs = START_TIMEOUT_MS, detect = detectDocker, env = process.env} = {}) {
-  let status = await detect({exec, env});
+async function startDocker({exec = defaultExec, spawn = defaultSpawn, sleep = defaultSleep, timeoutMs = START_TIMEOUT_MS, detect = detectDocker,
+  env = process.env, platform = process.platform} = {}) {
+  let status = await detect({exec, env, platform});
   if (status.state === 'ready') return status;
   if (status.state === 'missing') throw new Error('Docker Desktop is not installed.');
-  if (status.state === 'stopped') {
+  if (status.state === 'stopped' && platform === 'darwin') {
+    // An .app bundle is a folder: Launch Services starts it. -g keeps Docker from taking focus from Bankai.
+    await exec('/usr/bin/open', ['-g', '-a', status.desktopPath || 'Docker'], {timeout: 60_000}).catch(() => undefined);
+  } else if (status.state === 'stopped') {
     // Docker Desktop 4.37+ can start itself from its CLI; used when the app's location is unknown.
     if (status.desktopPath) spawn(status.desktopPath);
     else await exec(dockerCli({env}), ['desktop', 'start', '--detach'], {timeout: 60_000}).catch(() => undefined);
   }
   if (status.state === 'windows-containers') {
     const fsSync = require('node:fs');
-    const clis = dockerDesktopPaths(env).map(file => path.win32.join(path.win32.dirname(file), 'DockerCli.exe'));
+    const clis = dockerDesktopPaths(env, 'win32').map(file => path.win32.join(path.win32.dirname(file), 'DockerCli.exe'));
     const cli = clis.find(file => fsSync.existsSync(file)) || clis[0];
     await exec(cli, ['-SwitchLinuxEngine'], {timeout: 120_000}).catch(() => undefined);
   }
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await sleep(3000);
-    status = await detect({exec, env});
+    status = await detect({exec, env, platform});
     if (status.state === 'ready') return status;
   }
   throw new Error(status.state === 'windows-containers'
@@ -158,8 +184,11 @@ function defaultSpawn(file) {
  */
 async function ensureDocker({progress = () => {}, platform = process.platform, ...deps} = {}) {
   const detect = deps.detect || detectDocker;
-  let status = await detect(deps);
+  let status = await detect({platform, ...deps});
   if (status.state === 'ready') return {ready: true};
+  if (platform === 'darwin' && status.state === 'missing') {
+    throw new Error(`Docker Desktop is not installed. Download Docker Desktop for Mac from ${MAC_DOCKER_DOWNLOAD}, open it once, then click Connect again.`);
+  }
   if (platform !== 'win32' && status.state === 'missing') throw new Error('Install Docker, start it, then click Connect again.');
   if (status.state === 'missing') {
     progress('Installing Docker Desktop. Windows will ask for permission once; this takes about 5 minutes.');
@@ -167,8 +196,8 @@ async function ensureDocker({progress = () => {}, platform = process.platform, .
     if (rebootRequired) return {ready: false, rebootRequired: true};
   }
   progress('Starting Docker…');
-  await (deps.start || startDocker)(deps);
+  await (deps.start || startDocker)({platform, ...deps});
   return {ready: true};
 }
 
-module.exports = {dockerCli, detectDocker, installDocker, startDocker, ensureDocker, verifyDockerSignature, dockerDesktopPaths, REBOOT_CODES};
+module.exports = {dockerCli, macDockerCliPaths, detectDocker, installDocker, startDocker, ensureDocker, verifyDockerSignature, dockerDesktopPaths, REBOOT_CODES};

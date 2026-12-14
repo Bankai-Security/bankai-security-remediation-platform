@@ -7,12 +7,12 @@ const desktop = 'C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe';
 const noFile = async () => { throw new Error('ENOENT'); };
 
 test('detects a ready Linux engine, Windows containers, a stopped install and a missing one', async () => {
-  assert.equal((await detectDocker({exec: async () => 'linux\n', access: noFile, env, cli: 'docker'})).state, 'ready');
-  assert.equal((await detectDocker({exec: async () => 'windows', access: noFile, env, cli: 'docker'})).state, 'windows-containers');
+  assert.equal((await detectDocker({exec: async () => 'linux\n', access: noFile, env, platform: 'win32', cli: 'docker'})).state, 'ready');
+  assert.equal((await detectDocker({exec: async () => 'windows', access: noFile, env, platform: 'win32', cli: 'docker'})).state, 'windows-containers');
   const down = async () => { throw new Error('cannot connect'); };
-  assert.deepEqual(await detectDocker({exec: down, access: async file => { if (file !== desktop) throw new Error(); }, env, cli: 'docker'}),
+  assert.deepEqual(await detectDocker({exec: down, access: async file => { if (file !== desktop) throw new Error(); }, env, platform: 'win32', cli: 'docker'}),
     {state: 'stopped', desktopPath: desktop});
-  assert.equal((await detectDocker({exec: down, access: noFile, env, cli: 'docker'})).state, 'missing');
+  assert.equal((await detectDocker({exec: down, access: noFile, env, platform: 'win32', cli: 'docker'})).state, 'missing');
 });
 
 test('prefers the installed CLI over PATH, which a fresh install has not updated yet', () => {
@@ -75,7 +75,7 @@ test('without winget, the downloaded installer must be signed by Docker Inc befo
 test('starts a stopped Docker Desktop and waits for the engine', async () => {
   const states = [{state: 'stopped', desktopPath: desktop}, {state: 'stopped', desktopPath: desktop}, {state: 'ready'}];
   const spawned = [];
-  const status = await startDocker({detect: async () => states.shift(), spawn: file => spawned.push(file), sleep: async () => {}, env});
+  const status = await startDocker({detect: async () => states.shift(), spawn: file => spawned.push(file), sleep: async () => {}, env, platform: 'win32'});
   assert.equal(status.state, 'ready');
   assert.deepEqual(spawned, [desktop]);
 });
@@ -83,7 +83,7 @@ test('starts a stopped Docker Desktop and waits for the engine', async () => {
 test('switches a Windows-container engine to Linux', async () => {
   const states = [{state: 'windows-containers'}, {state: 'ready'}];
   const calls = [];
-  await startDocker({detect: async () => states.shift(), exec: async (file, args) => { calls.push([file, ...args]); return ''; }, sleep: async () => {}, env});
+  await startDocker({detect: async () => states.shift(), exec: async (file, args) => { calls.push([file, ...args]); return ''; }, sleep: async () => {}, env, platform: 'win32'});
   assert.ok(calls.some(call => call[0].endsWith('DockerCli.exe') && call[1] === '-SwitchLinuxEngine'));
 });
 
@@ -99,7 +99,7 @@ test('finds a per-user Docker Desktop install and its CLI', async () => {
   const userEnv = {ProgramFiles: 'C:\\Program Files', LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local'};
   const perUser = 'C:\\Users\\a\\AppData\\Local\\Programs\\DockerDesktop\\Docker Desktop.exe';
   const down = async () => { throw new Error('cannot connect'); };
-  assert.deepEqual(await detectDocker({exec: down, access: async file => { if (file !== perUser) throw new Error(); }, env: userEnv, cli: 'docker'}),
+  assert.deepEqual(await detectDocker({exec: down, access: async file => { if (file !== perUser) throw new Error(); }, env: userEnv, platform: 'win32', cli: 'docker'}),
     {state: 'stopped', desktopPath: perUser});
   const cli = 'C:\\Users\\a\\AppData\\Local\\Programs\\DockerDesktop\\resources\\bin\\docker.exe';
   assert.equal(dockerCli({env: userEnv, platform: 'win32', existsSync: file => file === cli}), cli);
@@ -107,7 +107,7 @@ test('finds a per-user Docker Desktop install and its CLI', async () => {
 
 test('a working docker CLI is never treated as missing, even in an unknown location', async () => {
   const exec = async (file, args) => { if (args[0] === 'version') throw new Error('engine stopped'); return 'Docker version 29.6.1'; };
-  assert.deepEqual(await detectDocker({exec, access: noFile, env, cli: 'docker'}), {state: 'stopped', desktopPath: null});
+  assert.deepEqual(await detectDocker({exec, access: noFile, env, platform: 'win32', cli: 'docker'}), {state: 'stopped', desktopPath: null});
 });
 
 test('uses winget from WindowsApps when it is not on PATH', async () => {
@@ -125,6 +125,40 @@ test('uses winget from WindowsApps when it is not on PATH', async () => {
 test('a stopped Docker with an unknown location is started from its CLI', async () => {
   const states = [{state: 'stopped', desktopPath: null}, {state: 'ready'}];
   const calls = [];
-  await startDocker({detect: async () => states.shift(), exec: async (file, args) => { calls.push(args.join(' ')); return ''; }, sleep: async () => {}, env});
+  await startDocker({detect: async () => states.shift(), exec: async (file, args) => { calls.push(args.join(' ')); return ''; }, sleep: async () => {}, env, platform: 'win32'});
   assert.ok(calls.includes('desktop start --detach'));
+});
+
+test('on macOS finds the docker CLI outside the system PATH a Finder-launched app gets', () => {
+  const macEnv = {HOME: '/Users/a'};
+  assert.equal(dockerCli({env: macEnv, platform: 'darwin', existsSync: file => file === '/Users/a/.docker/bin/docker'}), '/Users/a/.docker/bin/docker');
+  assert.equal(dockerCli({env: macEnv, platform: 'darwin', existsSync: file => file === '/opt/homebrew/bin/docker'}), '/opt/homebrew/bin/docker');
+  const bundled = '/Applications/Docker.app/Contents/Resources/bin/docker';
+  assert.equal(dockerCli({env: macEnv, platform: 'darwin', existsSync: file => file === bundled}), bundled);
+  assert.equal(dockerCli({env: macEnv, platform: 'darwin', existsSync: () => false}), 'docker');
+});
+
+test('on macOS a stopped Docker.app is detected and opened in the background', async () => {
+  const down = async () => { throw new Error('cannot connect'); };
+  const perUser = '/Users/a/Applications/Docker.app';
+  assert.deepEqual(await detectDocker({exec: down, access: async file => { if (file !== perUser) throw new Error(); }, env: {HOME: '/Users/a'}, platform: 'darwin', cli: 'docker'}),
+    {state: 'stopped', desktopPath: perUser});
+
+  const states = [{state: 'stopped', desktopPath: '/Applications/Docker.app'}, {state: 'ready'}];
+  const calls = [];
+  await startDocker({detect: async () => states.shift(), exec: async (file, args) => { calls.push([file, ...args]); return ''; },
+    spawn: () => { throw new Error('must not spawn an .app'); }, sleep: async () => {}, platform: 'darwin'});
+  assert.deepEqual(calls, [['/usr/bin/open', '-g', '-a', '/Applications/Docker.app']]);
+});
+
+test('on macOS a missing Docker points to the Mac download instead of installing', async () => {
+  await assert.rejects(ensureDocker({platform: 'darwin', detect: async () => ({state: 'missing'}), install: async () => { throw new Error('must not install'); }}),
+    /Docker Desktop for Mac from https:\/\/www\.docker\.com/);
+});
+
+test('ensureDocker passes the platform on to detection and start', async () => {
+  const seen = [];
+  await ensureDocker({platform: 'darwin', detect: async ({platform}) => { seen.push(platform); return {state: 'stopped'}; },
+    start: async ({platform}) => { seen.push(platform); }});
+  assert.deepEqual(seen, ['darwin', 'darwin']);
 });

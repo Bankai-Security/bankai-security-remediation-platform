@@ -62,7 +62,7 @@ function validateJenkinsUrl(value) {
   return url.toString().replace(/\/$/, '');
 }
 // Every Jenkins action checks first that the saved Jenkins answers (cached for 30 s, shared by concurrent calls).
-// Bankai's own Jenkins is brought back if Docker or the PC restarted; for a user's own Jenkins Bankai says at once that
+// Bankai's own Jenkins is brought back if Docker or the computer restarted; for a user's own Jenkins Bankai says at once that
 // it is unreachable instead of waiting as if it were restarting.
 let jenkinsAvailability = null;
 let managedControllerRefreshed = false;
@@ -76,7 +76,7 @@ const DOCKER_NOT_INSTALLED = async () => { throw new Error('Docker Desktop is no
 // agents and credentials kept in its volume) when an update changed its image or configuration, otherwise just started.
 async function refreshManagedController(saved) {
   const docker = await ensureDocker({ install: DOCKER_NOT_INSTALLED });
-  if (!docker.ready) throw new Error('Restart Windows to finish installing Docker. Bankai Jenkins starts after that.');
+  if (!docker.ready) throw new Error('Restart your computer to finish installing Docker. Bankai Jenkins starts after that.');
   const current = await ensureManagedController(managedControllerOptions(saved));
   managedControllerRefreshed = true;
   if (current.apiToken !== saved.apiToken || current.url !== saved.url) await saveJenkinsCredentials({ ...saved, ...current });
@@ -655,7 +655,10 @@ function quitBankai() {
 }
 function createTray() {
   if (tray) return;
-  tray = new Tray(path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'));
+  // macOS menu-bar icons are black "Template" images that the system tints for light and dark menu bars; Electron picks
+  // trayTemplate@2x.png on Retina screens by itself.
+  const trayIcon = { win32: 'icon.ico', darwin: 'trayTemplate.png' }[process.platform] || 'icon.png';
+  tray = new Tray(path.join(__dirname, 'build', trayIcon));
   tray.setToolTip('Bankai: remediation runs continue in the background');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Bankai', click: showMainWindow },
@@ -1103,7 +1106,7 @@ app.whenReady().then(async () => {
   }
   createMainWindow({ hidden });
   nativeTheme.on('updated', applyTitleBarTheme);
-  // Bring Bankai's own Jenkins back now if Docker or the PC restarted, before the first build needs it.
+  // Bring Bankai's own Jenkins back now if Docker or the computer restarted, before the first build needs it.
   void usableJenkinsCredentials().catch(() => undefined);
   createTray();
   registerLoginItem(app);

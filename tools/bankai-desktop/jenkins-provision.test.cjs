@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {ensureRequiredPlugins, ensureLocalVerificationAgent, ensureLocalCiAgent, REQUIRED_PLUGINS} = require('./jenkins-provision.cjs');
+const {ensureRequiredPlugins, ensureLocalVerificationAgent, ensureLocalCiAgent, imagePlatform, REQUIRED_PLUGINS} = require('./jenkins-provision.cjs');
 
 const local = {url:'http://localhost:8080', username:'admin', apiToken:'t'};
 const crumb = () => Response.json({crumbRequestField:'Jenkins-Crumb', crumb:'c1'});
@@ -221,6 +221,16 @@ test('the CI agent is never provisioned for a remote controller or when capacity
     assert.equal((await ensureLocalCiAgent(creds, fetchJenkins, {docker, buildContext:'/jenkins', ...noWait})).provisioned, false);
     assert.equal(state.posts.length + calls.length, 0);
   }
+});
+
+test('PR images build for this computer by default, or for the CPU BANKAI_IMAGE_PLATFORM names', async () => {
+  for (const [env, expected] of [[{}, 'BANKAI_IMAGE_PLATFORM='], [{BANKAI_IMAGE_PLATFORM: 'linux/amd64'}, 'BANKAI_IMAGE_PLATFORM=linux/amd64']]) {
+    const {fetchJenkins} = agentController({label:'pr-container', node:'bankai-pr-container-local'});
+    const {calls, docker} = fakeDocker();
+    await ensureLocalCiAgent(local, fetchJenkins, {docker, buildContext:'/jenkins', env, ...noWait});
+    assert.ok(calls.find(c => c[0] === 'build').includes(expected));
+  }
+  assert.throws(() => imagePlatform({BANKAI_IMAGE_PLATFORM: 'windows/amd64'}), /linux\/amd64 or linux\/arm64/);
 });
 
 const gitOnPath = /<hudson\.tools\.ToolLocationNodeProperty>.*<type>hudson\.plugins\.git\.GitTool\$DescriptorImpl<\/type><name>Default<\/name><home>git<\/home>/s;

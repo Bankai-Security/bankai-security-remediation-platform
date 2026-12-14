@@ -25,7 +25,12 @@ else:
     source_repository = change.group(1) + "/" + change.group(2)
     repository = policy["registry"].rstrip("/") + "/" + source_repository.lower()
 ref = repository + ":build-" + run_id
-subprocess.run(["buildah", "bud", "--format", "oci", "--build-arg", "BANKAI_COMMIT_SHA=" + sha,
+# An agent may build for another CPU than its own (an Apple Silicon Mac building for Intel/AMD servers).
+platform = policy.get("platform", "")
+if platform and not re.fullmatch("linux/(amd64|arm64)", platform):
+    raise SystemExit("CI artifact policy has an unsupported platform")
+subprocess.run(["buildah", "bud", "--format", "oci", *(["--platform", platform] if platform else []),
+                "--build-arg", "BANKAI_COMMIT_SHA=" + sha,
                 "--label", "org.opencontainers.image.revision=" + sha, "-t", ref, "."], check=True)
 Path("artifacts").mkdir(exist_ok=True)
 subprocess.run(["buildah", "push", "--digestfile", "artifacts/image.digest", ref, "docker://" + ref], check=True)

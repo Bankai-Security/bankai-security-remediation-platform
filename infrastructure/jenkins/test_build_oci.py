@@ -64,6 +64,17 @@ class BuildOciTest(unittest.TestCase):
         self.assertEqual(artifact["repository"], "o/r")
         self.assertEqual(artifact["artifact"]["uri"], "reg.example/o/r@" + DIGEST)
 
+    def test_builds_for_the_policy_platform_only_when_one_is_set(self):
+        calls, _ = run_build({"registry": "r:5000", "platform": "linux/amd64"}, CHANGE_URL="https://github.com/o/a/pull/7")
+        bud = next(c for c in calls if c[:2] == ["buildah", "bud"])
+        self.assertEqual(bud[bud.index("--platform") + 1], "linux/amd64")
+        calls, _ = run_build({"registry": "r:5000"}, CHANGE_URL="https://github.com/o/a/pull/7")
+        self.assertNotIn("--platform", next(c for c in calls if c[:2] == ["buildah", "bud"]))
+
+    def test_rejects_an_unsupported_platform(self):
+        with self.assertRaises(SystemExit):
+            run_build({"registry": "r:5000", "platform": "linux/amd64 --squash"}, CHANGE_URL="https://github.com/o/a/pull/7")
+
 
 if __name__ == "__main__":
     unittest.main()

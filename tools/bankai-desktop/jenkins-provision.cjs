@@ -181,11 +181,22 @@ function ensureLocalVerificationAgent(credentials, fetchJenkins, {docker, buildC
 }
 
 /**
+ * The CPU PR images are built for. Empty (the default) builds for this computer, which the local kind verification
+ * runs natively. Set BANKAI_IMAGE_PLATFORM=linux/amd64 when an Apple Silicon Mac builds images for Intel/AMD servers;
+ * Docker Desktop emulates the other CPU during the build.
+ */
+function imagePlatform(env = process.env) {
+  const value = String(env.BANKAI_IMAGE_PLATFORM || '').trim();
+  if (value && !/^linux\/(amd64|arm64)$/.test(value)) throw new Error('BANKAI_IMAGE_PLATFORM must be linux/amd64 or linux/arm64.');
+  return value;
+}
+
+/**
  * The pr-container CI agent, plus a registry it pushes PR images to. It runs untrusted pull-request code, so it gets
  * no Docker socket, no added capabilities and no host ports. Rootless buildah needs user namespaces, which Docker's
  * default seccomp profile blocks; that is the only relaxation.
  */
-async function ensureLocalCiAgent(credentials, fetchJenkins, {docker, buildContext, sleep = defaultSleep, attempts = 40}) {
+async function ensureLocalCiAgent(credentials, fetchJenkins, {docker, buildContext, sleep = defaultSleep, attempts = 40, env = process.env}) {
   const result = await provisionLocalAgent(credentials, fetchJenkins, {docker, sleep, attempts, label:'pr-container', node:CI_NODE,
     description:'Bankai pull-request CI agent (Docker on this computer)', container:CI_CONTAINER, purpose:'CI agent',
     remoteHint:'Add a pr-container agent there (infrastructure/jenkins/ci-agent).',
@@ -198,9 +209,10 @@ async function ensureLocalCiAgent(credentials, fetchJenkins, {docker, buildConte
       await docker(['network', 'connect', CI_NETWORK, AGENT_CONTAINER]).catch(() => {});
     },
     build:['-f', require('node:path').join(buildContext, 'ci-agent', 'Dockerfile'), '--build-arg', 'BANKAI_IMAGE_REGISTRY=' + LOCAL_REGISTRY,
-      '--build-arg', 'BANKAI_INSECURE_REGISTRY=' + LOCAL_REGISTRY, '-t', CI_IMAGE, buildContext],
+      '--build-arg', 'BANKAI_INSECURE_REGISTRY=' + LOCAL_REGISTRY, '--build-arg', 'BANKAI_IMAGE_PLATFORM=' + imagePlatform(env),
+      '-t', CI_IMAGE, buildContext],
     runOptions:['--security-opt', 'seccomp=unconfined']});
   return result;
 }
 
-module.exports = {ensureRequiredPlugins, ensureLocalVerificationAgent, ensureLocalCiAgent, ensureRootUrl, REQUIRED_PLUGINS, AGENT_NODE, AGENT_CONTAINER};
+module.exports = {ensureRequiredPlugins, ensureLocalVerificationAgent, ensureLocalCiAgent, imagePlatform, ensureRootUrl, REQUIRED_PLUGINS, AGENT_NODE, AGENT_CONTAINER};
