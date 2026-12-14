@@ -28,6 +28,7 @@
 
 - [Overview](#overview)
 - [Core Capabilities](#core-capabilities)
+- [Bankai Desktop](#bankai-desktop)
 - [Architecture](#architecture)
 - [Technology Stack](#technology-stack)
 - [Repository Structure](#repository-structure)
@@ -57,6 +58,33 @@ policy, and role-based team membership.
 ```
 Scan / Report  →  Findings  →  Triage  →  Tickets  →  Jira sync  →  Fix branch + PR  →  Manual review + merge
 ```
+
+---
+
+## Bankai Desktop
+
+Bankai Desktop is the Bankai app for **Windows and Mac**. It signs in with the same account
+as the web app and runs remediation pull requests through Jenkins on your own computer, so
+Jenkins never has to be exposed to the internet.
+
+| Platform | Download | Requires |
+|---|---|---|
+| Windows | [`Bankai-Setup.exe`](https://github.com/Bankai-Security/bankai-security-remediation-platform/releases/latest/download/Bankai-Setup.exe) | Windows 10 or 11, 64-bit |
+| Mac (beta) | [`Bankai-mac.dmg`](https://github.com/Bankai-Security/bankai-security-remediation-platform/releases/latest/download/Bankai-mac.dmg) | macOS 11 or later, Apple Silicon or Intel |
+
+- **Jenkins without setup:** with no Jenkins of your own, Bankai runs one in Docker Desktop
+  (installed for you on Windows; install it first on a Mac). The Jenkins page shows that
+  Jenkins's address, username and password, so you can also open it in any browser.
+- **Updates:** both versions update themselves in the background and install when Bankai is
+  idle in the tray or menu bar. **Check for Updates…** updates right away.
+- **Before you install:** neither build is code-signed yet. On Windows choose **More info ›
+  Run anyway** in SmartScreen; on a Mac open Bankai once, then **System Settings › Privacy &
+  Security › Open Anyway**.
+
+Every version bump in `tools/bankai-desktop/package.json` pushed to `main` publishes a
+GitHub release with both builds, with notes from `tools/bankai-desktop/release-notes/`.
+Building, packaging and Apple signing are covered in
+[`tools/bankai-desktop/README.md`](tools/bankai-desktop/README.md).
 
 ---
 
@@ -231,12 +259,16 @@ flowchart LR
 ├── supabase/
 │   └── migrations/               Ordered SQL migrations (schema + RLS policies)
 │
+├── tools/bankai-desktop/        Bankai Desktop (Electron) for Windows and Mac, with release notes
+├── infrastructure/jenkins/      Images for the Jenkins controller and build agents Desktop runs
+│
 ├── deploy/
 │   ├── Dockerfile                 Multi-stage build → static bundle served by nginx
 │   └── nginx.conf                 SPA routing + reverse proxy of /api to the backend
 │
 ├── docker-compose.yml             Local, production-like run (frontend :8080, backend behind it)
-├── .github/workflows/deploy.yml   CI: frontend build, backend typecheck + build
+├── .github/workflows/deploy.yml   CI: frontend build, backend typecheck + build, Desktop releases
+├── .github/workflows/desktop-macos.yml  Mac build of Bankai Desktop (also called by deploy.yml)
 └── .env.example                   Frontend env template
 ```
 
@@ -479,8 +511,9 @@ alongside the API server — it is not started automatically by `npm start`.
 
 Actively developed. Implemented: authentication (including SSO and forgot/reset password),
 project and team management, CSV and Bankai-owned repository scanning, finding triage with
-SLA tracking, Jira ticket sync, AI-generated remediation branches and pull requests, and
-manual review and merge tracking.
+SLA tracking, Jira ticket sync, AI-generated remediation branches and pull requests,
+manual review and merge tracking, and Bankai Desktop for Windows and Mac (beta) with local
+Jenkins builds and automatic updates.
 
 Known limitation: Arcjet's local fingerprint generator (`@arcjet/node@1.9.1`) currently
 prevents rate-limiting `/login` by submitted email in addition to IP — see

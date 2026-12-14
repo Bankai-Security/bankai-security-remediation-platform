@@ -1,5 +1,7 @@
 # Bankai Desktop shell
 
+Bankai Desktop ships for **Windows** (NSIS installer, x64) and **Mac** (universal DMG for Apple Silicon and Intel, macOS 11 or later; beta, not yet notarized). Both are published to the same `bankai-desktop-v<version>` GitHub release and update themselves: Windows through electron-updater, the Mac through `mac-self-updater.cjs` until it is Developer ID signed. A Linux AppImage can be packaged locally but is not published.
+
 This Electron shell hosts the existing Bankai web application and provides a separate, isolated browser window for a user's Jenkins site. It does not bundle or replace the Bankai backend. By default it loads the active Railway staging frontend at `https://bankai-frontend-staging.up.railway.app`. The frontend proxies `/api` to the Railway backend, so sign-in and OAuth use the same origins and configured callback routes as the web app.
 
 ## Development
