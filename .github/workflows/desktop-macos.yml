@@ -8,7 +8,7 @@ on:
         type: boolean
         default: true
       publish:
-        description: Add the signed Mac build to this version's Bankai Desktop release (needs signed)
+        description: Add the Mac build to this version's Bankai Desktop release (unsigned publishes only the DMG, as a beta)
         type: boolean
         default: false
   push:
@@ -16,7 +16,7 @@ on:
     paths: ['.github/workflows/desktop-macos.yml']
 
 permissions:
-  # write only so a signed, published run can add the Mac files to the GitHub release.
+  # write only so a published run can add the Mac files to the GitHub release.
   contents: write
 
 jobs:
@@ -87,23 +87,29 @@ jobs:
       - name: Publish the Mac build to the Bankai Desktop release
         # Installed Mac copies update from latest-mac.yml and the zip; the DMG is for new installs. The release itself
         # is created by the Windows job in deploy.yml when the version changes, so this only adds the Mac files.
-        if: inputs.signed && inputs.publish
+        # macOS installs only signed updates, so an unsigned (beta) run publishes the DMG alone: no update files.
+        if: inputs.publish
         working-directory: tools/bankai-desktop
         env:
           GH_TOKEN: ${{ github.token }}
+          SIGNED: ${{ inputs.signed }}
         run: |
           version=$(node -p "require('./package.json').version")
           tag="bankai-desktop-v$version"
           out=../../release/bankai-desktop
           dmg="$out/Bankai-$version-mac-universal.dmg"
           zip="$out/Bankai-$version-mac-universal.zip"
-          test -f "$dmg" && test -f "$zip" && test -f "$out/latest-mac.yml"
+          test -f "$dmg"
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null || { echo "Release $tag does not exist yet. Let deploy.yml publish it, then run this again." >&2; exit 1; }
           # A fixed name too, so a download link can use releases/latest/download/Bankai-mac.dmg.
           cp "$dmg" "$out/Bankai-mac.dmg"
-          files=("$dmg" "$zip" "$out/latest-mac.yml" "$out/Bankai-mac.dmg")
-          # The blockmap lets updates download only changed blocks; without it they download the whole zip.
-          [ -f "$zip.blockmap" ] && files+=("$zip.blockmap")
+          files=("$dmg" "$out/Bankai-mac.dmg")
+          if [ "$SIGNED" = "true" ]; then
+            test -f "$zip" && test -f "$out/latest-mac.yml"
+            files+=("$zip" "$out/latest-mac.yml")
+            # The blockmap lets updates download only changed blocks; without it they download the whole zip.
+            [ -f "$zip.blockmap" ] && files+=("$zip.blockmap")
+          fi
           gh release upload "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
       - uses: actions/upload-artifact@v4
         with:
