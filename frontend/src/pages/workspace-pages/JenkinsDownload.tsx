@@ -7,6 +7,7 @@ import JenkinsDeploymentSetup from '../../components/JenkinsDeploymentSetup';
 import { canEdit } from '../../lib/roles';
 import { SETUP_STEPS, enableDefaultDeploymentVerification, openSetupPullRequestIfNeeded, setupStepState, type SetupStepId } from '../../lib/jenkins-auto-setup';
 import { desktopDeepLink, desktopDownloadHref, MAC_BETA_NOTE, visitorDesktopPlatform } from '../../lib/desktop-download';
+import { JENKINS_INSTALL_URL, setupBlocker, type SetupBlocker } from '../../lib/setup-blockers';
 
 type JenkinsJob = { name: string; url: string; color: string; supportsPullRequests?: boolean; isMultibranch?: boolean; directPullRequest?: boolean };
 type JenkinsConnection = { connected: boolean; url?: string; username?: string; managed?: boolean };
@@ -373,6 +374,11 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
     finally { setBusy(false); }
   };
   // One button: Bankai Desktop makes Docker ready, then uses its own Jenkins or signs in to the one on this computer.
+  // Install pages open in the person's own browser.
+  const openInstallPage = async (link: string) => {
+    try { await (api?.openExternal ? api.openExternal(link) : Promise.resolve(void window.open(link, '_blank', 'noopener'))); }
+    catch { setError(`Open ${link} in your browser.`); }
+  };
   const connectAutomatically = async (address?: string) => {
     if (!api) return;
     if (!api.prepareJenkinsAutoConnect || !api.finishJenkinsAutoConnect) { setError('Update Bankai Desktop to connect Jenkins with one click.'); return; }
@@ -544,6 +550,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
                   <label htmlFor="jenkins-url">Jenkins address</label>
                   <input id="jenkins-url" type="url" autoComplete="url" placeholder="https://jenkins.example.com" value={url} onChange={(event) => setUrl(event.target.value)} />
                   {advanced === 'address' && <p className="jk-hint">Bankai opens this Jenkins' sign-in page and creates its own access token. <button className="jenkins-text-button" type="button" onClick={() => setAdvanced('token')}>Use an API token instead</button></p>}
+                  {advanced === 'address' && <p className="jk-hint">No Jenkins yet? Leave the address empty and Bankai runs its own in Docker, or <button className="jenkins-text-button" type="button" onClick={() => void openInstallPage(JENKINS_INSTALL_URL)}>install Jenkins</button>.</p>}
                 </div>}
                 {advanced === 'token' && <form className="jk-connect-form" onSubmit={(event) => void connect(event)}>
                   <div className="jk-field">
@@ -586,7 +593,12 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
                 <span>Private repository? Bankai needs checkout access once.</span>
                 <a href={readiness.checkoutAppUrl} target="_blank" rel="noreferrer">{readiness.appConfigured ? `Grant access to ${readiness.repo} ↗` : 'GitHub App not configured by the Bankai operator'}</a>
               </p>}
-              {error && <p className="jenkins-browser-error jk-callout-error" role="alert"><LinkedText text={error} /></p>}
+              {error && (() => {
+                const blocker = setupBlocker(error, api?.platform);
+                return blocker
+                  ? <SetupBlockerPanel blocker={blocker} onOpen={(link) => void openInstallPage(link)} />
+                  : <p className="jenkins-browser-error jk-callout-error" role="alert"><LinkedText text={error} /></p>;
+              })()}
               {message && <p className="jenkins-browser-status" role="status">{message}</p>}
             </div>
           </section>
@@ -648,6 +660,20 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
 function errorMessage(error: unknown) {
   if (!(error instanceof Error)) return 'Something went wrong. Check the connection and try again.';
   return error.message.replace(/^Error invoking remote method '[^']*':\s*(?:[A-Za-z]*Error:\s*)?/, '');
+}
+
+/** What to do about a Docker or Jenkins problem during Connect Jenkins: why, and a button to its install page. */
+function SetupBlockerPanel({ blocker, onOpen }: { blocker: SetupBlocker; onOpen: (url: string) => void }) {
+  return <div className={`jk-blocker jk-blocker--${blocker.kind}`} role="alert">
+    <strong className="jk-blocker-title">{blocker.title}</strong>
+    <p>{blocker.body}</p>
+    {blocker.link && <div className="jk-blocker-actions">
+      <button className="jk-button jk-button--primary" type="button" onClick={() => onOpen(blocker.link!.url)}>
+        {blocker.link.label}
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3h7v7M13 3 4 12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </button>
+    </div>}
+  </div>;
 }
 
 /** Text with its https:// addresses as links, so a "download it from …" error can be followed with one click. */
