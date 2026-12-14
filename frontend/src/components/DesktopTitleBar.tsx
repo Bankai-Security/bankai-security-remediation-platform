@@ -13,7 +13,7 @@ import './DesktopTitleBar.css';
 // Bankai Desktop's Windows title bar: the Bankai mark, the File / Edit / View / Go / Help menus, and a drag area.
 // The native minimize / maximize / close buttons are drawn by Windows in the reserved space on the right.
 
-const REPOSITORY_URL = 'https://github.com/anubhavgpta/bankai-security-remediation-platform';
+const REPOSITORY_URL = 'https://github.com/Bankai-Security/bankai-security-remediation-platform';
 
 const PROJECT_PAGES = [
   { path: 'workflow', label: 'Remediation Workflow' },

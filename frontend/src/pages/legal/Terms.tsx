@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import LegalLayout from './LegalLayout';
 
-const REPO_URL = 'https://github.com/anubhavgpta/bankai-security-remediation-platform';
+const REPO_URL = 'https://github.com/Bankai-Security/bankai-security-remediation-platform';
 
 export default function Terms() {
   return (

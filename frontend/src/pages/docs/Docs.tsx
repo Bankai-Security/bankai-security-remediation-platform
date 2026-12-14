@@ -8,7 +8,7 @@ import LandingFooter from '../landing/LandingFooter';
 import '../landing/Landing.css';
 import './Docs.css';
 
-const REPO = 'https://github.com/anubhavgpta/bankai-security-remediation-platform';
+const REPO = 'https://github.com/Bankai-Security/bankai-security-remediation-platform';
 
 interface TocGroup {
   label: string;

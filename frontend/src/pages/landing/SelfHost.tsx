@@ -49,7 +49,7 @@ export default function SelfHost() {
         </div>
         <motion.span whileTap={reduceMotion ? undefined : tapScale} className="ldg-inline-block">
           <a
-            href="https://github.com/anubhavgpta/bankai-security-remediation-platform"
+            href="https://github.com/Bankai-Security/bankai-security-remediation-platform"
             target="_blank"
             rel="noreferrer"
             className="ldg-btn-secondary ldg-btn-github"

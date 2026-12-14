@@ -39,21 +39,21 @@ export default function LandingFooter() {
         <nav className="ldg-footer-col" aria-label="Open source">
           <h3 className="ldg-footer-head">Open source</h3>
           <a
-            href="https://github.com/anubhavgpta/bankai-security-remediation-platform"
+            href="https://github.com/Bankai-Security/bankai-security-remediation-platform"
             target="_blank"
             rel="noreferrer"
           >
             GitHub
           </a>
           <a
-            href="https://github.com/anubhavgpta/bankai-security-remediation-platform/blob/main/README.md"
+            href="https://github.com/Bankai-Security/bankai-security-remediation-platform/blob/main/README.md"
             target="_blank"
             rel="noreferrer"
           >
             README
           </a>
           <a
-            href="https://github.com/anubhavgpta/bankai-security-remediation-platform/blob/main/LICENSE"
+            href="https://github.com/Bankai-Security/bankai-security-remediation-platform/blob/main/LICENSE"
             target="_blank"
             rel="noreferrer"
           >
