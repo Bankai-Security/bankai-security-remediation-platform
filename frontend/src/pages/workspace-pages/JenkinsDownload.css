@@ -265,6 +265,20 @@
 .jk-check--todo .jk-check-mark { border-color: var(--color-warning); }
 .jk-check--waiting .jk-check-mark { border-color: var(--color-blue); border-style: dashed; }
 .jk-check--optional .jk-check-mark { border-style: dashed; }
+.jk-check--failed .jk-check-mark { border-color: var(--color-error); background: var(--color-error); }
+.jk-check--failed .jk-check-mark::after { content: '!'; position: absolute; inset: 0; display: grid; place-items: center; color: var(--color-surface); font-size: 11px; font-weight: 800; line-height: 1; }
+.jk-check--failed span:not(.jk-check-mark) { color: var(--color-error); }
+
+/* Connect Jenkins: the progress list, the button row and the error each get their own room. */
+.jk-connect-auto { display: flex; flex-direction: column; gap: 22px; }
+.jk-setup-steps .jk-check { padding-bottom: 20px; }
+.jk-setup-steps .jk-check:last-child { padding-bottom: 0; }
+.jk-setup-steps .jk-check:not(:last-child)::before { top: 22px; bottom: 4px; }
+.jk-setup-steps .jk-check strong { font-size: 13px; }
+.jk-setup-steps .jk-check div { gap: 4px; }
+.jk-callout-error { margin-top: 6px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--color-error) 35%, transparent); border-radius: 10px;
+  background: color-mix(in srgb, var(--color-error) 8%, transparent); font-size: 12.5px; line-height: 1.6; }
+.jk-callout-error a { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
 .jk-check div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .jk-check strong { color: var(--color-text); font-size: 12.5px; font-weight: 600; }
 .jk-check span:not(.jk-check-mark) { color: var(--color-text-muted); font-size: 11.5px; }

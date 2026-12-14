@@ -134,6 +134,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
   const [apiToken, setApiToken] = useState('');
   const [setupStep, setSetupStep] = useState<SetupStepId | null>(null);
   const [setupMessage, setSetupMessage] = useState<string | null>(null);
+  const [setupFailed, setSetupFailed] = useState(false);
   const [advanced, setAdvanced] = useState<'closed' | 'address' | 'token'>('closed');
   const resumedConnect = useRef(false);
   const [jobs, setJobs] = useState<JenkinsJob[]>([]);
@@ -376,7 +377,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
     if (!api) return;
     if (!api.prepareJenkinsAutoConnect || !api.finishJenkinsAutoConnect) { setError('Update Bankai Desktop to connect Jenkins with one click.'); return; }
     setChoice('enabled');
-    setBusy(true); setError(null); setMessage(null); setSetupStep('docker'); setSetupMessage(null);
+    setBusy(true); setError(null); setMessage(null); setSetupStep('docker'); setSetupMessage(null); setSetupFailed(false);
     const unsubscribe = api.onJenkinsSetupProgress?.((progress) => { setSetupStep(progress.step); setSetupMessage(progress.message); });
     try {
       const repo = await requireRepository();
@@ -391,6 +392,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
       setAdvanced('closed');
     } catch (reason) {
       setError(errorMessage(reason));
+      setSetupFailed(true);
       void reportJenkinsSetupFailure(projectId, errorMessage(reason)).catch(() => undefined);
     } finally { unsubscribe?.(); setBusy(false); }
   };
@@ -529,8 +531,9 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
               {!connection.connected ? <div className="jk-connect-auto">
                 {setupStep ? <ol className="jk-checklist jk-setup-steps" aria-label="Connection progress">
                   {SETUP_STEPS.map((step) => {
-                    const state = setupStepState(step.id, setupStep);
-                    return <li key={step.id} className={`jk-check jk-check--${state}`}><span className="jk-check-mark" aria-hidden="true" /><div><strong>{step.label}</strong>{state === 'waiting' && setupMessage && <span>{setupMessage}</span>}</div></li>;
+                    // The step that was running when setup stopped shows as failed; the error below says why.
+                    const state = setupStepState(step.id, setupStep) === 'waiting' && setupFailed ? 'failed' : setupStepState(step.id, setupStep);
+                    return <li key={step.id} className={`jk-check jk-check--${state}`}><span className="jk-check-mark" aria-hidden="true" /><div><strong>{step.label}</strong>{state === 'waiting' && setupMessage && <span>{setupMessage}</span>}{state === 'failed' && <span>Needs attention</span>}</div></li>;
                   })}
                 </ol> : <p className="jk-hint">Bankai installs and starts Docker if needed, then runs its own Jenkins on this computer, or signs in to the Jenkins you already run here with its usual login. No API tokens to copy.</p>}
                 <div className="jk-form-foot">
@@ -583,7 +586,7 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
                 <span>Private repository? Bankai needs checkout access once.</span>
                 <a href={readiness.checkoutAppUrl} target="_blank" rel="noreferrer">{readiness.appConfigured ? `Grant access to ${readiness.repo} ↗` : 'GitHub App not configured by the Bankai operator'}</a>
               </p>}
-              {error && <p className="jenkins-browser-error" role="alert">{error}</p>}
+              {error && <p className="jenkins-browser-error jk-callout-error" role="alert"><LinkedText text={error} /></p>}
               {message && <p className="jenkins-browser-status" role="status">{message}</p>}
             </div>
           </section>
@@ -641,7 +644,18 @@ function DesktopJenkinsOptions({ projectId, canManage }: { projectId: string; ca
   );
 }
 
-function errorMessage(error: unknown) { return error instanceof Error ? error.message : 'Something went wrong. Check the connection and try again.'; }
+// Desktop errors arrive as "Error invoking remote method 'bankai:…': Error: <message>"; people only need the message.
+function errorMessage(error: unknown) {
+  if (!(error instanceof Error)) return 'Something went wrong. Check the connection and try again.';
+  return error.message.replace(/^Error invoking remote method '[^']*':\s*(?:[A-Za-z]*Error:\s*)?/, '');
+}
+
+/** Text with its https:// addresses as links, so a "download it from …" error can be followed with one click. */
+function LinkedText({ text }: { text: string }) {
+  return <>{text.split(/(https:\/\/[^\s,]+[^\s,.)])/g).map((part, index) => index % 2
+    ? <a key={index} href={part} target="_blank" rel="noreferrer">{part}</a>
+    : part)}</>;
+}
 
 async function authorizeRepositoryWithApproval(
   api: NonNullable<Window['bankaiDesktop']>,
