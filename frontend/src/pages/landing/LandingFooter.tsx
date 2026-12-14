@@ -14,12 +14,13 @@ export default function LandingFooter() {
 
         <nav className="ldg-footer-col" aria-label="Product">
           <h3 className="ldg-footer-head">Product</h3>
-          <a href="#pipeline">Pipeline</a>
-          <a href="#kido">Kido</a>
-          <a href="#features">Features</a>
-          <a href="#desktop">Bankai Desktop</a>
-          <a href="#security">Security</a>
-          <a href="#faq">FAQ</a>
+          <Link to="/docs">Documentation</Link>
+          <a href="/#pipeline">Pipeline</a>
+          <a href="/#kido">Kido</a>
+          <a href="/#features">Features</a>
+          <a href="/#desktop">Bankai Desktop</a>
+          <a href="/#security">Security</a>
+          <a href="/#faq">FAQ</a>
         </nav>
 
         <nav className="ldg-footer-col" aria-label="Account">
@@ -49,7 +50,7 @@ export default function LandingFooter() {
             target="_blank"
             rel="noreferrer"
           >
-            Documentation
+            README
           </a>
           <a
             href="https://github.com/anubhavgpta/bankai-security-remediation-platform/blob/main/LICENSE"

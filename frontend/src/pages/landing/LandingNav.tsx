@@ -30,6 +30,9 @@ export default function LandingNav() {
         </a>
 
         <div className="ldg-nav-actions">
+          <Link to="/docs" className="ldg-nav-login ldg-nav-download">
+            Docs
+          </Link>
           <a href="#desktop" className="ldg-nav-login ldg-nav-download">
             Download
           </a>

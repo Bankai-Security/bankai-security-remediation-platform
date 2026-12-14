@@ -13,6 +13,7 @@ import DesktopAuthCallback from './pages/DesktopAuthCallback';
 const Landing = lazy(() => import('./pages/landing/Landing'));
 const Terms = lazy(() => import('./pages/legal/Terms'));
 const Privacy = lazy(() => import('./pages/legal/Privacy'));
+const Docs = lazy(() => import('./pages/docs/Docs'));
 
 function AppStart() {
   const { user, loading } = useCurrentUser();
@@ -74,6 +75,14 @@ export default function App() {
         element={
           <Suspense fallback={<div style={{ minHeight: 'calc(100vh - var(--bankai-titlebar-h, 0px))', background: 'var(--color-bg)' }} />}>
             <Privacy />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/docs"
+        element={
+          <Suspense fallback={<div style={{ minHeight: 'calc(100vh - var(--bankai-titlebar-h, 0px))', background: 'var(--color-bg)' }} />}>
+            <Docs />
           </Suspense>
         }
       />
