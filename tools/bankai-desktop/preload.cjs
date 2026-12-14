@@ -52,6 +52,15 @@ contextBridge.exposeInMainWorld('bankaiDesktop', Object.freeze({
       return () => ipcRenderer.removeListener('bankai:window-state', listener);
     },
   }),
+  // The macOS menu bar (mac-menu.cjs): the page carries out its in-app commands and reports what is open.
+  menu: Object.freeze({
+    onCommand: (callback) => {
+      const listener = (_event, command) => callback(command);
+      ipcRenderer.on('bankai:menu-command', listener);
+      return () => ipcRenderer.removeListener('bankai:menu-command', listener);
+    },
+    setContext: (context) => ipcRenderer.invoke('bankai:menu-context', context),
+  }),
   deviceId: ipcRenderer.sendSync('bankai:device-id'),
   platform: process.platform,
 }));

@@ -10,7 +10,8 @@ const {startsInBackground, registerLoginItem, createActivityTracker, wireUpdateI
 const { ensureManagedRepository, bankaiCredentialsPluginSource } = require('./jenkins-managed.cjs');
 const { getJenkinsBuildCommit, findMatchingBuild } = require('./jenkins-revision.cjs');
 const { prepareJob } = require('./jenkins-direct.cjs');
-const { app, BrowserWindow, WebContentsView, Menu, Tray, shell, ipcMain, safeStorage, powerSaveBlocker, nativeTheme } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, Tray, shell, ipcMain, safeStorage, powerSaveBlocker, nativeTheme, dialog } = require('electron');
+const { macMenuTemplate, menuContext, updateCheckMessage } = require('./mac-menu.cjs');
 const { usesCustomTitleBar, titleBarOverlay, windowBackground, nextZoomFactor, isWindowCommand, titleBarIsDark } = require('./window-chrome.cjs');
 const path = require('node:path');
 const fs = require('node:fs/promises');
@@ -865,6 +866,9 @@ ipcMain.handle('bankai:window-command', (event, command) => {
 let updateCheck = null;
 ipcMain.handle('bankai:check-for-updates', async (event) => {
   assertBankaiSender(event);
+  return checkForUpdatesNow();
+});
+async function checkForUpdatesNow() {
   const current = app.getVersion();
   if (!app.isPackaged) return { status: 'unavailable', current, message: 'Updates are checked only in installed builds.' };
   updateCheck ??= require('electron-updater').autoUpdater.checkForUpdates()
@@ -879,6 +883,35 @@ ipcMain.handle('bankai:check-for-updates', async (event) => {
   } catch (error) {
     return { status: 'error', current, message: error?.message || 'The update check failed.' };
   }
+}
+// macOS: Bankai's own menu bar (mac-menu.cjs) instead of Electron's default one. Commands that move inside the app
+// go to the page; the page reports whether someone is signed in and which project page is open, so the menu can
+// enable and check the right items.
+function installMacMenu(context) {
+  if (process.platform !== 'darwin') return;
+  const pageCommand = (command) => {
+    showMainWindow();
+    mainWindow?.webContents.send('bankai:menu-command', command);
+  };
+  const history = () => mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.navigationHistory : null;
+  Menu.setApplicationMenu(Menu.buildFromTemplate(macMenuTemplate({ appName: app.name, context, actions: {
+    send: pageCommand,
+    zoom: (direction) => setZoom(direction),
+    reload: () => mainWindow?.webContents.reload(),
+    back: () => { if (history()?.canGoBack()) history().goBack(); },
+    forward: () => { if (history()?.canGoForward()) history().goForward(); },
+    openExternal: (url) => void shell.openExternal(url),
+    checkForUpdates: async () => {
+      const { message, detail } = updateCheckMessage(await checkForUpdatesNow());
+      const options = { type: 'info', message, detail, buttons: ['OK'] };
+      await (mainWindow && mainWindow.isVisible() ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options));
+    },
+  } })));
+}
+ipcMain.handle('bankai:menu-context', (event, context) => {
+  assertBankaiSender(event);
+  installMacMenu(menuContext(context));
+  return true;
 });
 ipcMain.handle('bankai:open-external', (event, value) => {
   assertBankaiSender(event);
@@ -1103,6 +1136,10 @@ app.whenReady().then(async () => {
     startupProject = resume.projectId;
     startupResumeConnect = true;
     hidden = false;
+  }
+  if (process.platform === 'darwin') {
+    app.setAboutPanelOptions({ applicationName: 'Bankai', copyright: `© ${new Date().getFullYear()} Bankai Security` });
+    installMacMenu(menuContext(null));
   }
   createMainWindow({ hidden });
   nativeTheme.on('updated', applyTitleBarTheme);

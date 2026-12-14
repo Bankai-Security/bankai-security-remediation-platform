@@ -82,6 +82,7 @@
       "jenkins-revision.cjs",
       "preload.cjs",
       "window-chrome.cjs",
+      "mac-menu.cjs",
       "package.json",
       "build/**/*"
     ],

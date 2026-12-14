@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import BrandLoadingScreen from './components/BrandLoadingScreen';
 import DesktopTitleBar from './components/DesktopTitleBar';
+import DesktopMenuBridge from './components/DesktopMenuBridge';
 import { useCurrentUser } from './lib/auth-context';
 import './app-mode.css';
 import AccountSettings from './pages/AccountSettings';
@@ -56,6 +57,7 @@ export default function App() {
   return (
     <>
     <DesktopTitleBar />
+    <DesktopMenuBridge />
     <Routes>
       <Route path="/" element={<AppStart />} />
       <Route path="/auth/desktop-callback" element={<DesktopAuthCallback />} />
