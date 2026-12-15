@@ -24,6 +24,7 @@ import {
   decideKidoOutcome,
   kidoCommitMessage,
   kidoPullRequestSection,
+  kidoLowConfidence,
   kidoReviewNote,
   openKidoSetupPullRequest,
 } from "../lib/kido-remediation.js";
@@ -85,7 +86,7 @@ async function remediateWithKido(input: {
   baseSha: string;
   tree: GitTreeEntry[];
   branch: string;
-}): Promise<{ files: TreeContentEntry[]; outcome: KidoRunOutcome; lowConfidence: boolean; reviewNote: string | null; section: string } | null> {
+}): Promise<{ files: TreeContentEntry[]; outcome: KidoRunOutcome; setupUrl: string | null; setupNote: string | null } | null> {
   const { ticket, finding, github } = input;
   let outcome: KidoRunOutcome;
   try {
@@ -141,9 +142,8 @@ async function remediateWithKido(input: {
   return {
     files: checked.files,
     outcome,
-    lowConfidence: decision.lowConfidence,
-    reviewNote: kidoReviewNote(outcome.result),
-    section: kidoPullRequestSection(outcome, setupUrl) + (setupNote ? `\n\n> ${setupNote}` : ""),
+    setupUrl,
+    setupNote,
   };
 }
 
@@ -488,6 +488,7 @@ export async function processFixPrJob(job: Job<FixPrJobData>): Promise<void> {
     let engine: RemediationEngine = env.AI_PROVIDER === "openrouter" ? "Bankai DeepSeek" : "Bankai Gemini";
     let kidoSection: string | null = null;
     let lockfileNote: string | null = null;
+    let kidoRun: { outcome: KidoRunOutcome; setupUrl: string | null; setupNote: string | null } | null = null;
 
     if (!alreadyCommitted) {
       // Safety check: never overwrite work a human already pushed to this
@@ -546,10 +547,8 @@ export async function processFixPrJob(job: Job<FixPrJobData>): Promise<void> {
         const kido = await remediateWithKido({ ticket, finding, targetFilePath, github, baseSha, tree, branch });
         if (!kido) return;
         engine = "Kido";
-        lowConfidence = kido.lowConfidence;
-        lowConfidenceSummary = kido.lowConfidence ? kido.reviewNote : null;
+        kidoRun = kido;
         fixSummary = kido.outcome.result.summary;
-        kidoSection = kido.section;
         filesToCommit = kido.files;
         commitMessage = kidoCommitMessage(`fix: ${finding.title}`.slice(0, 200), kido.outcome);
       } else {
@@ -619,6 +618,13 @@ export async function processFixPrJob(job: Job<FixPrJobData>): Promise<void> {
       }
       filesToCommit = lockfiles.files;
       lockfileNote = lockfiles.note;
+      if (kidoRun) {
+        // Kido reviewed its own lockfile edit, which Bankai has just replaced: its complaints about that file are moot.
+        const { outcome, setupUrl, setupNote } = kidoRun;
+        lowConfidence = kidoLowConfidence(outcome.result, lockfiles.lockfilesRebuilt);
+        lowConfidenceSummary = lowConfidence ? kidoReviewNote(outcome.result, lockfiles.lockfilesRebuilt) : null;
+        kidoSection = kidoPullRequestSection(outcome, setupUrl, lockfiles.lockfilesRebuilt) + (setupNote ? `\n\n> ${setupNote}` : "");
+      }
 
       const { commitSha } = await commitFileToBranch(github.creds, {
         branch,

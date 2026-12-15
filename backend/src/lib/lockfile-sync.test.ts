@@ -39,7 +39,7 @@ describe("lockfile sync", () => {
   it("leaves fixes without dependency files alone", async () => {
     const files = [{ path: "src/app.ts", content: "x" }, { path: "node_modules/a/package.json", content: "{}" }];
     expect(touchesDependencies(files)).toBe(false);
-    expect(await syncLockfiles({ creds, baseSha: "abc", files, readBase: async () => null })).toEqual({ ok: true, files, note: null });
+    expect(await syncLockfiles({ creds, baseSha: "abc", files, readBase: async () => null })).toEqual({ ok: true, files, note: null, lockfilesRebuilt: false });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -68,6 +68,7 @@ describe("lockfile sync", () => {
       ok: true,
       files: [files[0], { path: "package-lock.json", content: "rebuilt" }, { path: "vendor/old.go", content: "", delete: true }],
       note: expect.stringContaining("`package-lock.json`: rebuilt with npm; kept `follow-redirects@1.15.6`."),
+      lockfilesRebuilt: true,
     });
   });
 
@@ -92,13 +93,13 @@ describe("lockfile sync", () => {
     fetchMock.mockResolvedValueOnce(archive()).mockRejectedValueOnce(new TypeError("fetch failed"))
       .mockResolvedValueOnce(archive()).mockResolvedValueOnce(Response.json({ ok: true, files: [], projects: [], notes: [] }));
     const files = [{ path: "go.mod", content: "x" }];
-    expect(await syncLockfiles({ creds, baseSha: "abc", files, readBase: async () => null })).toEqual({ ok: true, files, note: null });
+    expect(await syncLockfiles({ creds, baseSha: "abc", files, readBase: async () => null })).toEqual({ ok: true, files, note: null, lockfilesRebuilt: false });
   });
 
   it("without a runner, repairs npm lockfiles and says which other lockfiles were not rebuilt", async () => {
     runnerEnv.url = undefined;
     const result = await syncLockfiles({ creds, baseSha: "abc", files: [{ path: "Cargo.toml", content: "x" }], readBase: async () => null });
-    expect(result).toEqual({ ok: true, files: [{ path: "Cargo.toml", content: "x" }], note: expect.stringContaining("`Cargo.toml` was committed as the fix wrote it") });
+    expect(result).toEqual({ ok: true, files: [{ path: "Cargo.toml", content: "x" }], note: expect.stringContaining("`Cargo.toml` was committed as the fix wrote it"), lockfilesRebuilt: false });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

@@ -157,9 +157,35 @@ export function decideKidoOutcome(outcome: KidoRunOutcome): KidoDecision {
 }
 
 /** The reviewer-facing note for a run Bankai flags as low confidence, or null when there is nothing to say. */
-export function kidoReviewNote(result: KidoRunOutcome["result"]): string | null {
+const LOCKFILE_NAME = /\b(lock ?files?|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lock|uv\.lock|poetry\.lock|pdm\.lock|Pipfile\.lock|Cargo\.lock|go\.sum|Gemfile\.lock|composer\.lock)/i;
+const LOCKFILE_PROBLEM = /\b(incomplete|missing|not (listed|present|included|updated|in sync)|out of (sync|date)|stale|inconsistent|mismatch|regenerat|refresh|integrity|npm (ci|install))/i;
+
+/**
+ * True for a review issue about the fix's lockfile being stale or incomplete. Once Bankai has rebuilt
+ * every affected lockfile with the real package manager, those issues describe a file that no longer exists.
+ */
+export function isLockfileComplaint(issue: string): boolean {
+  return LOCKFILE_NAME.test(issue) && LOCKFILE_PROBLEM.test(issue);
+}
+
+/** Kido's self-review issues still open after Bankai's own lockfile rebuild. */
+export function openReviewIssues(result: KidoRunOutcome["result"], lockfilesRebuilt = false): string[] {
+  const issues = result.review?.issues ?? [];
+  return lockfilesRebuilt ? issues.filter((issue) => !isLockfileComplaint(issue)) : issues;
+}
+
+/** Whether the committed fix is low confidence: a review that only flagged the (now rebuilt) lockfile no longer counts. */
+export function kidoLowConfidence(result: KidoRunOutcome["result"], lockfilesRebuilt = false): boolean {
   const review = result.review;
-  const issues = review?.issues ?? [];
+  if (review?.verdict === "approve") return false;
+  if (review?.verdict !== "revise" || !lockfilesRebuilt) return true;
+  const issues = review.issues ?? [];
+  return issues.length === 0 || openReviewIssues(result, true).length > 0;
+}
+
+export function kidoReviewNote(result: KidoRunOutcome["result"], lockfilesRebuilt = false): string | null {
+  const review = result.review;
+  const issues = openReviewIssues(result, lockfilesRebuilt);
   if (issues.length) return issues.slice(0, 3).join(" ");
   if (review?.verdict !== "unavailable") return null;
   const reason = typeof review.error === "string" ? review.error.replace(/\s+/g, " ").replaceAll("`", "'").trim().slice(0, 200) : "";
@@ -172,13 +198,16 @@ export function kidoCommitMessage(subject: string, outcome: KidoRunOutcome): str
 }
 
 /** Markdown for the PR body: Kido's own description plus the run's facts. */
-export function kidoPullRequestSection(outcome: KidoRunOutcome, setupPullRequestUrl?: string | null): string {
+export function kidoPullRequestSection(outcome: KidoRunOutcome, setupPullRequestUrl?: string | null, lockfilesRebuilt = false): string {
   const { result } = outcome;
   const tokens = typeof result.usage?.total_tokens === "number" ? result.usage.total_tokens.toLocaleString("en-US") : null;
-  const issues = result.review?.verdict === "revise" ? result.review.issues ?? [] : [];
+  const issues = result.review?.verdict === "revise" ? openReviewIssues(result, lockfilesRebuilt) : [];
+  // Kido wrote its description before Bankai rebuilt the lockfiles, so it may still describe the old ones.
+  const staleLockfileText = lockfilesRebuilt && [result.pr_description ?? "", result.summary ?? "", ...(result.review?.issues ?? [])].some(isLockfileComplaint);
   return [
     "## Kido",
     "",
+    staleLockfileText ? "> **Lockfiles:** Kido wrote the notes below before Bankai rebuilt the lockfiles with the real package manager. What they say about a stale or incomplete lockfile no longer applies; see the Lockfiles section." : null,
     result.pr_description?.trim() || (result.summary?.trim() ? `### Summary\n${result.summary.trim()}` : null),
     issues.length ? `### Open review notes\n${issues.slice(0, 8).map((issue) => `- ${issue}`).join("\n")}` : null,
     setupPullRequestUrl ? `### CI pipeline change\nKido also proposed a CI pipeline change. It is in a separate setup pull request for review: ${setupPullRequestUrl}` : null,

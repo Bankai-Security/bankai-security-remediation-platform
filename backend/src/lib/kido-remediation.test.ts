@@ -13,7 +13,7 @@ const github = vi.hoisted(() => ({
 }));
 vi.mock("./github.js", () => github);
 
-const { buildKidoFixGoal, buildKidoRetryGoal, checkKidoChanges, decideKidoOutcome, kidoPullRequestSection, kidoReviewNote, openKidoSetupPullRequest } =
+const { buildKidoFixGoal, buildKidoRetryGoal, checkKidoChanges, decideKidoOutcome, isLockfileComplaint, kidoLowConfidence, kidoPullRequestSection, kidoReviewNote, openKidoSetupPullRequest } =
   await import("./kido-remediation.js");
 
 const BASE = "c".repeat(40);
@@ -112,6 +112,48 @@ describe("goals and PR text", () => {
     expect(section).toContain("Check the shaded jar");
     expect(section).toContain("pull/9");
     expect(section).toContain("12,345 tokens");
+  });
+});
+
+describe("Kido review after Bankai rebuilds the lockfiles", () => {
+  // The two issues Kido raised on the axios fix (CVE-2025-27152) before Bankai rebuilt package-lock.json.
+  const lockIssue = "package-lock.json is incomplete: axios 1.8.2 introduces new transitive dependencies (form-data, proxy-from-env) that are not listed in the lockfile, and the integrity hashes are for 1.8.2 but the package's dependencies are not present. This will cause `npm ci` to fail. Run `npm install` to regenerate the lockfile.";
+  const versionIssue = "Version bump to 1.8.2 is a major version jump from 0.21.2. Prefer the lowest fixed version on the current major line (0.30.0).";
+
+  it("recognizes complaints about a stale or incomplete lockfile, and nothing else", () => {
+    expect(isLockfileComplaint(lockIssue)).toBe(true);
+    expect(isLockfileComplaint("go.sum is out of date after the go.mod bump")).toBe(true);
+    expect(isLockfileComplaint("The yarn.lock was not updated")).toBe(true);
+    expect(isLockfileComplaint(versionIssue)).toBe(false);
+    expect(isLockfileComplaint("The lockfile still pins a vulnerable transitive version of ms")).toBe(false);
+    expect(isLockfileComplaint("Tests for the input parser are missing")).toBe(false);
+  });
+
+  it("drops lockfile complaints from the warning but keeps the real concerns", () => {
+    const result = outcome({ changed_files: [modifyPom], review: { verdict: "revise", issues: [lockIssue, versionIssue] } }).result;
+    expect(kidoReviewNote(result, true)).toBe(versionIssue);
+    expect(kidoLowConfidence(result, true)).toBe(true);
+    // Without a rebuild the complaint is still true and stays.
+    expect(kidoReviewNote(result, false)).toContain("npm ci");
+  });
+
+  it("is no longer low confidence when the lockfile was the only concern", () => {
+    const result = outcome({ changed_files: [modifyPom], review: { verdict: "revise", issues: [lockIssue] } }).result;
+    expect(kidoLowConfidence(result, true)).toBe(false);
+    expect(kidoLowConfidence(result, false)).toBe(true);
+    expect(kidoLowConfidence(outcome({ review: { verdict: "unavailable" } }).result, true)).toBe(true);
+    expect(kidoLowConfidence(outcome({ review: { verdict: "revise", issues: [] } }).result, true)).toBe(true);
+    expect(kidoLowConfidence(outcome({ review: { verdict: "approve" } }).result, false)).toBe(false);
+  });
+
+  it("flags Kido's description as written before the rebuild and drops the moot review note", () => {
+    const section = kidoPullRequestSection(outcome({ changed_files: [modifyPom], review: { verdict: "revise", issues: [lockIssue, versionIssue] } }), null, true);
+    expect(section).toContain("Kido wrote the notes below before Bankai rebuilt the lockfiles");
+    expect(section.indexOf("Kido wrote the notes below")).toBeLessThan(section.indexOf("Old log4j."));
+    expect(section).toContain(versionIssue);
+    expect(section).not.toContain("Run `npm install`");
+    expect(kidoPullRequestSection(outcome({ changed_files: [modifyPom], review: { verdict: "revise", issues: [versionIssue] } }), null, true))
+      .not.toContain("Kido wrote the notes below");
   });
 });
 

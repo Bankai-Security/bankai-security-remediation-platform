@@ -30,7 +30,8 @@ interface RunnerResult {
 }
 
 export type LockfileSyncResult =
-  | { ok: true; files: TreeContentEntry[]; note: string | null }
+  /** lockfilesRebuilt: every lockfile the fix affects was rebuilt or verified by its package manager. */
+  | { ok: true; files: TreeContentEntry[]; note: string | null; lockfilesRebuilt: boolean }
   | { ok: false; reason: string };
 
 export function touchesDependencies(files: TreeContentEntry[]): boolean {
@@ -131,7 +132,7 @@ export async function syncLockfiles(input: {
   files: TreeContentEntry[];
   readBase: (path: string) => Promise<string | null>;
 }): Promise<LockfileSyncResult> {
-  if (!touchesDependencies(input.files)) return { ok: true, files: input.files, note: null };
+  if (!touchesDependencies(input.files)) return { ok: true, files: input.files, note: null, lockfilesRebuilt: false };
 
   if (!env.LOCKFILE_RUNNER_URL) {
     const repaired = await repairNpmLockfiles(input.files, input.readBase);
@@ -141,7 +142,9 @@ export async function syncLockfiles(input: {
       repaired.repaired.length ? `- Bankai replaced npm lockfile metadata that did not match the registry for: ${repaired.repaired.slice(0, 10).map((item) => `\`${item}\``).join(", ")}${repaired.repaired.length > 10 ? ` and ${repaired.repaired.length - 10} more` : ""}.` : null,
       others.length ? `- ${others.join(", ")} ${others.length === 1 ? "was" : "were"} committed as the fix wrote ${others.length === 1 ? "it" : "them"}: no lockfile runner is configured to rebuild ${others.length === 1 ? "it" : "them"}. CI will verify.` : null,
     ].filter(Boolean);
-    return { ok: true, files: repaired.files, note: lines.length ? ["### Lockfiles", ...lines].join("\n") : null };
+    // Only npm lockfiles are checked without the runner, and only when nothing else needed rebuilding.
+    const npmLock = input.files.some((file) => /(^|\/)(package-lock|npm-shrinkwrap)\.json$/.test(file.path) && !file.delete);
+    return { ok: true, files: repaired.files, note: lines.length ? ["### Lockfiles", ...lines].join("\n") : null, lockfilesRebuilt: npmLock && !others.length };
   }
 
   let result: RunnerResult;
@@ -153,5 +156,7 @@ export async function syncLockfiles(input: {
   }
   if (!result.ok) return { ok: false, reason: `${result.reason ?? "The lockfile runner could not rebuild the lockfiles."}`.trim() };
   logger.info({ repo: input.creds.repo, projects: result.projects.map((project) => `${project.manager}:${project.lockfile}:${project.status}`) }, "Rebuilt lockfiles for fix");
-  return { ok: true, files: mergeRunnerFiles(input.files, result.files ?? []), note: runnerNote(result) };
+  const lockfilesRebuilt = result.projects.length > 0
+    && result.projects.every((project) => project.status === "regenerated" || project.status === "unchanged" || project.status === "checked");
+  return { ok: true, files: mergeRunnerFiles(input.files, result.files ?? []), note: runnerNote(result), lockfilesRebuilt };
 }
