@@ -138,6 +138,13 @@ fails, the retry job sends the build output to Kido. If Kido decides the pipelin
 opens a separate `bankai/setup-*` pull request for a human to merge. Simple dependency bumps that
 Bankai can apply deterministically are still applied without a model.
 
+**Lockfiles.** Bankai never commits a lockfile a model wrote. When a fix touches a manifest or a
+lockfile, the [lockfile runner](lockfile-runner/README.md) rebuilds each affected lockfile with the
+project's own package manager. It covers npm, pnpm, Yarn, Bun, uv, Poetry, PDM, Pipenv, pip-tools,
+Cargo, Go, Bundler and Composer. It starts from the base commit's lockfile and keeps any version the
+fix raised; if it cannot, the fix is refused and the ticket names the package that needs an override.
+The pull request lists what was rebuilt.
+
 ### 5. Manual pull request review
 Bankai leaves build, test, and merge decisions to the repository's normal review process.
 Ticket completion is recorded after the remediation pull request is merged.
@@ -367,6 +374,9 @@ npm run build
 | `KIDO_SERVICE_TOKEN` | with `KIDO_URL` | Shared secret (16+ characters) matching the Kido service's `KIDO_SERVICE_TOKEN` |
 | `KIDO_MODEL` | no | Overrides the model configured on the Kido service |
 | `KIDO_RUN_TIMEOUT_MS` | no | How long a job waits for a Kido run before cancelling it (default 20 minutes) |
+| `LOCKFILE_RUNNER_URL` | recommended | Base URL of the lockfile runner (`lockfile-runner/`). When empty, only npm lockfiles are repaired (from the registry) and other lockfiles are committed as the fix wrote them |
+| `LOCKFILE_RUNNER_TOKEN` | with `LOCKFILE_RUNNER_URL` | Shared secret (32+ characters) matching the runner's `LOCKFILE_RUNNER_TOKEN` |
+| `LOCKFILE_RUNNER_TIMEOUT_MS` | no | How long a fix waits for its lockfiles to be rebuilt (default 25 minutes) |
 | `REDIS_URL` | no | Defaults to `redis://localhost:6379` |
 | `BACKEND_PUBLIC_URL` | no | Publicly reachable backend URL, used to auto-register GitHub push webhooks |
 | `MAX_SCAN_FILES` / `MAX_SCAN_FILE_BYTES` / `MAX_SCAN_TOTAL_BYTES` | no | Bound repo-scan volume/latency |

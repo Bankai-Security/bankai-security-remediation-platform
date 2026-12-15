@@ -46,6 +46,35 @@ export const fetchNpmManifest: NpmManifestFetcher = async (name, version) => {
   return (await response.json()) as NpmVersionManifest;
 };
 
+/** Picks the version npm would install for name@range; null means no published version satisfies it. Throws when the registry cannot be reached. */
+export type NpmVersionResolver = (name: string, range: string) => Promise<string | null>;
+
+interface AbbreviatedPackument {
+  "dist-tags"?: Record<string, string>;
+  versions?: Record<string, { deprecated?: unknown }>;
+}
+
+export const resolveNpmVersion: NpmVersionResolver = async (name, range) => {
+  const response = await fetch(`${NPM_REGISTRY}${name.replace("/", "%2f")}`, {
+    headers: { accept: "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8" },
+    signal: AbortSignal.timeout(15_000),
+    redirect: "error",
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`npm registry returned ${response.status} for ${name}`);
+  return pickVersion((await response.json()) as AbbreviatedPackument, range);
+};
+
+/** npm's choice: the latest tag when it satisfies the range, else the highest non-deprecated match. */
+export function pickVersion(packument: AbbreviatedPackument, range: string): string | null {
+  const versions = packument.versions ?? {};
+  const latest = packument["dist-tags"]?.latest;
+  if (latest && versions[latest] && semver.satisfies(latest, range)) return latest;
+  const all = Object.keys(versions).filter((version) => semver.valid(version));
+  const live = all.filter((version) => !versions[version]!.deprecated);
+  return semver.maxSatisfying(live, range) ?? semver.maxSatisfying(all, range);
+}
+
 export type LockfileRepairResult =
   | { ok: true; files: TreeContentEntry[]; repaired: string[] }
   | { ok: false; reason: string };
@@ -88,6 +117,7 @@ export async function repairNpmLockfiles(
   files: TreeContentEntry[],
   readBase: (path: string) => Promise<string | null>,
   fetchManifest: NpmManifestFetcher = fetchNpmManifest,
+  resolveVersion: NpmVersionResolver = resolveNpmVersion,
 ): Promise<LockfileRepairResult> {
   const repaired: string[] = [];
   const out: TreeContentEntry[] = [];
@@ -114,7 +144,7 @@ export async function repairNpmLockfiles(
         readBase(file.path),
         changedManifest ? Promise.resolve(changedManifest.content) : readBase(manifestPath),
       ]);
-      const result = await repairLockfile(file.path, file.content, base, packageJson, cachedFetch);
+      const result = await repairLockfile(file.path, file.content, base, packageJson, cachedFetch, resolveVersion);
       repaired.push(...result.repaired);
       out.push({ path: file.path, content: result.content });
     } catch (error) {
@@ -141,6 +171,7 @@ async function repairLockfile(
   baseContent: string | null,
   packageJsonContent: string | null,
   fetchManifest: NpmManifestFetcher,
+  resolveVersion: NpmVersionResolver,
 ): Promise<{ content: string; repaired: string[] }> {
   const lock = parseJson(path, content, "The changed lockfile");
   const base = baseContent ? parseJson(path, baseContent, "The original lockfile") : null;
@@ -163,8 +194,10 @@ async function repairLockfile(
       const mirror = legacy ? legacyNodeAt(legacy, key) : null;
       if (mirror) copyIntoLegacy(mirror, entry);
     });
-    const failures = treeProblems(packages);
-    const baseFailures = new Set(treeProblems(basePackages));
+    const baseFailures = new Set(treeProblems(basePackages).map((problem) => problem.message));
+    const added = await addMissingDependencies(path, packages, legacy, baseFailures, fetchManifest, resolveVersion);
+    repaired.push(...added);
+    const failures = treeProblems(packages).map((problem) => problem.message);
     const introduced = failures.filter((problem) => !baseFailures.has(problem));
     if (introduced.length) {
       throw new Refusal(`The dependency tree in ${path} is inconsistent after checking it against the npm registry: ${introduced.slice(0, 3).join("; ")}${introduced.length > 3 ? `; and ${introduced.length - 3} more` : ""}. \`npm ci\` would reject it.`);
@@ -185,7 +218,8 @@ async function repairLockfile(
     });
     const asPackages = (map: Map<string, { name: string; node: LegacyNode }>): Record<string, Entry> =>
       Object.fromEntries([...map.entries()].map(([key, { name, node }]) => [key, { name, version: node.version, dependencies: node.requires } as Entry]));
-    const introduced = treeProblems(asPackages(flat), true).filter((problem) => !new Set(treeProblems(asPackages(baseFlat), true)).has(problem));
+    const baseProblems = new Set(treeProblems(asPackages(baseFlat), true).map((problem) => problem.message));
+    const introduced = treeProblems(asPackages(flat), true).map((problem) => problem.message).filter((problem) => !baseProblems.has(problem));
     if (introduced.length) {
       throw new Refusal(`The dependency tree in ${path} is inconsistent after checking it against the npm registry: ${introduced.slice(0, 3).join("; ")}. \`npm ci\` would reject it.`);
     }
@@ -265,22 +299,31 @@ function syncRootEntry(packages: Record<string, Entry>, manifest: Record<string,
  * Every dependency edge in the tree as node resolution would see it: the nearest node_modules copy
  * must exist (unless optional) and satisfy the declared range. Returns one string per broken edge.
  */
-function treeProblems(packages: Record<string, Entry>, legacy = false): string[] {
-  const problems: string[] = [];
+interface TreeProblem {
+  message: string;
+  /** Set for a required edge with no package anywhere on its resolution path. */
+  missing?: { location: string; dep: string; range: string; kind: "prod" | "dev" | "peer" };
+}
+
+function treeProblems(packages: Record<string, Entry>, legacy = false): TreeProblem[] {
+  const problems: TreeProblem[] = [];
   for (const [location, entry] of Object.entries(packages)) {
     if (!entry || entry.link) continue;
     const from = location === "" ? "the project" : `${packageName(location, entry)}@${entry.version ?? "?"}`;
-    const edges: Array<[string, string, boolean]> = [
-      ...Object.entries(entry.dependencies ?? {}).map(([dep, range]) => [dep, range, false] as [string, string, boolean]),
-      ...Object.entries(entry.optionalDependencies ?? {}).map(([dep, range]) => [dep, range, true] as [string, string, boolean]),
-      ...Object.entries(entry.peerDependencies ?? {}).map(([dep, range]) => [dep, range, entry.peerDependenciesMeta?.[dep]?.optional === true] as [string, string, boolean]),
-      ...(location === "" ? Object.entries(entry.devDependencies ?? {}).map(([dep, range]) => [dep, range, false] as [string, string, boolean]) : []),
+    type Edge = [string, string, boolean, "prod" | "dev" | "peer"];
+    const edges: Edge[] = [
+      ...Object.entries(entry.dependencies ?? {}).map(([dep, range]): Edge => [dep, range, false, "prod"]),
+      ...Object.entries(entry.optionalDependencies ?? {}).map(([dep, range]): Edge => [dep, range, true, "prod"]),
+      ...Object.entries(entry.peerDependencies ?? {}).map(([dep, range]): Edge => [dep, range, entry.peerDependenciesMeta?.[dep]?.optional === true, "peer"]),
+      ...(location === "" ? Object.entries(entry.devDependencies ?? {}).map(([dep, range]): Edge => [dep, range, false, "dev"]) : []),
     ];
-    for (const [dep, rawRange, optional] of edges) {
+    for (const [dep, rawRange, optional, kind] of edges) {
       const target = resolveFrom(packages, location, dep);
       if (!target) {
         // v1 lockfiles omit packages npm will not install on this platform; only flag required edges.
-        if (!optional && !legacy) problems.push(`${from} needs ${dep}@${rawRange} but the lockfile has no ${dep}`);
+        if (!optional && !legacy) {
+          problems.push({ message: `${from} needs ${dep}@${rawRange} but the lockfile has no ${dep}`, missing: { location, dep, range: rawRange, kind } });
+        }
         continue;
       }
       let wantName = dep;
@@ -295,11 +338,83 @@ function treeProblems(packages: Record<string, Entry>, legacy = false): string[]
       const targetName = target.entry.name ?? dep;
       if ((alias && targetName !== wantName) || !version || !semver.valid(version)) continue;
       if (!semver.satisfies(version, range, { includePrerelease: true })) {
-        problems.push(`${from} needs ${dep}@${rawRange} but the lockfile has ${dep}@${version}`);
+        problems.push({ message: `${from} needs ${dep}@${rawRange} but the lockfile has ${dep}@${version}` });
       }
     }
   }
   return problems;
+}
+
+const MAX_ADDED_ENTRIES = 500;
+const ENTRY_FLAGS = ["dev", "optional", "devOptional", "peer"] as const;
+
+/**
+ * A model that bumps a package rarely adds the packages the new version starts depending on
+ * (axios 0.30 needs form-data and proxy-from-env). For every required edge the fix left with
+ * nothing to resolve to, Bankai picks the version npm would install, adds it at the top of the
+ * tree (the slot is free, or the edge would have resolved), fills it from the registry and
+ * repeats for that package's own dependencies. Mismatched versions are left for the final check.
+ */
+async function addMissingDependencies(
+  path: string,
+  packages: Record<string, Entry>,
+  legacy: Record<string, LegacyNode> | null,
+  baseFailures: Set<string>,
+  fetchManifest: NpmManifestFetcher,
+  resolveVersion: NpmVersionResolver,
+): Promise<string[]> {
+  const notes: string[] = [];
+  let added = 0;
+  for (;;) {
+    const missing = treeProblems(packages)
+      .filter((problem) => problem.missing && !baseFailures.has(problem.message))
+      .map((problem) => problem.missing!);
+    // Several dependents can need the same package; add each name once per round.
+    const byDep = new Map(missing.map((edge) => [edge.dep, edge]));
+    const todo = [...byDep.values()].filter((edge) => !packages[`node_modules/${edge.dep}`] && semver.validRange(edge.range));
+    if (!todo.length) break;
+    added += todo.length;
+    if (added > MAX_ADDED_ENTRIES) throw new Refusal(`The fix needs more than ${MAX_ADDED_ENTRIES} new packages in ${path}; Bankai adds at most ${MAX_ADDED_ENTRIES}.`);
+    await mapLimit(todo, FETCH_CONCURRENCY, async (edge) => {
+      const version = await resolveVersion(edge.dep, edge.range);
+      if (!version) throw new Refusal(`No version of ${edge.dep} on the npm registry satisfies ${edge.range}, which ${path} needs.`);
+      const key = `node_modules/${edge.dep}`;
+      const entry: Entry = { version };
+      await repairEntry(path, key, edge.dep, entry, fetchManifest, "modern");
+      const parent = packages[edge.location];
+      const flags: Partial<Record<(typeof ENTRY_FLAGS)[number], true>> = {};
+      if (edge.location === "") {
+        if (edge.kind === "dev") flags.dev = true;
+      } else if (parent) {
+        for (const flag of ENTRY_FLAGS) if (parent[flag] === true) flags[flag] = true;
+      }
+      if (edge.kind === "peer") flags.peer = true;
+      // npm's field order: version, resolved, integrity, flags, license, then the rest.
+      const { version: _v, resolved: _r, integrity: _i, license, ...rest } = entry;
+      packages[key] = { version, resolved: entry.resolved!, integrity: entry.integrity!, ...flags, ...(license === undefined ? {} : { license }), ...rest };
+      if (legacy) legacy[edge.dep] = legacyMirror(packages[key]!);
+      notes.push(`${edge.dep}@${version} (added)`);
+    });
+  }
+  if (added) {
+    sortObjectInPlace(packages, (a, b) => (a === "" ? -1 : b === "" ? 1 : a < b ? -1 : a > b ? 1 : 0));
+    if (legacy) sortObjectInPlace(legacy, (a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  }
+  return notes;
+}
+
+function legacyMirror(entry: Entry): LegacyNode {
+  const node: LegacyNode = { version: entry.version!, resolved: entry.resolved!, integrity: entry.integrity! };
+  for (const flag of ["dev", "optional", "peer"] as const) if (entry[flag] === true) node[flag] = true;
+  const requires = { ...entry.dependencies, ...entry.optionalDependencies };
+  if (Object.keys(requires).length) node.requires = requires;
+  return node;
+}
+
+function sortObjectInPlace(target: Record<string, unknown>, compare: (a: string, b: string) => number): void {
+  const entries = Object.keys(target).sort(compare).map((key) => [key, target[key]] as const);
+  for (const [key] of entries) delete target[key];
+  for (const [key, value] of entries) target[key] = value;
 }
 
 function resolveFrom(packages: Record<string, Entry>, location: string, dep: string): { key: string; entry: Entry } | null {

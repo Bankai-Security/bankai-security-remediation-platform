@@ -1,7 +1,7 @@
 import type { Job } from "bullmq";
 import { generatedFixPathsAreInScope, generateFix, isSafePatchPath, normalizeRepositoryFilePath } from "../lib/gemini-fix.js";
 import { gatherRepoContext } from "../lib/repo-context.js";
-import { repairNpmLockfiles } from "../lib/npm-lockfile.js";
+import { syncLockfiles } from "../lib/lockfile-sync.js";
 import { commitFileToBranch, explainGithubError, getBlob, getBranchHeadSha, getPullRequest, getTree, GithubApiError } from "../lib/github.js";
 import { logger } from "../lib/logger.js";
 import { loadGithubCreds } from "../lib/ticketing.js";
@@ -156,15 +156,20 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
     files = [{ path: targetPath, content: fix.fixedContent }, ...(fix.filesToUpdate ?? []).filter((item) => item.filePath !== targetPath).map((item) => ({ path: item.filePath, content: item.fixedContent }))];
     message = `fix: address Jenkins feedback for PR #${row.github_pr_number}\n\n${fix.summary}`;
     }
-    // Never commit lockfile integrity or dependency metadata a model wrote: rebuild it from the registry.
-    step = "verifying the npm lockfile";
-    const lockfiles = await repairNpmLockfiles(files, async (path) => {
-      const blob = tree.find((item) => item.type === "blob" && item.path === path);
-      return blob ? getBlob(github.creds, blob.sha) : null;
+    // Never commit a lockfile a model wrote: rebuild every affected lockfile with the real package manager.
+    step = "rebuilding lockfiles";
+    const lockfiles = await syncLockfiles({
+      creds: github.creds,
+      baseSha: headSha,
+      files,
+      readBase: async (path) => {
+        const blob = tree.find((item) => item.type === "blob" && item.path === path);
+        return blob ? getBlob(github.creds, blob.sha) : null;
+      },
     });
     if (!lockfiles.ok) { await needsReview(input, `${lockfiles.reason} The retry was not committed.`); return; }
     files = lockfiles.files;
-    if (lockfiles.repaired.length) logger.warn({ ticketId: input.ticketId, repaired: lockfiles.repaired }, "Replaced model-written npm lockfile metadata with registry values");
+    if (lockfiles.note) logger.info({ ticketId: input.ticketId, note: lockfiles.note }, "Rebuilt lockfiles for Jenkins retry");
     // The run can take minutes: re-check that nobody resolved or superseded this retry meanwhile.
     const { data: currentTicket } = await supabaseAdmin.from("tickets").select("ci_status,auto_fix_status").eq("id", input.ticketId).eq("project_id", input.projectId).maybeSingle();
     if (!ownsAutoFix(currentTicket)) return;

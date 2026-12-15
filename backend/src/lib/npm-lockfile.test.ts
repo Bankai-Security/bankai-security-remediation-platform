@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { repairNpmLockfiles, type NpmManifestFetcher, type NpmVersionManifest } from "./npm-lockfile.js";
+import { pickVersion, repairNpmLockfiles, type NpmManifestFetcher, type NpmVersionManifest } from "./npm-lockfile.js";
 
 // Real registry values for ejs 3.1.7 and the hash Kido fabricated for it in bankai-vuln-playground#1:
 // the first 45 base64 characters match, the rest was invented, so `npm ci` failed with EINTEGRITY.
@@ -146,6 +146,61 @@ describe("repairNpmLockfiles", () => {
     const files = [{ path: "src/app.js", content: "x" }, { path: "old/package-lock.json", content: "", delete: true }];
     expect(await repairNpmLockfiles(files, readBase, fetcher)).toEqual({ ok: true, files, repaired: [] });
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("adds dependencies a bumped version newly needs (axios 0.21.1 -> 0.30.0)", async () => {
+    const axios = (version: string, deps: Record<string, string>): NpmVersionManifest => ({
+      name: "axios", version, license: "MIT", dependencies: deps,
+      dist: { tarball: `https://registry.npmjs.org/axios/-/axios-${version}.tgz`, integrity: `sha512-axios${version}` },
+    });
+    const reg: Record<string, NpmVersionManifest> = {
+      "axios@0.21.1": axios("0.21.1", { "follow-redirects": "^1.10.0" }),
+      "axios@0.30.0": axios("0.30.0", { "follow-redirects": "^1.15.4", "form-data": "^4.0.0", "proxy-from-env": "^1.1.0" }),
+      "follow-redirects@1.15.9": { name: "follow-redirects", version: "1.15.9", license: "MIT", dist: { tarball: "https://registry.npmjs.org/follow-redirects/-/follow-redirects-1.15.9.tgz", integrity: "sha512-fr" } },
+      "form-data@4.0.1": { name: "form-data", version: "4.0.1", license: "MIT", dependencies: { asynckit: "^0.4.0" }, dist: { tarball: "https://registry.npmjs.org/form-data/-/form-data-4.0.1.tgz", integrity: "sha512-fd" } },
+      "proxy-from-env@1.1.0": { name: "proxy-from-env", version: "1.1.0", license: "MIT", dist: { tarball: "https://registry.npmjs.org/proxy-from-env/-/proxy-from-env-1.1.0.tgz", integrity: "sha512-pfe" } },
+      "asynckit@0.4.0": { name: "asynckit", version: "0.4.0", license: "MIT", dist: { tarball: "https://registry.npmjs.org/asynckit/-/asynckit-0.4.0.tgz", integrity: "sha512-ak" } },
+    };
+    const published: Record<string, string[]> = { "form-data": ["3.0.1", "4.0.0", "4.0.1"], "proxy-from-env": ["1.1.0"], asynckit: ["0.4.0"] };
+    const resolver = vi.fn(async (name: string, range: string) => {
+      return pickVersion({ versions: Object.fromEntries((published[name] ?? []).map((v) => [v, {}])) }, range);
+    });
+    const entry = (m: NpmVersionManifest, flags: Record<string, unknown> = {}) => ({
+      version: m.version, resolved: m.dist.tarball, integrity: m.dist.integrity, ...flags, license: m.license, ...(m.dependencies ? { dependencies: m.dependencies } : {}),
+    });
+    const lock = (axiosVersion: string, extra: Record<string, unknown> = {}) => `${JSON.stringify({
+      name: "app", version: "1.0.0", lockfileVersion: 3, requires: true,
+      packages: {
+        "": { name: "app", version: "1.0.0", dependencies: { axios: axiosVersion } },
+        "node_modules/axios": entry(reg[`axios@${axiosVersion}`]!),
+        "node_modules/follow-redirects": entry(reg["follow-redirects@1.15.9"]!),
+        ...extra,
+      },
+    }, null, 2)}\n`;
+    const base = lock("0.21.1");
+    // The model bumped axios correctly but added none of its new dependencies.
+    const modelLock = lock("0.30.0");
+    const appBase = async (p: string) => (p === "package.json" ? JSON.stringify({ name: "app", dependencies: { axios: "0.30.0" } }) : base);
+    const result = await repairNpmLockfiles([{ path: "package-lock.json", content: modelLock }], appBase, async (n, v) => reg[`${n}@${v}`] ?? null, resolver);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const expected = `${JSON.stringify({
+      name: "app", version: "1.0.0", lockfileVersion: 3, requires: true,
+      packages: {
+        "": { name: "app", version: "1.0.0", dependencies: { axios: "0.30.0" } },
+        "node_modules/asynckit": entry(reg["asynckit@0.4.0"]!),
+        "node_modules/axios": entry(reg["axios@0.30.0"]!),
+        "node_modules/follow-redirects": entry(reg["follow-redirects@1.15.9"]!),
+        "node_modules/form-data": entry(reg["form-data@4.0.1"]!),
+        "node_modules/proxy-from-env": entry(reg["proxy-from-env@1.1.0"]!),
+      },
+    }, null, 2)}\n`;
+    expect(result.files[0]!.content).toBe(expected);
+    expect(result.repaired).toEqual(["asynckit@0.4.0 (added)", "form-data@4.0.1 (added)", "proxy-from-env@1.1.0 (added)"]);
+
+    // Nothing on the registry satisfies the range: refuse rather than guess.
+    const none = await repairNpmLockfiles([{ path: "package-lock.json", content: modelLock }], appBase, async (n, v) => reg[`${n}@${v}`] ?? null, async () => null);
+    expect(none).toEqual({ ok: false, reason: expect.stringContaining("satisfies") });
   });
 
   it("repairs a lockfileVersion 1 tree and keeps its formatting", async () => {

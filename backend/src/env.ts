@@ -44,6 +44,13 @@ const envSchema = z.object({
   KIDO_MODEL: optionalNonEmptyString,
   KIDO_RUN_TIMEOUT_MS: z.coerce.number().int().positive().default(20 * 60_000),
 
+  // The lockfile runner (lockfile-runner/), a separate service that rebuilds every lockfile a fix
+  // affects with the project's real package manager. Without it, only npm lockfiles are repaired
+  // (from the registry) and other lockfiles are committed as the fix wrote them.
+  LOCKFILE_RUNNER_URL: z.preprocess((value) => (value === "" ? undefined : value), z.url().optional()),
+  LOCKFILE_RUNNER_TOKEN: optionalNonEmptyString,
+  LOCKFILE_RUNNER_TIMEOUT_MS: z.coerce.number().int().positive().default(25 * 60_000),
+
   // Backs the repo-scan job queue (backend/src/lib/queue.ts) — required by
   // both the API server (to enqueue) and the worker (backend/src/worker.ts,
   // to process). Defaults to a local Redis for dev.
@@ -87,6 +94,12 @@ const envSchema = z.object({
   }
   if (env.KIDO_URL && env.APP_ENV === "production" && !env.KIDO_URL.startsWith("https://") && !/\.railway\.internal(:\d+)?(\/|$)/.test(env.KIDO_URL)) {
     ctx.addIssue({ code: "custom", path: ["KIDO_URL"], message: "must use https in production (or a Railway private-network address)" });
+  }
+  if (env.LOCKFILE_RUNNER_URL && (!env.LOCKFILE_RUNNER_TOKEN || env.LOCKFILE_RUNNER_TOKEN.length < 32)) {
+    ctx.addIssue({ code: "custom", path: ["LOCKFILE_RUNNER_TOKEN"], message: "required (at least 32 characters) when LOCKFILE_RUNNER_URL is set" });
+  }
+  if (env.LOCKFILE_RUNNER_URL && env.APP_ENV === "production" && !env.LOCKFILE_RUNNER_URL.startsWith("https://") && !/\.railway\.internal(:\d+)?(\/|$)/.test(env.LOCKFILE_RUNNER_URL)) {
+    ctx.addIssue({ code: "custom", path: ["LOCKFILE_RUNNER_URL"], message: "must use https in production (or a Railway private-network address)" });
   }
   if (env.NODE_ENV === "production" && env.APP_ENV !== "production") {
     ctx.addIssue({
