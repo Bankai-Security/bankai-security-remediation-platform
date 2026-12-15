@@ -124,7 +124,7 @@ Done`) mirror ticket and pull request state, and Bankai posts remediation update
 For a ticket with a connected GitHub repo, Bankai:
 1. Creates a dedicated remediation branch and gathers targeted repo context (surrounding
    source, related tests, directory tree) bounded by configurable budgets.
-2. Calls **DeepSeek** to generate a concrete code fix for the finding.
+2. Calls an AI model through **OpenRouter** to generate a concrete code fix for the finding.
 3. Commits the fix to the branch and opens a **pull request**, transitioning the linked
    Jira issue and recording the action in the project activity feed.
 4. Hands the pull request to the user for review; Bankai records whether it is open, closed,
@@ -184,7 +184,7 @@ flowchart LR
 
     GH["GitHub API"]
     JIRA["Jira Cloud API"]
-    GEMINI["DeepSeek via OpenRouter"]
+    AI["AI model via OpenRouter"]
     ARCJET["Arcjet<br/>WAF / bot / rate limit"]
 
     FE -->|HTTPS| NGINX --> API
@@ -195,7 +195,7 @@ flowchart LR
     Async --> DB
     Async --> GH
     Async --> JIRA
-    Async --> GEMINI
+    Async --> AI
     GH -->|webhooks| WEBHOOK
     API --> ARCJET
 ```
@@ -210,7 +210,7 @@ flowchart LR
 - **Supabase** — Postgres (with RLS as the primary authorization boundary) and Auth
   (email/password + Google/GitHub OAuth).
 - **External integrations** — GitHub (repo scanning, branch/commit/PR, webhooks),
-  Jira Cloud (issue sync, comments, transitions), DeepSeek via OpenRouter (finding generation and
+  Jira Cloud (issue sync, comments, transitions), OpenRouter (AI triage and
   fix generation), Arcjet (WAF, bot detection, rate limiting).
 
 ---
@@ -223,7 +223,7 @@ flowchart LR
 | Backend API | Node.js 22, Express 5, TypeScript, Zod |
 | Background jobs | BullMQ (Redis-backed) |
 | Database & Auth | Supabase (Postgres + Row-Level Security, Supabase Auth) |
-| AI | Configured OpenRouter/Gemini provider for triage and patch generation |
+| AI | OpenRouter for triage and patch generation (model set by `OPENROUTER_MODEL_NAME`) |
 | Security | Arcjet (WAF, bot detection, rate limiting, email validation), helmet, httpOnly cookie sessions |
 | Integrations | GitHub REST API, Jira Cloud REST API |
 | Observability | Pino (structured logging), pino-http |
@@ -282,7 +282,7 @@ flowchart LR
 - Two [Supabase](https://supabase.com) projects: one for development and one for production
 - A [Redis](https://redis.io) instance (local Docker/native install is fine for dev)
 - An [Arcjet](https://app.arcjet.com) site key
-- A [DeepSeek via OpenRouter](https://openrouter.ai/settings/keys) API key
+- An [OpenRouter](https://openrouter.ai/settings/keys) API key
 - A GitHub OAuth App (for "Connect your GitHub account")
 
 ### Backend
@@ -290,7 +290,7 @@ flowchart LR
 ```bash
 cd backend
 npm install
-cp .env.example .env      # fill in the development Supabase project, Arcjet, DeepSeek, GitHub OAuth, Redis
+cp .env.example .env      # fill in the development Supabase project, Arcjet, OpenRouter, GitHub OAuth, Redis
 npm run dev                # API on http://localhost:4000
 ```
 
@@ -376,8 +376,7 @@ npm run build
 | `ATLASSIAN_OAUTH_REDIRECT_URI` | no | Optional Jira callback override; defaults to `{BACKEND_PUBLIC_URL}/api/jira/oauth/callback` |
 
 For Jira OAuth, register the callback URL shown in `backend/.env.example` in the Atlassian
-developer console. Apply pending Supabase migrations before deploying the repository
-automation, Jira OAuth, and hosted CI changes.
+developer console.
 
 Full definitions and defaults live in [`backend/src/env.ts`](backend/src/env.ts) and are
 validated (fail-fast) at process startup.
