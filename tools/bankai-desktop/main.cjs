@@ -35,7 +35,7 @@ if (process.platform === 'win32') Menu.setApplicationMenu(null);
 
 // Host the same frontend origin as the web app. This keeps Bankai's cookie
 // session, API runtime config, and OAuth callbacks on their registered origins.
-const WEB_URL = process.env.BANKAI_WEB_URL || 'https://bankai-frontend-staging.up.railway.app';
+const WEB_URL = process.env.BANKAI_WEB_URL || 'https://bankaisecurity.com';
 const WEB_ORIGIN = new URL(WEB_URL).origin;
 const isLocalDev = WEB_URL.startsWith('http://localhost:');
 const gotLock = app.requestSingleInstanceLock();
