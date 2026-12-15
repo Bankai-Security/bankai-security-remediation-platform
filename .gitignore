@@ -22,11 +22,6 @@ frontend/reports/
 /reports/
 /release/
 
-# Generated CDK assemblies and local deployment review snapshots
-infrastructure/cdk.out*/
-bankai-nonprod-phase34-change-set.json
-cdk-nonprod-migration*.diff.txt
-
 # Editor and OS
 .vscode/*
 !.vscode/extensions.json

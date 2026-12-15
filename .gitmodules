@@ -1,3 +1,0 @@
-[submodule "e2e-fixture-repo"]
-	path = e2e-fixture-repo
-	url = https://github.com/Bankai-Security/bankai-e2e-vulnerable.git
