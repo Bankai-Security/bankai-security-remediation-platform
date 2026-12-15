@@ -27,4 +27,6 @@ frontend/reports/
 !.vscode/extensions.json
 .idea
 .DS_Store
-.claude/settings.local.json
+
+# Coding agent files
+/.claude/
