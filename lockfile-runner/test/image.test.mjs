@@ -81,7 +81,8 @@ before(() => {
 
 after(() => {
   if (container && !process.env.KEEP_RUNNER) spawnSync("docker", ["rm", "-f", container]);
-  rmSync(work, { recursive: true, force: true });
+  // Tools in the setup containers leave links (a .venv python) that Windows will not unlink.
+  try { rmSync(work, { recursive: true, force: true }); } catch { /* temp dir; the OS cleans it */ }
 });
 
 describe("lockfile runner image", { concurrency: false }, () => {
