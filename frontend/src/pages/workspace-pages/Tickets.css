@@ -424,10 +424,6 @@
 .tcp-rows dd, .tcp-chip, .tcp-value, .tcp-env { overflow-wrap: normal; white-space: nowrap; }
 .tcp-value, .tcp-env { flex: 0 0 auto; }
 .tcp-rows dd .tcp-truncate { flex: 0 1 auto; }
-/* In a narrow card "● Passed" plus the environment chip outgrow the value column and spill over the label;
-   wrap the chip onto its own line instead, and keep the label whole. */
-.tcp-rows dt { white-space: nowrap; }
-.tcp-rows dd { flex-wrap: wrap; row-gap: 4px; }
 
 /* ---- Table view: one line of pipeline state per row, details expand underneath ---- */
 
