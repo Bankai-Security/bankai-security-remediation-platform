@@ -324,8 +324,8 @@ export async function createBranch(
 
   if (createRes.status === 403) {
     throw new GithubApiError(
-      "GitHub token lacks write access to create branches. Use a fine-grained token with " +
-        `"Contents: Read and write" for ${creds.repo}, or a classic token with the "repo" scope.`,
+      `Bankai has no write access to ${creds.repo}. Give the Bankai GitHub App "Contents: Read and write" and ` +
+        `"Pull requests: Read and write", and approve the update on the installation that covers ${creds.repo}.`,
       403,
     );
   }

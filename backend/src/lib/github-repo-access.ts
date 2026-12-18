@@ -2,11 +2,12 @@ import { createHash, createSign } from "node:crypto";
 import { env } from "../env.js";
 import { logger } from "./logger.js";
 
-// Repository access that survives a revoked user token. A project's saved GitHub OAuth token can stop working at any
-// time: GitHub keeps at most ten tokens per user and OAuth App and revokes the oldest when another is issued (every
-// reconnect, from any Bankai environment sharing the app, issues one), and users revoke apps. When that happens Bankai
-// falls back to a token for the Bankai GitHub App installation on the repository. Those are minted on demand from the
-// App's private key, so no user action can revoke them while the App stays installed.
+// Repository access that does not need reconnecting. A user's GitHub OAuth token can stop working at any time: GitHub
+// keeps at most ten tokens per user and OAuth App and revokes the oldest when another is issued (every reconnect or
+// GitHub sign-in, from any Bankai environment sharing the app, issues one), and users revoke apps. Tokens for the Bankai
+// GitHub App installation on the repository are minted on demand from the App's private key, so nothing a user does
+// revokes them while the App stays installed. So the App comes first whenever its installation can write to the
+// repository, and the saved OAuth token is used only when it cannot.
 
 const API = "https://api.github.com";
 const OAUTH_CHECK_TTL_MS = 10 * 60_000;
@@ -14,7 +15,15 @@ const INSTALLATION_TOKEN_MARGIN_MS = 5 * 60_000;
 
 type Fetch = typeof fetch;
 const oauthChecks = new Map<string, { accepted: boolean; until: number }>();
-const installationTokens = new Map<string, { token: string; expiresAt: number }>();
+type InstallationToken = { token: string; expiresAt: number; permissions: Record<string, string> };
+const installationTokens = new Map<string, InstallationToken>();
+
+/** Everything Bankai writes to a repository: fix branches and commits, and pull requests. */
+const WRITE_PERMISSIONS = ["contents", "pull_requests"] as const;
+
+function canWrite(permissions: Record<string, string>): boolean {
+  return WRITE_PERMISSIONS.every((name) => permissions[name] === "write" || permissions[name] === "admin");
+}
 
 export function githubAppConfigured(): boolean {
   return Boolean(env.BANKAI_GITHUB_APP_ID && env.BANKAI_GITHUB_APP_PRIVATE_KEY);
@@ -57,11 +66,11 @@ export async function oauthTokenAccepted(token: string, { fetchImpl = fetch, now
  * A token for the Bankai GitHub App installation on `repo` ("owner/name"), scoped to that one repository with every
  * permission the installation grants. Null when the App is not configured or not installed on the repository.
  */
-export async function installationTokenForRepo(repo: string, { fetchImpl = fetch, now = Date.now() }: { fetchImpl?: Fetch; now?: number } = {}): Promise<string | null> {
+export async function installationTokenForRepo(repo: string, { fetchImpl = fetch, now = Date.now() }: { fetchImpl?: Fetch; now?: number } = {}): Promise<InstallationToken | null> {
   if (!githubAppConfigured()) return null;
   const key = repo.toLowerCase();
   const cached = installationTokens.get(key);
-  if (cached && cached.expiresAt - INSTALLATION_TOKEN_MARGIN_MS > now) return cached.token;
+  if (cached && cached.expiresAt - INSTALLATION_TOKEN_MARGIN_MS > now) return cached;
   try {
     const jwt = githubAppJwt(Math.floor(now / 1000));
     const installation = await fetchImpl(`${API}/repos/${repo}/installation`, { headers: headers(jwt), signal: AbortSignal.timeout(15_000) });
@@ -73,9 +82,10 @@ export async function installationTokenForRepo(repo: string, { fetchImpl = fetch
       body: JSON.stringify({ repositories: [repo.split("/")[1]] }),
     });
     if (!issued.ok) throw new Error(`token request returned ${issued.status}`);
-    const body = (await issued.json()) as { token: string; expires_at: string };
-    installationTokens.set(key, { token: body.token, expiresAt: Date.parse(body.expires_at) });
-    return body.token;
+    const body = (await issued.json()) as { token: string; expires_at: string; permissions?: Record<string, string> };
+    const token = { token: body.token, expiresAt: Date.parse(body.expires_at), permissions: body.permissions ?? {} };
+    installationTokens.set(key, token);
+    return token;
   } catch (err) {
     logger.warn({ err, repo }, "Could not issue a Bankai GitHub App token for the repository");
     return null;
@@ -83,17 +93,19 @@ export async function installationTokenForRepo(repo: string, { fetchImpl = fetch
 }
 
 /**
- * The token Bankai uses for a connected repository: the saved OAuth token while GitHub accepts it, otherwise the
- * App installation token. When neither is confirmed usable it returns the saved token (if any), so callers report
- * GitHub's own error rather than "not connected".
+ * The token Bankai uses for a connected repository: the App installation token when the installation can write to the
+ * repository, else the saved OAuth token while GitHub accepts it, else any App installation token (read-only work still
+ * succeeds). When none is usable it returns the saved token (if any), so callers report GitHub's own error rather than
+ * "not connected".
  */
 export async function resolveRepositoryToken(repo: string, savedToken: string | null, options: { fetchImpl?: Fetch; now?: number } = {}):
   Promise<{ token: string; source: "oauth" | "app" } | null> {
+  const app = await installationTokenForRepo(repo, options);
+  if (app && canWrite(app.permissions)) return { token: app.token, source: "app" };
   if (savedToken && await oauthTokenAccepted(savedToken, options)) return { token: savedToken, source: "oauth" };
-  const appToken = await installationTokenForRepo(repo, options);
-  if (appToken) {
-    if (savedToken) logger.info({ repo }, "Saved GitHub token was rejected; using the Bankai GitHub App installation instead");
-    return { token: appToken, source: "app" };
+  if (app) {
+    logger.warn({ repo }, "Using a Bankai GitHub App token without write access: give the App Contents and Pull requests write access");
+    return { token: app.token, source: "app" };
   }
   return savedToken ? { token: savedToken, source: "oauth" } : null;
 }
