@@ -7,7 +7,10 @@ import { resetGithubRepoAccessCaches, resolveRepositoryToken } from "./github-re
 
 const NOW = Date.parse("2026-12-10T12:00:00Z");
 
-function github({ oauth = 200, installed = true }: { oauth?: number; installed?: boolean } = {}) {
+const WRITE = { contents: "write", pull_requests: "write", metadata: "read" };
+const READ_ONLY = { contents: "read", metadata: "read" };
+
+function github({ oauth = 200, installed = true, permissions = READ_ONLY }: { oauth?: number; installed?: boolean; permissions?: Record<string, string> } = {}) {
   const calls: string[] = [];
   const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
@@ -16,7 +19,7 @@ function github({ oauth = 200, installed = true }: { oauth?: number; installed?:
     if (path === "/repos/o/r/installation") return installed ? Response.json({ id: 9 }) : new Response("{}", { status: 404 });
     if (path === "/app/installations/9/access_tokens") {
       expect(JSON.parse(String(init?.body))).toEqual({ repositories: ["r"] });
-      return Response.json({ token: "ghs_app", expires_at: "2026-12-10T13:00:00Z" });
+      return Response.json({ token: "ghs_app", expires_at: "2026-12-10T13:00:00Z", permissions });
     }
     return new Response("{}", { status: 404 });
   });
@@ -26,10 +29,21 @@ function github({ oauth = 200, installed = true }: { oauth?: number; installed?:
 beforeEach(() => { appEnv.env.BANKAI_GITHUB_APP_PRIVATE_KEY = privateKey; resetGithubRepoAccessCaches(); });
 afterEach(() => vi.restoreAllMocks());
 
-it("keeps using the saved token while GitHub accepts it", async () => {
+it("uses the GitHub App first when its installation can write, so a revoked sign-in never needs a reconnect", async () => {
+  const { calls, fetchImpl } = github({ permissions: WRITE });
+  expect(await resolveRepositoryToken("o/r", "gho_saved", { fetchImpl, now: NOW })).toEqual({ token: "ghs_app", source: "app" });
+  expect(calls).not.toContain("GET /rate_limit");
+});
+
+it("keeps using the saved token while GitHub accepts it and the App installation is read-only", async () => {
   const { calls, fetchImpl } = github();
   expect(await resolveRepositoryToken("o/r", "gho_saved", { fetchImpl, now: NOW })).toEqual({ token: "gho_saved", source: "oauth" });
-  expect(calls).toEqual(["GET /rate_limit"]);
+  expect(calls).toContain("GET /rate_limit");
+});
+
+it("keeps using the saved token while GitHub accepts it and the App is not installed", async () => {
+  const { fetchImpl } = github({ installed: false });
+  expect(await resolveRepositoryToken("o/r", "gho_saved", { fetchImpl, now: NOW })).toEqual({ token: "gho_saved", source: "oauth" });
 });
 
 it("switches to the GitHub App when the saved token was revoked, instead of disconnecting the project", async () => {
@@ -53,7 +67,7 @@ it("caches the token check and the App token instead of calling GitHub on every 
   expect(calls.filter(call => call.endsWith("/access_tokens"))).toHaveLength(2);
 });
 
-it("a GitHub outage never switches credentials", async () => {
+it("a GitHub outage never switches credentials away from the saved token", async () => {
   const fetchImpl = vi.fn(async () => { throw new Error("network down"); }) as unknown as typeof fetch;
   expect(await resolveRepositoryToken("o/r", "gho_saved", { fetchImpl, now: NOW })).toEqual({ token: "gho_saved", source: "oauth" });
 });
