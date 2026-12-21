@@ -43,6 +43,8 @@ const envSchema = z.object({
   KIDO_SERVICE_TOKEN: optionalNonEmptyString,
   KIDO_MODEL: optionalNonEmptyString,
   KIDO_RUN_TIMEOUT_MS: z.coerce.number().int().positive().default(20 * 60_000),
+  // Independent fixes per Kido run (1-3); Kido keeps the best by its own checks. Each attempt costs a full run.
+  KIDO_ATTEMPTS: z.coerce.number().int().min(1).max(3).default(1),
 
   // The lockfile runner (lockfile-runner/), a separate service that rebuilds every lockfile a fix
   // affects with the project's real package manager. Without it, only npm lockfiles are repaired
