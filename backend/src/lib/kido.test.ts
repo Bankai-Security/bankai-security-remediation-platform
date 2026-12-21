@@ -61,6 +61,31 @@ describe("kido client", () => {
     expect(fetchMock.mock.calls[1]![0]).toBe(`https://kido.test/v1/runs/${RUN_ID}/result`);
   });
 
+  it("sends the task type and the repository's lessons", async () => {
+    fetchMock.mockResolvedValueOnce(json(202, { id: RUN_ID }));
+    const lessons = Array.from({ length: 8 }, (_, index) => ({ version: 1, n: index }));
+    await startKidoRun({ cloneUrl: "u", sha: "s", token: "t", goal: "g", taskType: "security_fix", lessons });
+    const body = JSON.parse(fetchMock.mock.calls[0]![1].body);
+    expect(body.task_type).toBe("security_fix");
+    expect(body.lessons).toHaveLength(6);
+    expect(body.lessons[0]).toEqual({ version: 1, n: 0 });
+    expect(body.attempts).toBeUndefined();
+  });
+
+  it("resumes a run that a Kido restart interrupted, with the repository token", async () => {
+    fetchMock
+      .mockResolvedValueOnce(json(202, { id: RUN_ID }))
+      .mockResolvedValueOnce(json(202, { status: "interrupted" }))
+      .mockResolvedValueOnce(json(202, { id: RUN_ID, status: "starting" }))
+      .mockResolvedValueOnce(json(202, { status: "running" }))
+      .mockResolvedValueOnce(json(200, { status: "completed", head_sha: "b".repeat(40), result }));
+    const outcome = await runKido({ cloneUrl: "u", sha: "b".repeat(40), token: "ghs_secret", goal: "g" }, { pollMs: 1 });
+    expect(outcome.result.status).toBe("completed");
+    const [url, init] = fetchMock.mock.calls[2]!;
+    expect(url).toBe(`https://kido.test/v1/runs/${RUN_ID}/resume`);
+    expect(JSON.parse(init.body)).toEqual({ repo: { token: "ghs_secret" } });
+  });
+
   it("reports a lost run", async () => {
     fetchMock.mockResolvedValueOnce(json(404, { error: "Unknown run" }));
     await expect(waitForKidoResult(RUN_ID, { pollMs: 1 })).rejects.toThrow(/restart/);

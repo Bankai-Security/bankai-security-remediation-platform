@@ -17,8 +17,10 @@ import {
   type TreeContentEntry,
 } from "../lib/github.js";
 import { kidoEnabled, KidoError, runKido, type KidoRunOutcome } from "../lib/kido.js";
+import { loadKidoLessons, saveKidoLesson } from "../lib/kido-lessons.js";
 import {
   buildKidoFixGoal,
+  kidoTaskTypeFor,
   checkKidoChanges,
   cloneUrlFor,
   decideKidoOutcome,
@@ -79,6 +81,7 @@ type RemediationEngine = "Bankai DeepSeek" | "Bankai Gemini" | "Kido";
  * why nothing will be committed (including when Kido only proposed a CI pipeline change).
  */
 async function remediateWithKido(input: {
+  projectId: string;
   ticket: FixPrTicketRow;
   finding: FixPrFindingRow;
   targetFilePath: string;
@@ -88,9 +91,16 @@ async function remediateWithKido(input: {
   branch: string;
 }): Promise<{ files: TreeContentEntry[]; outcome: KidoRunOutcome; setupUrl: string | null; setupNote: string | null } | null> {
   const { ticket, finding, github } = input;
+  const lessonScope = { projectId: input.projectId, repository: github.creds.repo };
+  const taskType = kidoTaskTypeFor({
+    findingType: finding.finding_type, filePath: input.targetFilePath, cwe: finding.cwe,
+    affectedPackages: finding.affected_packages ?? finding.component,
+  });
   let outcome: KidoRunOutcome;
   try {
     outcome = await runKido({
+      taskType,
+      lessons: await loadKidoLessons(lessonScope),
       cloneUrl: cloneUrlFor(github.creds),
       sha: input.baseSha,
       token: github.creds.token,
@@ -107,8 +117,9 @@ async function remediateWithKido(input: {
     await setTicketError(ticket.id, `${err instanceof KidoError ? err.message : "Kido could not run."} No repository changes were made.`);
     return null;
   }
-  logger.info({ ticketId: ticket.id, kidoRunId: outcome.runId, status: outcome.result.status, steps: outcome.result.steps,
+  logger.info({ ticketId: ticket.id, kidoRunId: outcome.runId, taskType, status: outcome.result.status, steps: outcome.result.steps,
     files: outcome.result.changed_files.length, usage: outcome.result.usage, review: outcome.result.review }, "Kido remediation run finished");
+  await saveKidoLesson({ ...lessonScope, ticketId: ticket.id }, outcome);
 
   let setupUrl: string | null = null;
   let setupNote: string | null = null;
@@ -544,7 +555,7 @@ export async function processFixPrJob(job: Job<FixPrJobData>): Promise<void> {
       let commitMessage: string;
       if (!deterministicFix && kidoEnabled()) {
         // Kido clones the pinned commit, can change several files, and checks its own work.
-        const kido = await remediateWithKido({ ticket, finding, targetFilePath, github, baseSha, tree, branch });
+        const kido = await remediateWithKido({ projectId, ticket, finding, targetFilePath, github, baseSha, tree, branch });
         if (!kido) return;
         engine = "Kido";
         kidoRun = kido;

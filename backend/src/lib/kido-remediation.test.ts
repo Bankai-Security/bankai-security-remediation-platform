@@ -13,7 +13,7 @@ const github = vi.hoisted(() => ({
 }));
 vi.mock("./github.js", () => github);
 
-const { buildKidoFixGoal, buildKidoRetryGoal, checkKidoChanges, decideKidoOutcome, isLockfileComplaint, kidoLowConfidence, kidoPullRequestSection, kidoReviewNote, openKidoSetupPullRequest } =
+const { buildKidoFixGoal, buildKidoRetryGoal, checkKidoChanges, decideKidoOutcome, isLockfileComplaint, kidoLowConfidence, kidoProofLines, kidoPullRequestSection, kidoReviewNote, kidoTaskTypeFor, openKidoSetupPullRequest } =
   await import("./kido-remediation.js");
 
 const BASE = "c".repeat(40);
@@ -198,5 +198,60 @@ describe("openKidoSetupPullRequest", () => {
     github.deleteBranch.mockResolvedValue(true);
     await expect(openKidoSetupPullRequest(creds, "main", escalation, { ticketKey: "k", findingTitle: "x" })).rejects.toThrow("boom");
     expect(github.deleteBranch).toHaveBeenCalled();
+  });
+});
+
+describe("Kido's newer capabilities", () => {
+  const base = { status: "completed" as const, summary: "Fixed", changed_files: [{ path: "src/a.py", op: "modify" as const, diff: "", content: "x", before_sha: "1" }],
+    steps: 5, escalation: null, violations: [], usage: { total_tokens: 1000, cost_usd: 0.1234 }, checks: [],
+    review: { verdict: "approve" as const }, pr_description: null };
+  const outcomeOf = (result: Record<string, unknown>) => ({ runId: "r".repeat(32), headSha: "a".repeat(40), result: { ...base, ...result } });
+
+  it("sends code findings as security fixes and dependency work as remediation", () => {
+    expect(kidoTaskTypeFor({ findingType: "semgrep", filePath: "app/views.py", cwe: "CWE-89" })).toBe("security_fix");
+    expect(kidoTaskTypeFor({ findingType: "Bandit", filePath: "app/views.py" })).toBe("security_fix");
+    expect(kidoTaskTypeFor({ findingType: "npm-audit", filePath: "package-lock.json", cwe: "CWE-1321" })).toBe("remediation");
+    expect(kidoTaskTypeFor({ findingType: "gitleaks", filePath: "config.py", cwe: "CWE-798" })).toBe("remediation");
+    // Imported findings decide by what they carry.
+    expect(kidoTaskTypeFor({ findingType: "csv", filePath: "src/Login.java", cwe: "CWE-79" })).toBe("security_fix");
+    expect(kidoTaskTypeFor({ findingType: "csv", filePath: "pom.xml", cwe: "CWE-502" })).toBe("remediation");
+    expect(kidoTaskTypeFor({ findingType: null, filePath: "src/a.js", cwe: "CWE-79", affectedPackages: "lodash" })).toBe("remediation");
+    expect(kidoTaskTypeFor({ findingType: null, filePath: "src/a.js" })).toBe("remediation");
+  });
+
+  it("puts what Kido proved into the pull request", () => {
+    const section = kidoPullRequestSection(outcomeOf({
+      regression_test: { verified: true, command: "pytest tests/test_sqli.py" },
+      reproduction_checks: [{ kind: "reproduction", verified: true }, { kind: "bypass", verified: true }, { kind: "bypass", verified: false }],
+      build_check: { status: "ok" },
+      test_comparison: { new_failures: [], already_failing: ["t1"] },
+      variants: [{}, {}],
+      shrunk: { removed: [{}] },
+      attempts: [{}, {}], chosen_attempt: 2,
+    }));
+    expect(section).toContain("### Proof");
+    expect(section).toContain("fails without the fix and passes with it (`pytest tests/test_sqli.py`)");
+    expect(section).toContain("1 check reproduce");
+    expect(section).toContain("1 check confirm the fix also stops variations");
+    expect(section).toContain("compiles with the change");
+    expect(section).toContain("(1 already failed before the fix)");
+    expect(section).toContain("2 other places");
+    expect(section).toContain("kept attempt 2 of 2");
+    expect(section).toContain("$0.12");
+  });
+
+  it("leaves the proof out for runs that report none", () => {
+    expect(kidoProofLines(outcomeOf({}).result)).toEqual([]);
+    expect(kidoPullRequestSection(outcomeOf({}))).not.toContain("### Proof");
+  });
+
+  it("flags an approved fix as low confidence when Kido's checks found a problem", () => {
+    const broken = outcomeOf({ build_check: { status: "broken" } });
+    expect(decideKidoOutcome(broken)).toEqual({ action: "commit", lowConfidence: true });
+    expect(kidoReviewNote(broken.result)).toMatch(/build broken/);
+    const failing = outcomeOf({ test_comparison: { new_failures: ["test_login"] } });
+    expect(kidoLowConfidence(failing.result)).toBe(true);
+    expect(kidoReviewNote(failing.result)).toContain("test_login");
+    expect(kidoLowConfidence(outcomeOf({ build_check: { status: "ok" } }).result)).toBe(false);
   });
 });

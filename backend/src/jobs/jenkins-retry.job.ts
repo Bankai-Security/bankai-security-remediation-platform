@@ -9,6 +9,7 @@ import { supabaseAdmin } from "../lib/supabase.js";
 import { publishJenkinsEvidence } from "../lib/jenkins-evidence.js";
 import type { JenkinsRetryJobData } from "../lib/queue.js";
 import { kidoEnabled, KidoError, runKido } from "../lib/kido.js";
+import { loadKidoLessons, saveKidoLesson } from "../lib/kido-lessons.js";
 import { buildKidoRetryGoal, checkKidoChanges, cloneUrlFor, decideKidoOutcome, kidoCommitMessage, openKidoSetupPullRequest } from "../lib/kido-remediation.js";
 import type { TreeContentEntry } from "../lib/github.js";
 import { AUTO_FIX_RESET, ownsAutoFix } from "../lib/auto-fix.js";
@@ -98,8 +99,12 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
       // Kido works on the PR head with the build output as evidence and may change several files.
       step = "running Kido";
       let outcome: Awaited<ReturnType<typeof runKido>>;
+      const lessonScope = { projectId: input.projectId, repository: github.creds.repo };
       try {
+        // A build, deploy or verification repair is `remediation` work, whatever the original finding was.
         outcome = await runKido({
+          taskType: "remediation",
+          lessons: await loadKidoLessons(lessonScope),
           cloneUrl: cloneUrlFor(github.creds), sha: headSha, token: github.creds.token, evidence: failureLog,
           goal: buildKidoRetryGoal({
             title: finding.title, severity: finding.severity, cwe: finding.cwe, externalId: finding.external_id, filePath: targetPath,
@@ -113,6 +118,7 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
       }
       logger.info({ ticketId: input.ticketId, kidoRunId: outcome.runId, status: outcome.result.status, steps: outcome.result.steps,
         files: outcome.result.changed_files.length, usage: outcome.result.usage, review: outcome.result.review }, "Kido retry run finished");
+      await saveKidoLesson({ ...lessonScope, ticketId: input.ticketId }, outcome);
       let setupNote = "";
       let setupUrl: string | null = null;
       if (outcome.result.escalation) {
