@@ -17,7 +17,7 @@ import {
   type TreeContentEntry,
 } from "./github.js";
 import { validateJenkinsfile } from "./jenkinsfile-generator.js";
-import type { KidoEscalation, KidoRunOutcome } from "./kido.js";
+import type { KidoEscalation, KidoRunOutcome, KidoTaskType } from "./kido.js";
 
 export const KIDO_SETUP_BRANCH_PREFIXES = ["bankai/setup-", "bankai/jenkinsfile-"];
 const MAX_CHANGED_FILES = 40;
@@ -57,6 +57,24 @@ function findingLines(finding: KidoGoalFinding): string[] {
     finding.fixedVersions ? `Scanner-reported fixed versions: ${finding.fixedVersions}` : null,
     finding.remediationGuidance ? `Guidance: ${finding.remediationGuidance.slice(0, 2_000)}` : null,
   ].filter((line): line is string => Boolean(line));
+}
+
+// Scanners that report a flaw in the project's own code, not in a dependency or a leaked secret.
+const CODE_SCANNERS = new Set(["semgrep", "bandit", "codeql", "gosec", "brakeman", "sonarqube", "snyk-code", "checkmarx", "fortify", "veracode", "eslint-security", "spotbugs", "find-sec-bugs"]);
+const DEPENDENCY_SCANNERS = new Set(["npm-audit", "pip-audit", "osv", "trivy", "dependabot", "snyk", "grype", "owasp-dependency-check", "gitleaks", "trufflehog"]);
+const MANIFEST_OR_LOCKFILE = /(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|requirements[^/]*\.txt|Pipfile(\.lock)?|pyproject\.toml|poetry\.lock|uv\.lock|pom\.xml|build\.gradle(\.kts)?|go\.(mod|sum)|Cargo\.(toml|lock)|Gemfile(\.lock)?|composer\.(json|lock)|[^/]*\.csproj|Dockerfile)$/i;
+
+/**
+ * Kido's `security_fix` workflow (reproduce, localize from the advisory, bypass checks) is for a vulnerability
+ * in the project's own code. Dependency upgrades, leaked secrets and CI/deploy repairs stay `remediation`.
+ */
+export function kidoTaskTypeFor(finding: { findingType?: string | null; filePath?: string | null; cwe?: string | null; affectedPackages?: string | null }): KidoTaskType {
+  const scanner = finding.findingType?.trim().toLowerCase().replace(/[\s_]+/g, "-") ?? "";
+  if (DEPENDENCY_SCANNERS.has(scanner)) return "remediation";
+  if (CODE_SCANNERS.has(scanner)) return "security_fix";
+  // Imported findings: a CWE in a source file with no package attached is a code flaw.
+  if (finding.affectedPackages?.trim() || (finding.filePath && MANIFEST_OR_LOCKFILE.test(finding.filePath))) return "remediation";
+  return finding.cwe?.trim() && finding.filePath?.trim() ? "security_fix" : "remediation";
 }
 
 export function buildKidoFixGoal(finding: KidoGoalFinding): string {
@@ -137,8 +155,8 @@ export function decideKidoOutcome(outcome: KidoRunOutcome): KidoDecision {
   switch (result.status) {
     case "completed":
       if (result.changed_files.length === 0) return result.escalation ? { action: "escalate_only" } : { action: "stop", message: `Kido finished without changing any files.${summary}` };
-      // Self-review that still asked for revisions (or could not run) is surfaced to the reviewer.
-      return { action: "commit", lowConfidence: result.review?.verdict !== "approve" };
+      // Self-review that still asked for revisions (or could not run), or a check that found a problem, is surfaced to the reviewer.
+      return { action: "commit", lowConfidence: kidoLowConfidence(result) };
     case "escalated":
       return { action: "escalate_only" };
     case "no_change":
@@ -174,8 +192,20 @@ export function openReviewIssues(result: KidoRunOutcome["result"], lockfilesRebu
   return lockfilesRebuilt ? issues.filter((issue) => !isLockfileComplaint(issue)) : issues;
 }
 
+/** Problems Kido's own checks found in the finished fix: a broken build or tests that newly fail. */
+export function kidoCheckProblems(result: KidoRunOutcome["result"]): string[] {
+  const problems: string[] = [];
+  if (result.build_check?.status === "broken") problems.push("Kido's build check found the build broken with this change.");
+  const failures = (result.test_comparison?.new_failures ?? []).filter((name): name is string => typeof name === "string");
+  if (failures.length) {
+    problems.push(`Tests that passed before now fail: ${failures.slice(0, 5).join(", ")}${failures.length > 5 ? ` and ${failures.length - 5} more` : ""}.`);
+  }
+  return problems;
+}
+
 /** Whether the committed fix is low confidence: a review that only flagged the (now rebuilt) lockfile no longer counts. */
 export function kidoLowConfidence(result: KidoRunOutcome["result"], lockfilesRebuilt = false): boolean {
+  if (kidoCheckProblems(result).length) return true;
   const review = result.review;
   if (review?.verdict === "approve") return false;
   if (review?.verdict !== "revise" || !lockfilesRebuilt) return true;
@@ -185,7 +215,7 @@ export function kidoLowConfidence(result: KidoRunOutcome["result"], lockfilesReb
 
 export function kidoReviewNote(result: KidoRunOutcome["result"], lockfilesRebuilt = false): string | null {
   const review = result.review;
-  const issues = openReviewIssues(result, lockfilesRebuilt);
+  const issues = [...kidoCheckProblems(result), ...openReviewIssues(result, lockfilesRebuilt)];
   if (issues.length) return issues.slice(0, 3).join(" ");
   if (review?.verdict !== "unavailable") return null;
   const reason = typeof review.error === "string" ? review.error.replace(/\s+/g, " ").replaceAll("`", "'").trim().slice(0, 200) : "";
@@ -197,10 +227,50 @@ export function kidoCommitMessage(subject: string, outcome: KidoRunOutcome): str
   return `${subject}\n\n${summary ? `${summary}\n\n` : ""}Changes prepared by Kido (run ${outcome.runId}) for Bankai.`;
 }
 
+const count = (value: unknown[] | null | undefined) => (Array.isArray(value) ? value.length : 0);
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const code = (text: string) => `\`${text.replaceAll("`", "'").slice(0, 200)}\``;
+
+/** What Kido proved about the fix, as Markdown list items; empty when the run reported nothing to prove. */
+export function kidoProofLines(result: KidoRunOutcome["result"]): string[] {
+  const lines: string[] = [];
+  const regression = result.regression_test;
+  if (regression?.verified) {
+    lines.push(`- **Regression test:** fails without the fix and passes with it${regression.command ? ` (${code(regression.command)})` : ""}.`);
+  } else if (regression) {
+    lines.push("- **Regression test:** written, but Kido could not show that it fails without the fix.");
+  }
+  const verified = (result.reproduction_checks ?? []).filter((check) => check?.verified);
+  const bypasses = verified.filter((check) => check.kind === "bypass").length;
+  const reproductions = verified.length - bypasses;
+  if (reproductions) lines.push(`- **Reproduction:** ${plural(reproductions, "check")} reproduce the problem on the original code and pass with the fix.`);
+  if (bypasses) lines.push(`- **Bypass checks:** ${plural(bypasses, "check")} confirm the fix also stops variations of the attack.`);
+  const build = result.build_check?.status;
+  if (build === "ok") lines.push("- **Build:** compiles with the change.");
+  else if (build === "broken") lines.push("- **Build:** broken with the change. Review before merging.");
+  const comparison = result.test_comparison;
+  if (comparison) {
+    const fresh = (comparison.new_failures ?? []).filter((name): name is string => typeof name === "string");
+    const old = comparison.already_failing ?? [];
+    lines.push(fresh.length
+      ? `- **Tests:** ${plural(fresh.length, "test")} newly fail: ${fresh.slice(0, 5).map(code).join(", ")}.`
+      : `- **Tests:** no test that passed before fails now${old.length ? ` (${old.length} already failed before the fix)` : ""}.`);
+  }
+  const variants = count(result.variants);
+  if (variants) lines.push(`- **Other instances:** Kido checked ${plural(variants, "other place")} with the same code.`);
+  const removed = count(result.shrunk?.removed);
+  if (removed) lines.push(`- **Minimized:** ${plural(removed, "change")} undone because the checks pass without ${removed === 1 ? "it" : "them"}.`);
+  const attempts = count(result.attempts);
+  if (attempts > 1 && result.chosen_attempt) lines.push(`- **Attempts:** kept attempt ${result.chosen_attempt} of ${attempts}, ranked by Kido's checks.`);
+  return lines;
+}
+
 /** Markdown for the PR body: Kido's own description plus the run's facts. */
 export function kidoPullRequestSection(outcome: KidoRunOutcome, setupPullRequestUrl?: string | null, lockfilesRebuilt = false): string {
   const { result } = outcome;
   const tokens = typeof result.usage?.total_tokens === "number" ? result.usage.total_tokens.toLocaleString("en-US") : null;
+  const cost = typeof result.usage?.cost_usd === "number" ? `$${result.usage.cost_usd.toFixed(2)}` : null;
+  const proof = kidoProofLines(result);
   const issues = result.review?.verdict === "revise" ? openReviewIssues(result, lockfilesRebuilt) : [];
   // Kido wrote its description before Bankai rebuilt the lockfiles, so it may still describe the old ones.
   const staleLockfileText = lockfilesRebuilt && [result.pr_description ?? "", result.summary ?? "", ...(result.review?.issues ?? [])].some(isLockfileComplaint);
@@ -209,9 +279,10 @@ export function kidoPullRequestSection(outcome: KidoRunOutcome, setupPullRequest
     "",
     staleLockfileText ? "> **Lockfiles:** Kido wrote the notes below before Bankai rebuilt the lockfiles with the real package manager. What they say about a stale or incomplete lockfile no longer applies; see the Lockfiles section." : null,
     result.pr_description?.trim() || (result.summary?.trim() ? `### Summary\n${result.summary.trim()}` : null),
+    proof.length ? `### Proof\n${proof.join("\n")}` : null,
     issues.length ? `### Open review notes\n${issues.slice(0, 8).map((issue) => `- ${issue}`).join("\n")}` : null,
     setupPullRequestUrl ? `### CI pipeline change\nKido also proposed a CI pipeline change. It is in a separate setup pull request for review: ${setupPullRequestUrl}` : null,
-    `<sub>Kido run \`${outcome.runId}\` · ${result.steps} steps${tokens ? ` · ${tokens} tokens` : ""} · self-review: ${result.review?.verdict ?? "not run"} · files: ${result.changed_files.map((file) => `\`${file.path}\``).join(", ") || "none"}</sub>`,
+    `<sub>Kido run \`${outcome.runId}\` · ${result.steps} steps${tokens ? ` · ${tokens} tokens` : ""}${cost ? ` · ${cost}` : ""} · self-review: ${result.review?.verdict ?? "not run"} · files: ${result.changed_files.map((file) => `\`${file.path}\``).join(", ") || "none"}</sub>`,
   ].filter((part): part is string => Boolean(part)).join("\n\n");
 }
 

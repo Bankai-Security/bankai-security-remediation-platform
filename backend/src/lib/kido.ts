@@ -23,6 +23,22 @@ export interface KidoEscalation {
   reason: string;
 }
 
+/** What a run established about the repository (commands that worked, missing tools, where the fix went).
+ * Opaque to Bankai: kept per project and repository and sent back to later runs as `lessons`. */
+export type KidoLesson = Record<string, unknown>;
+
+/** Kido's task types. `security_fix` is for a vulnerability in the project's own code: Kido reproduces it,
+ * localizes it from the advisory and writes a bypass check. `remediation` covers dependency, CI and deployment work. */
+export type KidoTaskType = "remediation" | "security_fix" | "bug_fix" | "feature";
+
+export interface KidoRegressionTest {
+  verified?: boolean;
+  command?: string;
+  tests?: string[];
+  exit_with_fix?: number | null;
+  exit_without_fix?: number | null;
+}
+
 export interface KidoResult {
   status: KidoRunStatus;
   summary: string;
@@ -35,6 +51,16 @@ export interface KidoResult {
   /** `error` says why the review could not run when the verdict is "unavailable". */
   review: { verdict: "approve" | "revise" | "unavailable"; issues?: string[]; revisions?: number; error?: string } | null;
   pr_description: string | null;
+  /** Fields below come from newer Kido versions; older services omit them. */
+  regression_test?: KidoRegressionTest | null;
+  test_comparison?: { new_failures?: string[]; already_failing?: string[]; command?: string } | null;
+  reproduction_checks?: Array<{ kind?: string; command?: string; verified?: boolean }> | null;
+  build_check?: { status?: "ok" | "broken" | "unavailable"; checks?: unknown[] } | null;
+  variants?: unknown[] | null;
+  attempts?: unknown[] | null;
+  chosen_attempt?: number | null;
+  shrunk?: { removed?: unknown[] } & Record<string, unknown> | null;
+  lesson?: KidoLesson | null;
 }
 
 export interface KidoRunOutcome {
@@ -51,6 +77,9 @@ export interface KidoRunRequest {
   goal: string;
   evidence?: string;
   budget?: { max_steps?: number; max_total_tokens?: number };
+  taskType?: KidoTaskType;
+  /** Earlier runs' `result.lesson` for this same repository, most recent first. */
+  lessons?: KidoLesson[];
 }
 
 export class KidoError extends Error {
@@ -66,6 +95,9 @@ export function kidoEnabled(): boolean {
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_EVIDENCE_CHARS = 60_000;
+const MAX_LESSONS = 6;
+// How often to ask Kido to resume a run its restart left `interrupted` (a private repository needs the token again).
+const RESUME_INTERVAL_MS = 30_000;
 
 function endpoint(path: string): string {
   return `${env.KIDO_URL!.replace(/\/+$/, "")}${path}`;
@@ -102,6 +134,11 @@ export async function startKidoRun(input: KidoRunRequest): Promise<string> {
       budget: input.budget,
       model: env.KIDO_MODEL,
       self_review: true,
+      task_type: input.taskType,
+      lessons: input.lessons?.length ? input.lessons.slice(0, MAX_LESSONS) : undefined,
+      // Several attempts multiply the cost; a run with more than one is not resumed after a Kido restart.
+      attempts: env.KIDO_ATTEMPTS > 1 ? env.KIDO_ATTEMPTS : undefined,
+      stop_when_proven: env.KIDO_ATTEMPTS > 1 ? true : undefined,
     }),
   });
   if (response.status === 429) throw new KidoError("Kido is at its limit of concurrent runs. Retry shortly.", 429);
@@ -112,21 +149,29 @@ export async function startKidoRun(input: KidoRunRequest): Promise<string> {
   return body.id;
 }
 
+/** Continues a run Kido's restart left `interrupted`, from its last checkpoint. False if Kido refused. */
+export async function resumeKidoRun(runId: string, token: string): Promise<boolean> {
+  const response = await kidoFetch(`/v1/runs/${runId}/resume`, { method: "POST", body: JSON.stringify({ repo: { token } }) })
+    .catch(() => null);
+  return response?.status === 202;
+}
+
 export async function cancelKidoRun(runId: string): Promise<void> {
   await kidoFetch(`/v1/runs/${runId}/cancel`, { method: "POST", body: "{}" }).catch(() => undefined);
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Polls until the run finishes. Cancels it on timeout. */
+/** Polls until the run finishes. Resumes it (with `token`) if a Kido restart interrupted it. Cancels it on timeout. */
 export async function waitForKidoResult(
   runId: string,
-  options: { timeoutMs?: number; pollMs?: number } = {},
+  options: { timeoutMs?: number; pollMs?: number; token?: string } = {},
 ): Promise<KidoRunOutcome> {
   const timeoutMs = options.timeoutMs ?? env.KIDO_RUN_TIMEOUT_MS;
   const pollMs = options.pollMs ?? 3_000;
   const deadline = Date.now() + timeoutMs;
   let transientFailures = 0;
+  let lastResume = 0;
   for (;;) {
     let response: Response | null = null;
     try {
@@ -149,6 +194,13 @@ export async function waitForKidoResult(
       }
     } else if (response) {
       transientFailures = 0;
+      const pending = (await response.json().catch(() => ({}))) as { status?: string };
+      // Kido restarted mid-run. A private repository cannot be re-cloned without its token, which Kido never
+      // stores, so the run waits for us to resume it from its checkpoint.
+      if (pending.status === "interrupted" && options.token && Date.now() - lastResume >= RESUME_INTERVAL_MS) {
+        lastResume = Date.now();
+        await resumeKidoRun(runId, options.token);
+      }
     }
     if (Date.now() + pollMs > deadline) {
       await cancelKidoRun(runId);
@@ -160,5 +212,5 @@ export async function waitForKidoResult(
 
 export async function runKido(input: KidoRunRequest, options?: { timeoutMs?: number; pollMs?: number }): Promise<KidoRunOutcome> {
   const runId = await startKidoRun(input);
-  return waitForKidoResult(runId, options);
+  return waitForKidoResult(runId, { ...options, token: input.token });
 }
