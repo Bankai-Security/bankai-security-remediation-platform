@@ -10,7 +10,7 @@ Goal: clear modules without changing what Bankai does or how it is deployed. It 
 | D | Verification becomes Quincy | Done |
 | E | Kido contract, tested against the real service | Done |
 | F | Integrations, remediation, tickets, dependency rules, documents | Done |
-| G | [Staging validation](STAGING_VALIDATION.md) | Mostly passed; Jenkins and evidence not run |
+| G | [Staging validation](STAGING_VALIDATION.md) | Mostly passed; moving Jira issues to In Review failed |
 
 ## Changes in behaviour
 

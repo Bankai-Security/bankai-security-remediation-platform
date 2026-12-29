@@ -29,8 +29,8 @@ Use a test project and a test repository.
 | Fix a dependency | The lockfile is rebuilt | Passed: the lockfile was rebuilt |
 | Fix that changes an executable script | It stays executable | Not run here; covered by a unit test |
 | GitHub webhook | A new commit starts a pull request scan | Passed: both pull requests were scanned |
-| Bankai Desktop and Jenkins (no automated test of a real build) | Connected; a build reports its result | Not run |
-| Deployment evidence | Appears on the pull request and in Jira | Not run; it needs a Jenkins build |
+| Bankai Desktop and Jenkins (no automated test of a real build) | Connected; a build reports its result | Passed for both fixes, on the second attempt to connect (see below) |
+| Deployment evidence | Appears on the pull request and in Jira | Passed for both fixes: deployed to a temporary environment, the running image matched the build, evidence published to both |
 | Queues | No failed or stuck jobs after an hour | Not run: watched for about 20 minutes, no new failures |
 
 Write "failed" or "not run" where that is the truth. Production normally waits until every row passes.
@@ -44,3 +44,7 @@ None of these comes from the restructuring as far as the code and older logs sho
 | Moving a Jira issue to In Review fails | The issue keeps its old status while the pull request is open | Check whether the Jira project offers an "In Review" step |
 | The `kido_lessons` migration was not applied | Kido started every fix without earlier lessons | Applied to staging and production on 2026-12-29; the table exists and refuses public access. Saving a lesson is not yet confirmed: check after the next Kido fix |
 | Reconnecting GitHub can leave the old webhook behind | GitHub's calls to it are refused; the new one works | Delete the old webhook, then fix the reconnect |
+| Desktop can start a new build agent before Docker has removed the old one | Connecting Jenkins fails with "container name is already in use"; trying again works | Wait for the removal to finish |
+| Desktop stops an agent image build after 15 minutes | Setup can fail on a slow connection; it took about 13 minutes here | Raise the limit or show progress |
+
+Staging and production copies of Desktop on one computer share one Jenkins and one pipeline per repository. The last copy to connect owns the pipeline, so disconnect the staging copy after testing and open the project in the production copy.
