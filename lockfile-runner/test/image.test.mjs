@@ -22,9 +22,9 @@ function docker(args, input) {
   return result.stdout;
 }
 
-/** Runs a shell script in the image with the case's repository mounted at /w/repo. */
+/** Runs a shell script in the image with the case's repository mounted at /w/repo. On Linux its files belong to root, so it lets the test change them. */
 function sh(dir, script) {
-  return docker(["run", "--rm", "--user", "0", "--entrypoint", "sh", "-e", "HOME=/tmp/h", "-e", "COREPACK_ENABLE_DOWNLOAD_PROMPT=0", "-e", "CARGO_HOME=/tmp/cargo", "-e", "GOFLAGS=-mod=mod", "-v", `${dir}:/w`, "-w", "/w/repo", IMAGE, "-ec", script]).toString();
+  return docker(["run", "--rm", "--user", "0", "--entrypoint", "sh", "-e", "HOME=/tmp/h", "-e", "COREPACK_ENABLE_DOWNLOAD_PROMPT=0", "-e", "CARGO_HOME=/tmp/cargo", "-e", "GOFLAGS=-mod=mod", "-v", `${dir}:/w`, "-w", "/w/repo", IMAGE, "-ec", `${script}\nchmod -R a+rwX /w`]).toString();
 }
 
 function writeFiles(root, files) {

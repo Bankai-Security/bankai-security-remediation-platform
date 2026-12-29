@@ -2,18 +2,15 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Request, Response } from "express";
 import { decrypt } from "../lib/crypto.js";
 import { enqueueRepoScan } from "../lib/queue.js";
-import { resumeAfterSetupPullRequest } from "../lib/auto-fix.js";
-import { KIDO_SETUP_BRANCH_PREFIXES } from "../lib/kido-remediation.js";
-import { getPullRequest, upsertHostedCiEvidenceComment } from "../lib/github.js";
-import { issueRepositoryAppCredentials } from "../lib/github-app-token.js";
+import { resumeAfterSetupPullRequest } from "../modules/remediation/auto-fix.js";
+import { KIDO_SETUP_BRANCH_PREFIXES } from "../modules/remediation/kido-remediation.js";
+import { getPullRequest, upsertHostedCiEvidenceComment } from "../modules/integrations/github/github.js";
+import { issueRepositoryAppCredentials } from "../modules/integrations/github/github-app-token.js";
 import { logger } from "../lib/logger.js";
 import { supabaseAdmin } from "../lib/supabase.js";
 import type { JenkinsDeploymentConfiguration } from "./jenkins-settings.controller.js";
-import {
-  loadGithubCreds,
-  markTicketPrClosedWithoutMerge,
-  markTicketPrMerged,
-} from "../lib/ticketing.js";
+import { loadGithubCreds } from "../modules/integrations/github/credentials.js";
+import { markTicketPrClosedWithoutMerge, markTicketPrMerged } from "../modules/tickets/lifecycle.js";
 
 interface WebhookProjectRow {
   github_repo: string | null;

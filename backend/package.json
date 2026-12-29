@@ -16,6 +16,7 @@
     "lint": "oxlint",
     "test": "vitest run",
     "test:junit": "vitest run --reporter=default --reporter=junit --outputFile.junit=reports/junit.xml",
+    "test:e2e": "vitest run --config vitest.e2e.config.ts",
     "test:component": "vitest run --config vitest.component.config.ts",
     "test:component:junit": "vitest run --config vitest.component.config.ts --reporter=default --reporter=junit --outputFile.junit=reports/component-junit.xml",
     "test:integration": "vitest run --config vitest.integration.config.ts",

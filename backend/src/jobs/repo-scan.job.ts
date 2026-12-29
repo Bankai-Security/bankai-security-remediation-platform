@@ -1,12 +1,12 @@
 import type { Job } from "bullmq";
 import { recordActivity } from "../lib/activity.js";
-import { loadGithubCreds } from "../lib/ticketing.js";
-import { GithubApiError } from "../lib/github.js";
+import { loadGithubCreds } from "../modules/integrations/github/credentials.js";
+import { GithubApiError } from "../modules/integrations/github/github.js";
 import { logger } from "../lib/logger.js";
-import { publishPullRequestScanEvidence } from "../lib/pr-scan-evidence.js";
+import { publishPullRequestScanEvidence } from "../modules/schrift/reporting/pr-scan-evidence.js";
 import type { RepoScanJobData } from "../lib/queue.js";
-import { runFullRepoScan, runPullRequestRepoScan, type RepoScanResult } from "../lib/repo-scan.js";
-import type { SlaPolicyDays } from "../lib/sla.js";
+import { runFullRepoScan, runPullRequestRepoScan, type RepoScanResult } from "../modules/orchestration/repo-scan.js";
+import type { SlaPolicyDays } from "../modules/findings/sla.js";
 import { supabaseAdmin } from "../lib/supabase.js";
 
 interface ScanProjectRow {

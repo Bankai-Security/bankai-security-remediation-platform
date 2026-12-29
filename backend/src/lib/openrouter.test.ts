@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { env } from "../env.js";
-import { generateFix } from "./gemini-fix.js";
+import { generateFix } from "../modules/remediation/gemini-fix.js";
 import { analyzeFiles } from "./gemini.js";
 
 const originalProvider = env.AI_PROVIDER;

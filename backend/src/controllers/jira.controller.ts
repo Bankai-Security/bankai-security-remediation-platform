@@ -3,10 +3,10 @@ import { recordActivity } from "../lib/activity.js";
 import { encrypt } from "../lib/crypto.js";
 import { env } from "../env.js";
 import { HttpError } from "../lib/http-error.js";
-import { JiraApiError, verifyConnection } from "../lib/jira.js";
+import { JiraApiError, verifyConnection } from "../modules/integrations/jira/jira.js";
 import { requireRole } from "../lib/roles.js";
 import { createUserScopedSupabaseClient } from "../lib/supabase.js";
-import { reconcileJiraTickets } from "../lib/ticketing.js";
+import { reconcileJiraTickets } from "../modules/tickets/jira-sync.js";
 import { displayNameFromUser } from "../lib/user-display.js";
 import type { ConnectJiraInput } from "../schemas/jira.schema.js";
 import type { SelectJiraOAuthProjectInput } from "../schemas/jira.schema.js";
@@ -21,7 +21,7 @@ import {
   saveJiraOAuthTokens,
   saveJiraAccountOAuthTokens,
   loadJiraAccountOAuthCredentials,
-} from "../lib/atlassian-oauth.js";
+} from "../modules/integrations/jira/atlassian-oauth.js";
 import { supabaseAdmin } from "../lib/supabase.js";
 
 function userScopedClient(req: Request) {

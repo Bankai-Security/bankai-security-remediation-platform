@@ -2,7 +2,7 @@
 
 ## Implementation status (2026-12-09)
 
-Implemented in `backend/src/lib/remediation-verification-state.ts` (`deriveVerificationState`):
+Implemented in `backend/src/modules/quincy/verification/remediation-verification-state.ts` (`deriveVerificationState`):
 - All 18 states below.
 - Per-state deadlines (`STATE_DEADLINE_MINUTES`), measured from the persisted timestamp that started each stage, so they survive a restart.
 - `ready` comes only from `pipelineReadiness`, using the PR head re-read at decision time.

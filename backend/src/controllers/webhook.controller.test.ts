@@ -19,9 +19,10 @@ const { enqueueRepoScan, getPullRequest, loadGithubCreds, scans, tickets, pipeli
 
 vi.mock("../lib/crypto.js", () => ({ decrypt: () => "test-hook-secret" }));
 vi.mock("../lib/queue.js", () => ({ enqueueRepoScan }));
-vi.mock("../lib/github.js", () => ({ getPullRequest, upsertHostedCiEvidenceComment: vi.fn() }));
+vi.mock("../modules/integrations/github/github.js", () => ({ getPullRequest, upsertHostedCiEvidenceComment: vi.fn() }));
 vi.mock("../lib/logger.js", () => ({ logger: { warn: vi.fn(), error: vi.fn() } }));
-vi.mock("../lib/ticketing.js", () => ({ loadGithubCreds, markTicketPrClosedWithoutMerge: vi.fn(), markTicketPrMerged: vi.fn() }));
+vi.mock("../modules/integrations/github/credentials.js", () => ({ loadGithubCreds }));
+vi.mock("../modules/tickets/lifecycle.js", () => ({ markTicketPrClosedWithoutMerge: vi.fn(), markTicketPrMerged: vi.fn() }));
 vi.mock("../lib/supabase.js", () => ({
   supabaseAdmin: {
     from: (table: string) => {

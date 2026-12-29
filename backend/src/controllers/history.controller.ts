@@ -1,8 +1,8 @@
 import type { Request, Response } from "express";
 import { HttpError } from "../lib/http-error.js";
-import { buildRemediationHistory, type HistoryFindingRow } from "../lib/remediation-history.js";
+import { buildRemediationHistory, type HistoryFindingRow } from "../modules/remediation/remediation-history.js";
 import { createUserScopedSupabaseClient } from "../lib/supabase.js";
-import { repairPrematureDoneTickets } from "../lib/ticketing.js";
+import { repairPrematureDoneTickets } from "../modules/tickets/lifecycle.js";
 
 type TicketRel = NonNullable<HistoryFindingRow["ticket"]>;
 
