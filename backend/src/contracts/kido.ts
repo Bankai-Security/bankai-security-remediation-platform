@@ -118,6 +118,26 @@ export const kidoResultSchema = z.object({
 });
 export type KidoResult = z.infer<typeof kidoResultSchema>;
 
+/** Answer to `POST /v1/runs` and to `/resume`, with status 202. */
+export const kidoRunStartedSchema = z.object({ id: z.string().regex(KIDO_RUN_ID), status: z.string() });
+
+/** `GET /v1/runs/{id}/result` with status 202: not finished. An `interrupted` run waits for `/resume`. */
+export const kidoRunPendingSchema = z.object({ status: z.enum(["starting", "running", "interrupted"]) });
+
+/** `GET /v1/runs/{id}/result` with status 200. A `failed` run still has a result, whose summary gives the reason. */
+export const kidoRunFinishedSchema = z.object({
+  status: z.enum(["completed", "failed", "cancelled"]),
+  /** The commit Kido cloned; null when it could not clone one. */
+  head_sha: z.string().nullable(),
+  result: kidoResultSchema.nullable(),
+});
+
+/** Body of `POST /v1/runs/{id}/resume`. Kido never stores the token, so a private repository needs it again. */
+export const kidoResumeRequestSchema = z.object({ repo: z.object({ token: z.string().min(1) }) });
+
+/** Every refusal (400, 401, 404, 409, 413, 429). */
+export const kidoErrorSchema = z.object({ error: z.string() });
+
 /** Where a result departs from the contract, as `path: problem code`. Names fields only, never their content. */
 export function kidoResultProblems(result: unknown): string[] {
   const parsed = kidoResultSchema.safeParse(result);
@@ -128,5 +148,7 @@ export function kidoResultProblems(result: unknown): string[] {
 export function kidoContractJsonSchema(): Record<string, unknown> {
   // "input" leaves objects open: a new optional field is not a breaking change.
   const schema = (value: z.ZodType) => z.toJSONSchema(value, { io: "input" });
-  return { version: `${KIDO_CONTRACT_MAJOR}.0`, run_request: schema(kidoRunRequestSchema), capabilities: schema(kidoCapabilitiesSchema), result: schema(kidoResultSchema) };
+  return { version: `${KIDO_CONTRACT_MAJOR}.0`, run_request: schema(kidoRunRequestSchema), capabilities: schema(kidoCapabilitiesSchema), result: schema(kidoResultSchema),
+    run_started: schema(kidoRunStartedSchema), run_pending: schema(kidoRunPendingSchema), run_finished: schema(kidoRunFinishedSchema.omit({ result: true })),
+    resume_request: schema(kidoResumeRequestSchema), error: schema(kidoErrorSchema) };
 }

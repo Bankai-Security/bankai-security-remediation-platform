@@ -6,6 +6,7 @@ Local clone paths are allowed here, which `kido serve` never does."""
 import json
 import os
 import sys
+import time
 
 import uvicorn
 
@@ -17,10 +18,16 @@ class ScriptedModel:
         self.replies = [json.dumps({"action": "tool", "tool": "edit_file", "arguments": edit}) for edit in edits]
 
     def chat(self, messages, structured=False):
+        # A run that is still working: until its caller cancels it, or this service is restarted without E2E_HOLD.
+        if os.environ.get("E2E_HOLD") and "HOLD-THIS-RUN" in str(messages):
+            time.sleep(0.2)
+            return json.dumps({"action": "tool", "tool": "read_file", "arguments": {"path": "package.json"}})
         return self.replies.pop(0) if self.replies else json.dumps({"action": "final", "answer": "Upgraded lodash."})
 
 
 port, results, edits = sys.argv[1:4]
 app = create_app(os.environ["KIDO_SERVICE_TOKEN"], provider_factory=lambda model: ScriptedModel(json.loads(edits)),
                  allow_local_repos=True, results_dir=results)
+# As `kido serve` does, but without resuming by itself: a private repository waits for its token, so Bankai must ask.
+app.state.manager.recover(automatic=False)
 uvicorn.run(app, host="127.0.0.1", port=int(port), log_level="warning")
