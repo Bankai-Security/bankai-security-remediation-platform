@@ -153,6 +153,13 @@ describe("a fix written by Kido", () => {
     expect(table("kido_lessons")).toMatchObject([{ project_id: "p1", repository: "acme/shop", lesson: { commands: ["pytest"] } }]);
   });
 
+  it("keeps a changed script executable", async () => {
+    repo.executable.add("app.py");
+    await run();
+    expect(repo.files(repo.pulls[0]!.head)["app.py"]).toBe("show(user_input)\n");
+    expect([...repo.executable]).toEqual(["app.py"]);
+  });
+
   it("commits nothing when Kido edits the pipeline or an unexpected version of a file", async () => {
     result.changed_files = [{ path: "Jenkinsfile", op: "create", diff: "", content: "x", before_sha: null }];
     await run();

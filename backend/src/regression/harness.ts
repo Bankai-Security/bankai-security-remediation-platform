@@ -142,6 +142,8 @@ export class FakeRepo {
   branches: Record<string, string> = {};
   pulls: Array<{ number: number; head: string; base: string; title: string; body: string }> = [];
   messages: string[] = [];
+  /** Files with the executable bit, on every branch. */
+  executable = new Set<string>();
   private trees: Record<string, Record<string, string>> = {};
 
   constructor(readonly name: string, files: Record<string, string>) { this.commit("main", files); }
@@ -174,13 +176,14 @@ export class FakeRepo {
     }
     if ((match = /^\/git\/trees\/(.+)$/.exec(path))) {
       const files = at(match[1]!);
-      return files ? json({ tree: Object.entries(files).map(([file, content]) => ({ path: file, type: "blob", mode: "100644", sha: blobSha(content) })) }) : missing();
+      return files ? json({ tree: Object.entries(files).map(([file, content]) => ({ path: file, type: "blob", mode: this.executable.has(file) ? "100755" : "100644", sha: blobSha(content) })) }) : missing();
     }
     if (path === "/git/trees" && method === "POST") {
       const files = { ...this.trees[body.base_tree] ?? this.commits[body.base_tree.replace("tree-", "")] };
       for (const item of body.tree as Row[]) {
         if (item.sha === null) delete files[item.path];
         else files[item.path] = item.content;
+        if (item.mode === "100755") this.executable.add(item.path); else this.executable.delete(item.path);
       }
       const id = `tree-${sha(JSON.stringify(files))}`;
       this.trees[id] = files;

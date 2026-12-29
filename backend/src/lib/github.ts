@@ -58,6 +58,8 @@ export interface GitTreeEntry {
   path: string;
   type: "blob" | "tree" | "commit";
   sha: string;
+  /** "100755" marks an executable file. */
+  mode?: string;
   size?: number;
 }
 
@@ -366,6 +368,7 @@ export interface TreeContentEntry {
   content: string;
   /** Remove this path from the tree instead of writing it (content is ignored). */
   delete?: boolean;
+  executable?: boolean;
 }
 
 // Inline `content` on each tree entry — GitHub creates the underlying blob
@@ -382,7 +385,7 @@ export async function createTree(
       base_tree: baseTreeSha,
       tree: entries.map((e) => e.delete
         ? { path: e.path, mode: "100644", type: "blob", sha: null }
-        : { path: e.path, mode: "100644", type: "blob", content: e.content }),
+        : { path: e.path, mode: e.executable ? "100755" : "100644", type: "blob", content: e.content }),
     }),
   });
   if (!res.ok) {
@@ -433,15 +436,17 @@ export interface CommittedFix {
 // Composes Git Data API calls into one commit that changes one or more files.
 // Not idempotent by itself — callers that may re-run (the fix-pr job) are expected
 // to check ticket.github_fix_commit_sha against the branch's current head sha first.
+// `tree` is the repository at baseSha: with it, a changed script such as mvnw stays executable.
 export async function commitFileToBranch(
   creds: GithubCredentials,
-  input: { branch: string; baseSha: string; message: string; files: TreeContentEntry[] },
+  input: { branch: string; baseSha: string; message: string; files: TreeContentEntry[]; tree?: GitTreeEntry[] },
 ): Promise<CommittedFix> {
   if (input.files.length === 0) {
     throw new Error("commitFileToBranch called with no files.");
   }
   const { treeSha: baseTreeSha } = await getCommit(creds, input.baseSha);
-  const treeSha = await createTree(creds, baseTreeSha, input.files);
+  const executable = new Set(input.tree?.filter((entry) => entry.mode === "100755").map((entry) => entry.path));
+  const treeSha = await createTree(creds, baseTreeSha, input.files.map((file) => executable.has(file.path) ? { ...file, executable: true } : file));
   const commitSha = await createCommit(creds, { message: input.message, treeSha, parentSha: input.baseSha });
   await updateBranchRef(creds, input.branch, commitSha);
   return { commitSha };

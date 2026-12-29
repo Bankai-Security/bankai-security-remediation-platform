@@ -648,6 +648,7 @@ export async function processFixPrJob(job: Job<FixPrJobData>): Promise<void> {
         baseSha,
         message: commitMessage,
         files: filesToCommit,
+        tree,
       });
 
       await supabase

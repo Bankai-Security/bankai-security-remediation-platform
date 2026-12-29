@@ -181,7 +181,7 @@ export async function processJenkinsRetryJob(job: Job<JenkinsRetryJobData>): Pro
     if (!ownsAutoFix(currentTicket)) return;
     step = "committing to the pull request branch";
     const { commitSha } = await commitFileToBranch(github.creds, {
-      branch: row.github_branch_name, baseSha: headSha, message, files,
+      branch: row.github_branch_name, baseSha: headSha, message, files, tree,
     });
     step = "queuing CI for the new commit";
     const {data: project} = await supabaseAdmin.from("projects").select("jenkins_deployment_config").eq("id", input.projectId).single();
