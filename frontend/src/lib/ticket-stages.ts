@@ -88,6 +88,8 @@ export function ticketStages(t: Ticket): Stage[] {
     { key: 'deploy', label: 'Deploy', state: deployState(t) },
     { key: 'verify', label: isLimitedVerification(t) ? 'Verified (limited)' : 'Verify', state: verifyState(t) },
   ];
+  // What passed belongs to a fix that was turned down, so it is no progress for this ticket.
+  if (t.githubPrState === 'closed') return stages.map((stage) => ({ ...stage, state: stage.key === 'fix' ? 'review' : stage.state === 'off' ? 'off' : 'idle' }));
   // The failed stage Kido is working on is in progress, not an error.
   if (autoFixActive(t) && t.autoFix?.status === 'fixing' && t.autoFix.stage) {
     const stage = stages.find((item) => item.key === t.autoFix!.stage);
@@ -133,6 +135,7 @@ export function ticketHeadline(t: Ticket): Headline {
   if (isAlreadyFixed(t)) return { tone: 'done', text: 'Already fixed, no longer detected',
     detail: 'A complete scan of the default branch no longer finds this issue, so Bankai closed the ticket.' };
   if (t.mergedFix) return { ...MERGED[t.mergedFix], ...(t.mergedFix === 'unconfirmed' && t.githubPrError ? { detail: t.githubPrError } : {}) };
+  if (t.githubPrState === 'closed') return { tone: 'review', text: 'Closed without merging', detail: 'The pull request was closed, so its fix is not on the default branch.' };
   const [fix, ci, deploy, verify] = ticketStages(t);
   const env = t.cdVerificationEnvironment ? ` on ${t.cdVerificationEnvironment}` : '';
   if (fix.state === 'error') return { tone: 'error', text: 'Automatic fix needs attention', detail: (t.githubPrError ?? t.githubBranchError) || undefined };

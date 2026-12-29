@@ -39,6 +39,13 @@ describe('ticketStages', () => {
     expect(merged({ status: 'Done', mergedFix: 'closed' }).tone).toBe('idle');
   });
 
+  it('does not show a pull request closed without merging as progress, whatever passed on it', () => {
+    const closed = t({ githubPrState: 'closed', githubPrError: 'Pull request was closed without being merged.', pipeline: { ...base.pipeline!, ready: false, reason: 'Pull request is closed', verificationState: 'skipped' } });
+    expect(states(closed)).toBe('fix:review ci:idle deploy:idle verify:idle');
+    expect(ticketHeadline(closed)).toMatchObject({ tone: 'review', text: 'Closed without merging' });
+    expect(states({ ...closed, cdStatus: 'not_configured', pipeline: undefined } as Ticket)).toBe('fix:review ci:idle deploy:off verify:off');
+  });
+
   it('shows a reopened ticket as work again, not as already fixed', () => {
     const ticket = t({ status: 'In Progress', githubPrState: 'resolved_externally', githubPrNumber: null, ciStatus: null, cdStatus: 'not_configured', cdVerificationStatus: 'not_configured', pipeline: undefined });
     expect(ticketHeadline(ticket).text).toBe('Preparing the fix pull request');
