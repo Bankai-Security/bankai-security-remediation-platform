@@ -36,11 +36,22 @@
   color: var(--color-text-muted);
 }
 
+/* The board follows the room it has, which also depends on the sidebar, not the window. */
+.tickets-board { container-type: inline-size; }
+
 .tickets-kanban {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
   align-items: start;
+}
+
+@container (max-width: 940px) {
+  .tickets-kanban { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container (max-width: 480px) {
+  .tickets-kanban { grid-template-columns: minmax(0, 1fr); }
 }
 
 .tickets-kanban-col {
@@ -370,7 +381,7 @@
 .tcp-retry:focus-visible, .tickets-card-details > summary:focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; }
 
 .tickets-kanban-card .tickets-kanban-card-meta { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tickets-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 10px; border-top: 1px solid var(--color-border); }
+.tickets-card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-top: 10px; border-top: 1px solid var(--color-border); }
 .tickets-card-foot .tickets-kanban-card-actions { margin: 0; }
 
 .tickets-card-details { margin: -4px 0 0; }
