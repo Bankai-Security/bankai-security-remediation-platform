@@ -27,6 +27,7 @@ function outcome(result: Partial<KidoResult>, headSha = BASE): KidoRunOutcome {
   return {
     runId: "f".repeat(32),
     headSha,
+    sandboxReady: true,
     result: { status: "completed", summary: "Upgraded log4j", changed_files: [], steps: 6, escalation: null, violations: [], usage: { total_tokens: 12345 },
       checks: [], review: { verdict: "approve" }, pr_description: "### Root cause\nOld log4j.", ...result },
   };
@@ -205,7 +206,7 @@ describe("Kido's newer capabilities", () => {
   const base = { status: "completed" as const, summary: "Fixed", changed_files: [{ path: "src/a.py", op: "modify" as const, diff: "", content: "x", before_sha: "1" }],
     steps: 5, escalation: null, violations: [], usage: { total_tokens: 1000, cost_usd: 0.1234 }, checks: [],
     review: { verdict: "approve" as const }, pr_description: null };
-  const outcomeOf = (result: Record<string, unknown>) => ({ runId: "r".repeat(32), headSha: "a".repeat(40), result: { ...base, ...result } });
+  const outcomeOf = (result: Record<string, unknown>) => ({ runId: "r".repeat(32), headSha: "a".repeat(40), sandboxReady: true, result: { ...base, ...result } });
 
   it("sends code findings as security fixes and dependency work as remediation", () => {
     expect(kidoTaskTypeFor({ findingType: "semgrep", filePath: "app/views.py", cwe: "CWE-89" })).toBe("security_fix");
@@ -241,8 +242,19 @@ describe("Kido's newer capabilities", () => {
   });
 
   it("leaves the proof out for runs that report none", () => {
-    expect(kidoProofLines(outcomeOf({}).result)).toEqual([]);
+    expect(kidoProofLines(outcomeOf({}))).toEqual([]);
     expect(kidoPullRequestSection(outcomeOf({}))).not.toContain("### Proof");
+  });
+
+  it("never presents test or build results as proof without a sandbox", () => {
+    const claims = { regression_test: { verified: true, command: "pytest" }, reproduction_checks: [{ kind: "bypass", verified: true }],
+      build_check: { status: "ok" }, test_comparison: { new_failures: [] }, shrunk: { removed: [{}] } };
+    const lines = kidoProofLines({ ...outcomeOf(claims), sandboxReady: false });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("Not tested");
+    const problems = kidoProofLines({ ...outcomeOf({ build_check: { status: "broken" }, test_comparison: { new_failures: ["test_login"] } }), sandboxReady: false }).join("\n");
+    expect(problems).toContain("broken with the change");
+    expect(problems).toContain("test_login");
   });
 
   it("flags an approved fix as low confidence when Kido's checks found a problem", () => {
