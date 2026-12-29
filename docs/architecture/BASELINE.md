@@ -27,7 +27,16 @@ Bankai's branch starts from the baseline plus two open pull requests: the contra
 | Kido: unit | 441 run, 8 skipped, none fail |
 | Kido: wheel | Builds |
 
-The lockfile runner, Kido and Jenkins images, the Jenkins plugin and the database tests were not run locally on the baseline commits. GitHub runs them on the branch (`images.yml`, `deploy.yml`, and Kido's `ci.yml`).
+These ran on GitHub on this branch, not on the baseline commits. The branch does not change the code they test.
+
+| Suite | Result |
+|---|---|
+| Images: Kido (also starts and answers `/v1/health`), four Jenkins images, the live test app | Build |
+| Jenkins plugin (Maven) | Pass |
+| All 70 migrations on an empty database | Apply |
+| Organisation rules in the database | Pass |
+
+The lockfile runner image test rebuilds real lockfiles from public registries; see the `image-lockfile-runner` check for its result.
 
 ## Problems that were already there
 
