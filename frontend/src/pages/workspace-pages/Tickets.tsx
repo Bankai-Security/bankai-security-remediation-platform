@@ -566,7 +566,7 @@ export default function Tickets() {
       ) : (
         <>
           {view === 'kanban' && (
-            <div className="tickets-kanban">
+            <div className="tickets-board"><div className="tickets-kanban">
               {columns.map((col) => (
                 <div
                   key={col.name}
@@ -679,7 +679,7 @@ export default function Tickets() {
                   </div>
                 </div>
               ))}
-            </div>
+            </div></div>
           )}
 
           {view === 'table' && (
