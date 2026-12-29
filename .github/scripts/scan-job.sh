@@ -5,8 +5,8 @@ set -euo pipefail
 export MSYS_NO_PATHCONV=1
 image=$1
 sha=$(printf 'a%.0s' {1..40})
-for user in 10001 0; do # a sandbox may start commands as root
-  docker run --rm -i --network none --user "$user" "$image" sh -s "$sha" <<'JOB'
+check() {
+  docker run --rm -i --network none --user "$1" "$image" sh -s "$sha" <<'JOB'
 set -eu
 mkdir -p /tmp/src/repo && cd /tmp/src
 printf 'import subprocess\n\ndef go(name):\n    subprocess.call("ls " + name, shell=True)\n' > repo/app.py
@@ -22,4 +22,8 @@ node -e '
   if (!scan.findings.some((item) => item.findingType === "bandit" && item.filePath === "app.py")) process.exit(1);
 '
 JOB
-done
+}
+check 10001 & normal=$!
+check 0 & root=$! # a sandbox may start commands as root
+wait "$normal"
+wait "$root"
