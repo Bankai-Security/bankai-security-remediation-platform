@@ -16,4 +16,6 @@ export interface RepositoryScan {
   filesScanned: number;
   /** Set when some Python packages could not be checked; see absenceIsEvidence. */
   partialPythonAudits?: PartialPythonAudits;
+  /** npm lockfiles in subfolders that npm could not read; see npmLockfileWasRead. */
+  unreadNpmLockfiles?: string[];
 }
