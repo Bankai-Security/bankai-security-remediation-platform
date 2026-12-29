@@ -34,7 +34,8 @@ describe("pull request scan evidence", () => {
     expect(upsertPullRequestScanEvidenceComment).toHaveBeenCalledOnce();
     const [, prNumber, comment] = upsertPullRequestScanEvidenceComment.mock.calls[0]!;
     expect(prNumber).toBe(42);
-    expect(comment).toContain("Passed");
+    expect(comment).toContain("**Scan:** Completed");
+    expect(comment).not.toContain("Passed");
     expect(comment).toContain("a".repeat(40));
     expect(comment).toContain("not added to baseline triage");
     expect(comment).not.toContain("top-secret-token");

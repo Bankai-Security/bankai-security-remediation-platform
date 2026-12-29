@@ -4,6 +4,8 @@ import { loadGithubCreds } from "../modules/integrations/github/credentials.js";
 import { GithubApiError } from "../modules/integrations/github/github.js";
 import { logger } from "../lib/logger.js";
 import { publishPullRequestScanEvidence } from "../modules/schrift/reporting/pr-scan-evidence.js";
+import { absenceIsEvidence } from "../modules/schrift/index.js";
+import { recordFindingRecheck } from "../modules/quincy/index.js";
 import type { RepoScanJobData } from "../lib/queue.js";
 import { runFullRepoScan, runPullRequestRepoScan, type RepoScanResult } from "../modules/orchestration/repo-scan.js";
 import type { SlaPolicyDays } from "../modules/findings/sla.js";
@@ -115,7 +117,16 @@ export async function processRepoScanJob(job: Job<RepoScanJobData>): Promise<voi
       throw new Error("Scan finished but the result could not be saved.");
     }
 
-    if (scanType === "pull_request") await publishPullRequestScanEvidence(projectId, scanId);
+    if (scanType === "pull_request") {
+      const scan = "scan" in result ? result.scan : null;
+      const recheck = scan && job.data.pullRequestNumber
+        ? await recordFindingRecheck({
+            projectId, pullRequestNumber: job.data.pullRequestNumber, baseSha: job.data.baseSha ?? null, headSha: headSha!, creds: github.creds, scan,
+            absenceIsEvidence: (finding) => absenceIsEvidence(scan.partialPythonAudits, finding),
+          })
+        : null;
+      await publishPullRequestScanEvidence(projectId, scanId, recheck);
+    }
 
     await supabase.from("projects").update({ status: "active" }).eq("id", projectId).eq("status", "not_connected");
 

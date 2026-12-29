@@ -12,7 +12,7 @@ Implemented in `backend/src/modules/quincy/verification/remediation-verification
 Still target, not implemented:
 - No background reconciler acts on an expired deadline yet. The state is re-derived and stored as `timed_out` when the ticket is read.
 - Superseded Jenkins builds are not cancelled automatically.
-- Nothing writes `vulnerability_recheck` yet, so the re-check shows "untested".
+- `vulnerability_recheck` is written after a pull request scan, for Jenkins runs only. It does not affect readiness. See `docs/architecture/QUINCY_ARCHITECTURE.md`.
 
 Restart reconciliation of Jenkins builds is done by Desktop (`findMatchingBuild` on run ID + SHA). Evidence publication keys are `(run_id, destination)`, and existing GitHub checks are reconciled by `external_id`.
 
