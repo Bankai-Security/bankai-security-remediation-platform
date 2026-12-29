@@ -1,0 +1,37 @@
+# Bankai's Kido client against the real Kido service, with a scripted model (backend/e2e). It deploys nothing.
+name: End to end
+
+on:
+  pull_request:
+    branches: [main, staging]
+  schedule:
+    - cron: '30 3 * * *' # daily, because Kido changes on its own
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kido:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Bankai-Security/kido-coding-agent
+          ref: main # what production runs
+          path: .kido
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install './.kido[server]'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+        working-directory: backend
+      - run: npm run test:e2e
+        working-directory: backend

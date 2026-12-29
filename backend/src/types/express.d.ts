@@ -1,6 +1,6 @@
 import type { User } from "@supabase/supabase-js";
 import type { ProjectRole } from "../lib/roles.js";
-import type { SlaPolicyDays } from "../lib/sla.js";
+import type { SlaPolicyDays } from "../modules/findings/sla.js";
 
 declare global {
   namespace Express {

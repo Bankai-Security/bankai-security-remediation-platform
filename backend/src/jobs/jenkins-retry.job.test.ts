@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../lib/supabase.js", () => ({ supabaseAdmin: {} }));
 vi.mock("../lib/queue.js", () => ({}));
 const { unexpectedFailureMessage } = await import("./jenkins-retry.job.js");
-const { GithubApiError } = await import("../lib/github.js");
+const { GithubApiError } = await import("../modules/integrations/github/github.js");
 
 describe("unexpectedFailureMessage", () => {
   it("says which step failed and why", () => {

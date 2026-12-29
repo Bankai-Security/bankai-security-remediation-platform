@@ -1,16 +1,14 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Request, Response } from "express";
-import { verifyCiArtifact } from "../lib/pipeline-artifact.js";
+import { canRebuildWithoutImage, ownsDeploymentVerification, publishJenkinsEvidence, verifyCiArtifact } from "../modules/quincy/index.js";
 import { HttpError } from "../lib/http-error.js";
 import { recordActivity } from "../lib/activity.js";
 import { requireRole } from "../lib/roles.js";
 import { supabaseAdmin } from "../lib/supabase.js";
-import { AUTO_FIX_RESET, startAutoFix, type AutoFixResult } from "../lib/auto-fix.js";
-import { verificationEvidence } from "../lib/remediation-loop.js";
-import { publishJenkinsEvidence } from "../lib/jenkins-evidence.js";
-import { getBranchHeadSha, getPullRequest, GithubApiError } from "../lib/github.js";
-import { loadGithubCreds } from "../lib/ticketing.js";
-import { canRebuildWithoutImage, ownsDeploymentVerification } from "../lib/remediation-verification-state.js";
+import { AUTO_FIX_RESET, startAutoFix, type AutoFixResult } from "../modules/remediation/auto-fix.js";
+import { verificationEvidence } from "../modules/remediation/remediation-loop.js";
+import { getBranchHeadSha, getPullRequest, GithubApiError } from "../modules/integrations/github/github.js";
+import { loadGithubCreds } from "../modules/integrations/github/credentials.js";
 
 const JENKINS_RUN_STALE_MS = 2 * 60_000;
 

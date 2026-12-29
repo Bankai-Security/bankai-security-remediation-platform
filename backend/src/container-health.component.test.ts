@@ -44,7 +44,7 @@ describe("packaged Bankai API", () => {
       .withNetwork(network)
       .withEnvironment(environment)
       .withCommand(["node", "dist/worker.js"])
-      .withWaitStrategy(Wait.forLogMessage(/Fix-retry worker listening/))
+      .withWaitStrategy(Wait.forLogMessage(/Bankai worker process starting/))
       .withStartupTimeout(120_000)
       .start();
   }, 120_000);

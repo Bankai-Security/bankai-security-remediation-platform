@@ -1,7 +1,7 @@
 // One-off ops script — run once after this deploy:
 //   npx tsx backend/scripts/backfill-pr-webhooks.ts
 //
-// registerWebhook (backend/src/lib/github.ts) now subscribes new webhooks to
+// registerWebhook (backend/src/modules/integrations/github/github.ts) now subscribes new webhooks to
 // both "push" and "pull_request" events, but every project connected before
 // that change has a hook registered with "push" only — its ticket will
 // never see a merge and flip to "Done" until the hook is updated. This
@@ -11,7 +11,7 @@
 // Best-effort per project: one project with a revoked/expired token must not
 // abort the run for every other project.
 import { decrypt } from "../src/lib/crypto.js";
-import { GithubApiError, updateWebhookEvents } from "../src/lib/github.js";
+import { GithubApiError, updateWebhookEvents } from "../src/modules/integrations/github/github.js";
 import { supabaseAdmin } from "../src/lib/supabase.js";
 
 interface ProjectRow {

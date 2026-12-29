@@ -1,10 +1,10 @@
 import type { Request, Response } from "express";
 import { toPublicActivityEvent } from "../lib/activity.js";
 import { HttpError } from "../lib/http-error.js";
-import type { Severity } from "../lib/finding-types.js";
-import { computeSlaStatus } from "../lib/sla.js";
+import type { Severity } from "../modules/findings/finding-types.js";
+import { computeSlaStatus } from "../modules/findings/sla.js";
 import { createUserScopedSupabaseClient } from "../lib/supabase.js";
-import { repairPrematureDoneTickets } from "../lib/ticketing.js";
+import { repairPrematureDoneTickets } from "../modules/tickets/lifecycle.js";
 
 function userScopedClient(req: Request) {
   return createUserScopedSupabaseClient(req.accessToken as string);

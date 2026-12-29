@@ -1,7 +1,7 @@
 import type { Request, Response } from "express";
 import { HttpError } from "../lib/http-error.js";
 import { requireRole } from "../lib/roles.js";
-import type { SlaPolicyDays } from "../lib/sla.js";
+import type { SlaPolicyDays } from "../modules/findings/sla.js";
 import { createUserScopedSupabaseClient } from "../lib/supabase.js";
 import type { UpdateSlaPolicyInput } from "../schemas/sla.schema.js";
 

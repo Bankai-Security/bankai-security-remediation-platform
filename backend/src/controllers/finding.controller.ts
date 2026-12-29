@@ -1,11 +1,10 @@
 import type { Request, Response } from "express";
 import { HttpError } from "../lib/http-error.js";
 import { requireRole } from "../lib/roles.js";
-import { computeSlaStatus, type SlaPolicyDays } from "../lib/sla.js";
+import { computeSlaStatus, type SlaPolicyDays } from "../modules/findings/sla.js";
 import { createUserScopedSupabaseClient } from "../lib/supabase.js";
-import type { Bucket, Severity } from "../lib/finding-types.js";
-import type { TicketStatus } from "../lib/ticket-status-sync.js";
-import { repairPrematureDoneTickets } from "../lib/ticketing.js";
+import type { Bucket, Severity, TicketStatus } from "../modules/findings/finding-types.js";
+import { repairPrematureDoneTickets } from "../modules/tickets/lifecycle.js";
 import type { UpdateFindingInput } from "../schemas/finding.schema.js";
 
 function userScopedClient(req: Request) {

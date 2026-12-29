@@ -1,0 +1,753 @@
+import type { Severity, TicketStatus } from "../../findings/finding-types.js";
+import { adfToPlainText, findingDescriptionToAdf, markdownToAdf } from "./adf.js";
+
+export interface JiraCredentials {
+  site: string;
+  email?: string;
+  apiToken?: string;
+  accessToken?: string;
+  cloudId?: string;
+}
+
+export class JiraApiError extends Error {
+  readonly status: number | undefined;
+
+  constructor(message: string, status?: number) {
+    super(message);
+    this.name = "JiraApiError";
+    this.status = status;
+  }
+}
+
+function baseUrl(site: string): string {
+  return `https://${site.trim().replace(/^https?:\/\//, "").replace(/\/+$/, "")}`;
+}
+
+function jiraFetch(creds: JiraCredentials, path: string, init: RequestInit = {}): Promise<Response> {
+  const isOAuth = Boolean(creds.accessToken && creds.cloudId);
+  const authHeader = isOAuth
+    ? `Bearer ${creds.accessToken}`
+    : `Basic ${Buffer.from(`${creds.email ?? ""}:${creds.apiToken ?? ""}`).toString("base64")}`;
+  const target = isOAuth ? `https://api.atlassian.com/ex/jira/${encodeURIComponent(creds.cloudId!)}` : baseUrl(creds.site);
+  return fetch(`${target}${path}`, {
+    ...init,
+    headers: {
+      Authorization: authHeader,
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      ...init.headers,
+    },
+  });
+}
+
+export async function verifyConnection(creds: JiraCredentials, projectKey: string): Promise<void> {
+  let me: Response;
+  try {
+    me = await jiraFetch(creds, "/rest/api/3/myself");
+  } catch {
+    throw new JiraApiError("Could not reach that Jira site — check the site URL.");
+  }
+  if (me.status === 401) throw new JiraApiError("Invalid email or API token.", 401);
+  if (!me.ok) throw new JiraApiError(`Could not reach Jira (status ${me.status}).`, me.status);
+
+  const proj = await jiraFetch(creds, `/rest/api/3/project/${encodeURIComponent(projectKey)}`);
+  if (proj.status === 404) throw new JiraApiError(`Project key "${projectKey}" was not found on this site.`, 404);
+  if (!proj.ok) throw new JiraApiError(`Could not verify the project key (status ${proj.status}).`, proj.status);
+}
+
+export async function upsertPipelineEvidenceComment(creds: JiraCredentials, issueKey: string, runId: string, markdown: string) {
+  const marker = `Bankai execution: ${runId}`;
+  const root = `/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment`;
+  const meResponse = await jiraFetch(creds, "/rest/api/3/myself");
+  if (!meResponse.ok) throw new JiraApiError("Jira evidence identity could not be verified.", meResponse.status);
+  const me = await meResponse.json() as {accountId?:string};
+  if (!me.accountId) throw new JiraApiError("Jira returned no evidence author identity.");
+  let existing: string | undefined;
+  for (let start=0;start<1000;start+=100) {
+    const response = await jiraFetch(creds, `${root}?startAt=${start}&maxResults=100`);
+    if (!response.ok) throw new JiraApiError("Jira evidence history could not be read.", response.status);
+    const page = await response.json() as {comments:Array<{id:string;body:unknown;author?:{accountId?:string}}>;total:number};
+    existing = page.comments.find(comment => comment.author?.accountId === me.accountId && JSON.stringify(comment.body).includes(marker))?.id;
+    if (existing || start+page.comments.length >= page.total) break;
+    if (start === 900 || page.comments.length === 0) throw new JiraApiError("Jira evidence history exceeds the safe reconciliation limit.");
+  }
+  const response = await jiraFetch(creds, existing ? `${root}/${encodeURIComponent(existing)}` : root,
+    {method:existing ? "PUT":"POST",body:JSON.stringify({body:markdownToAdf(`${marker}\n${markdown}`)})});
+  if (!response.ok) throw new JiraApiError("Jira evidence could not be saved.", response.status);
+  const result = await response.json() as {id:string};
+  return {external_id:result.id,external_url:`${baseUrl(creds.site)}/browse/${encodeURIComponent(issueKey)}?focusedCommentId=${encodeURIComponent(result.id)}`};
+}
+
+// Default Jira Cloud priority scheme.
+const SEVERITY_TO_PRIORITY: Record<Severity, string> = {
+  Critical: "Highest",
+  High: "High",
+  Medium: "Medium",
+  Low: "Low",
+};
+
+// Exported so callers can render an explicit "Priority: …" line in the
+// description (buildFindingDescription below), not just set Jira's native
+// priority field with it.
+export function severityToPriority(severity: Severity): string {
+  return SEVERITY_TO_PRIORITY[severity];
+}
+
+export interface FindingSummary {
+  id: string;
+  fingerprint: string;
+  externalId: string | null;
+  title: string;
+  severity: Severity;
+  cvssScore: number | null;
+  cwe: string | null;
+  component: string | null;
+  filePath: string | null;
+  findingType: string | null;
+  sourceStatus: string | null;
+  dateFound: string | null;
+  description: string | null;
+  fixAvailable: string | null;
+  sourceUrl: string | null;
+  commitSha: string | null;
+  lineStart: number | null;
+  lineEnd: number | null;
+  // The org-facing fields below drive the standardized ticket format — see
+  // buildFindingDescription. teamName/repository come from the project
+  // (Settings.tsx's "Team name" field and the connected GitHub repo,
+  // respectively); the rest come from the finding. findingCount/ttrStatus
+  // are computed by the caller (ticketing.ts) rather than stored.
+  teamName: string | null;
+  service: string | null;
+  environment: string | null;
+  findingCount: number;
+  ttrStatus: string;
+  cves: string | null;
+  repository: string | null;
+  affectedPackages: string | null;
+  currentVersions: string | null;
+  fixedVersions: string | null;
+  recommendations: string | null;
+}
+
+// Renders "Label: value", or null (meaning: omit this line entirely) when
+// there's nothing to show — sections below drop empty lines rather than
+// printing a placeholder like "—", so a ticket only ever shows fields that
+// actually have data.
+function line(label: string, value: string | number | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  const str = String(value).trim();
+  return str ? `${label}: ${str}` : null;
+}
+
+// A stored free-text block (e.g. `cves`, `affectedPackages`) may hold
+// several newline-separated items, rendered as-is so each item lands on its
+// own line — or null (section omitted) when there's nothing stored.
+function block(value: string | null): string | null {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+}
+
+// Same as block(), but bullets each non-empty line — used for
+// Recommendations specifically, which should read as an action list. Lines
+// that already start with "•" (e.g. a CSV column authored with bullets
+// already in it) are left alone rather than double-bulleted.
+function bulletBlock(value: string | null): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  const bulleted = trimmed
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => (l.startsWith("•") ? l : `• ${l}`))
+    .join("\n");
+  return bulleted || null;
+}
+
+// A titled group of lines — e.g. "Technical Details\n\nTitle: …\nSeverity: …".
+// Returns null (section omitted entirely) when every line in it was null,
+// so a section with nothing to say doesn't leave a bare heading behind.
+function section(title: string, lines: (string | null)[]): string | null {
+  const body = lines.filter((l): l is string => l !== null);
+  if (body.length === 0) return null;
+  return [title, "", ...body].join("\n");
+}
+
+function shortSha(sha: string | null): string | null {
+  return sha ? sha.slice(0, 8) : null;
+}
+
+function lineRange(start: number | null, end: number | null): string | null {
+  if (start === null) return null;
+  return end !== null && end !== start ? `${start}–${end}` : String(start);
+}
+
+// Section headers this function can produce, in render order — also used by
+// parseSectionBody (below) to know where a section's body text ends.
+export const DESCRIPTION_SECTION_HEADERS = [
+  "Overview",
+  "CVEs",
+  "Affected Packages",
+  "Current Versions",
+  "Fixed Versions",
+  "Recommendations",
+  "Technical Details",
+  "Description",
+  "Source",
+] as const;
+
+// Builds a self-contained issue description so the finding can be
+// remediated from the Jira ticket alone, without needing to cross-reference
+// Bankai. Grouped into titled sections (Overview, CVEs, Affected Packages,
+// Current Versions, Fixed Versions, Recommendations, Technical Details,
+// Description, Source) — each section, and each line within it, is only
+// included when there's real data for it, so nothing renders as a bare "—"
+// placeholder.
+//
+// Fingerprint (in Technical Details) is a portable identity marker: unlike
+// `ID`, which is a UUID scoped to one Bankai project's `findings` table,
+// `fingerprint` is content-derived (title/component/file, or
+// CWE/file/line-bucket) so the *same* underlying vulnerability scanned into
+// a different Bankai project pointed at this same Jira project produces the
+// same value. Repo (also in Technical Details) is the originating project's
+// github_repo — reconcileJiraTickets() uses it so two Bankai projects that
+// share one Jira project don't cross-link issues when fingerprints collide
+// (e.g. near-clone repos). Title, Severity, and Fingerprint always have a
+// value, so Technical Details (and the Fingerprint line specifically) is
+// never omitted. Every label here must keep its exact text —
+// parseFindingFieldsFromDescription / searchIssuesInProject below parse
+// them by label.
+export function buildFindingDescription(f: FindingSummary): string {
+  const sections = [
+    section("Overview", [
+      line("Team", f.teamName),
+      line("Service", f.service ?? "Unassigned"),
+      line("Environment", f.environment),
+      line("Priority", severityToPriority(f.severity)),
+      line("Finding Count", f.findingCount),
+      line("TTR Status", f.ttrStatus),
+      line("Repository", f.repository),
+    ]),
+    section("CVEs", [block(f.cves)]),
+    section("Affected Packages", [block(f.affectedPackages)]),
+    section("Current Versions", [block(f.currentVersions)]),
+    section("Fixed Versions", [block(f.fixedVersions)]),
+    section("Recommendations", [bulletBlock(f.recommendations)]),
+    section("Technical Details", [
+      line("Title", f.title),
+      line("Severity", f.severity),
+      line("CVSS Score", f.cvssScore),
+      line("CWE", f.cwe),
+      line("Component", f.component),
+      line("Scanner", f.findingType),
+      line("File", f.filePath),
+      line("Status", f.sourceStatus),
+      line("Date Found", f.dateFound),
+      line("Fix Available", f.fixAvailable),
+      line("Fingerprint", f.fingerprint),
+      // Machine-parseable repo identity for reconcile (distinct from the
+      // human-facing "Repository" Overview/Source lines). Omitted when the
+      // project has no connected github_repo — those issues fall through
+      // reconcile's legacy fingerprint-only path.
+      line("Repo", f.repository),
+      line("ID", f.externalId ?? f.id),
+    ]),
+    section("Description", [block(f.description)]),
+    // Repository alone would just duplicate the Overview line for no added
+    // value — only worth its own Source section alongside at least one of
+    // commit/file/lines/link, the detail Overview doesn't already show.
+    ...(() => {
+      const detail = [
+        line("Commit", shortSha(f.commitSha)),
+        line("File", f.filePath),
+        line("Lines", lineRange(f.lineStart, f.lineEnd)),
+        line("GitHub", f.sourceUrl),
+      ].filter((l): l is string => l !== null);
+      return detail.length > 0 ? [section("Source", [line("Repository", f.repository), ...detail])] : [];
+    })(),
+  ].filter((s): s is string => s !== null);
+
+  return sections.join("\n\n");
+}
+
+export interface CreateIssueInput {
+  projectKey: string;
+  title: string;
+  description: string;
+  severity: Severity;
+  dueDate: string | null;
+}
+
+const JIRA_SUMMARY_MAX_LENGTH = 225;
+
+function limitJiraSummary(summary: string): string {
+  const normalized = summary.trim();
+  if (normalized.length <= JIRA_SUMMARY_MAX_LENGTH) return normalized;
+
+  // Count UTF-16 code units (the length Jira's Java API validates) while
+  // iterating Unicode code points so truncation never splits a surrogate pair.
+  let result = "";
+  for (const character of normalized) {
+    if (result.length + character.length > JIRA_SUMMARY_MAX_LENGTH - 1) break;
+    result += character;
+  }
+  return `${result.trimEnd()}…`;
+}
+
+export interface CreatedIssue {
+  key: string;
+  url: string;
+}
+
+interface JiraBoard {
+  id: number;
+}
+
+interface JiraSprint {
+  id: number;
+  name: string;
+}
+
+interface JiraWriteResult {
+  ok: boolean;
+  status?: number | undefined;
+  message?: string | undefined;
+}
+
+async function readJiraError(res: Response, fallback: string): Promise<string> {
+  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  const reason =
+    (Array.isArray(body.errorMessages) ? body.errorMessages[0] : undefined) ??
+    (body.errors && typeof body.errors === "object" ? Object.values(body.errors as Record<string, unknown>)[0] : undefined);
+  return typeof reason === "string" ? reason : fallback;
+}
+
+async function listBoardSprints(creds: JiraCredentials, boardId: number, state: "active" | "future"): Promise<JiraSprint[] | null> {
+  const res = await jiraFetch(creds, `/rest/agile/1.0/board/${boardId}/sprint?state=${state}`);
+  if (!res.ok) return null;
+  const { values } = (await res.json()) as { values?: JiraSprint[] };
+  return values ?? [];
+}
+
+async function createFutureSprint(creds: JiraCredentials, boardId: number): Promise<JiraSprint | null> {
+  const res = await jiraFetch(creds, "/rest/agile/1.0/sprint", {
+    method: "POST",
+    body: JSON.stringify({ name: "Sprint 1", originBoardId: boardId }),
+  });
+  if (!res.ok) return null;
+  return (await res.json()) as JiraSprint;
+}
+
+export async function createIssue(creds: JiraCredentials, input: CreateIssueInput): Promise<CreatedIssue> {
+  const res = await jiraFetch(creds, "/rest/api/3/issue", {
+    method: "POST",
+    body: JSON.stringify({
+      fields: {
+        project: { key: input.projectKey },
+        summary: limitJiraSummary(input.title),
+        issuetype: { name: "Bug" },
+        description: findingDescriptionToAdf(input.description),
+        priority: { name: SEVERITY_TO_PRIORITY[input.severity] },
+        ...(input.dueDate ? { duedate: input.dueDate } : {}),
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    const reason =
+      (Array.isArray(body.errorMessages) ? body.errorMessages[0] : undefined) ??
+      (body.errors && typeof body.errors === "object" ? Object.values(body.errors as Record<string, unknown>)[0] : undefined);
+    throw new JiraApiError(typeof reason === "string" ? reason : `Jira issue creation failed (status ${res.status}).`, res.status);
+  }
+
+  const created = (await res.json()) as { key: string };
+  return { key: created.key, url: `${baseUrl(creds.site)}/browse/${created.key}` };
+}
+
+// Scrum projects put newly created issues in the Backlog until something
+// explicitly moves them into a sprint. Fresh Scrum projects may only have a
+// future Sprint 1, or no sprint yet. Kanban projects have no sprints at all.
+// Both are normal — this best-effort
+// lookup finds a target sprint so callers can add new issues to it. A project
+// with no board/sprint support just returns null and callers skip the move.
+export async function getTargetSprintId(creds: JiraCredentials, projectKey: string): Promise<number | null> {
+  try {
+    const boardsRes = await jiraFetch(creds, `/rest/agile/1.0/board?projectKeyOrId=${encodeURIComponent(projectKey)}`);
+    if (!boardsRes.ok) return null;
+    const { values: boards } = (await boardsRes.json()) as { values?: JiraBoard[] };
+    const board = boards?.[0];
+    if (!board) return null;
+
+    const activeSprints = await listBoardSprints(creds, board.id, "active");
+    if (activeSprints === null) return null;
+    if (activeSprints[0]) return activeSprints[0].id;
+
+    const futureSprints = await listBoardSprints(creds, board.id, "future");
+    if (futureSprints === null) return null;
+    const sprintOne = futureSprints.find((sprint) => sprint.name.trim().toLowerCase() === "sprint 1");
+    if (sprintOne) return sprintOne.id;
+    if (futureSprints[0]) return futureSprints[0].id;
+
+    const created = await createFutureSprint(creds, board.id);
+    return created?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// Never throws — same best-effort contract as transitionIssue.
+export async function addIssueToSprint(creds: JiraCredentials, sprintId: number, issueKey: string): Promise<JiraWriteResult> {
+  try {
+    const res = await jiraFetch(creds, `/rest/agile/1.0/sprint/${sprintId}/issue`, {
+      method: "POST",
+      body: JSON.stringify({ issues: [issueKey] }),
+    });
+    if (res.ok) return { ok: true };
+    return {
+      ok: false,
+      status: res.status,
+      message: await readJiraError(res, `Could not add issue to sprint (status ${res.status}).`),
+    };
+  } catch {
+    return { ok: false, message: "Could not reach Jira while adding issue to sprint." };
+  }
+}
+
+export interface BranchCommentResult {
+  ok: boolean;
+  status?: number | undefined;
+  message?: string | undefined;
+}
+
+// Never throws — same best-effort contract as addIssueToSprint. Posts a
+// comment linking the remediation branch so it's visible from the Jira
+// ticket itself, not just Bankai. Returns the failure reason (rather than a
+// plain boolean) so callers can log why, instead of a silent no-op.
+export async function addBranchComment(
+  creds: JiraCredentials,
+  issueKey: string,
+  branch: { name: string; url: string },
+): Promise<BranchCommentResult> {
+  try {
+    const res = await jiraFetch(creds, `/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment`, {
+      method: "POST",
+      body: JSON.stringify({
+        body: {
+          type: "doc",
+          version: 1,
+          content: [
+            {
+              type: "paragraph",
+              content: [
+                { type: "text", text: "Remediation branch created: " },
+                { type: "text", text: branch.name, marks: [{ type: "link", attrs: { href: branch.url } }] },
+              ],
+            },
+          ],
+        },
+      }),
+    });
+    if (res.ok) return { ok: true };
+
+    const body = (await res.json().catch(() => ({}))) as { errorMessages?: string[]; errors?: Record<string, unknown> };
+    const reason =
+      body.errorMessages?.[0] ?? (body.errors && typeof body.errors === "object" ? Object.values(body.errors)[0] : undefined);
+    return { ok: false, status: res.status, message: typeof reason === "string" ? reason : undefined };
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function transitionIssue(creds: JiraCredentials, issueKey: string, targetStatus: TicketStatus): Promise<boolean> {
+  try {
+    const path = `/rest/api/3/issue/${encodeURIComponent(issueKey)}/transitions`;
+    const available = await jiraFetch(creds, path);
+    if (!available.ok) return false;
+    const body = await available.json() as { transitions?: { id: string; name: string }[] };
+    const aliases: Record<TicketStatus, string[]> = {
+      "To Do": ["To Do", "Open", "Backlog"], "In Progress": ["In Progress", "In Development"],
+      "In Review": ["In Review", "Review"], Done: ["Done", "Closed", "Resolved"],
+    };
+    const transition = body.transitions?.find((item) => aliases[targetStatus].includes(item.name));
+    if (!transition) return false;
+    return (await jiraFetch(creds, path, { method: "POST", body: JSON.stringify({ transition: { id: transition.id } }) })).ok;
+  } catch { return false; }
+}
+
+export async function getIssueSnapshot(creds: JiraCredentials, issueKey: string): Promise<{ exists: boolean; status: TicketStatus | null }> {
+  try {
+    const response = await jiraFetch(creds, `/rest/api/3/issue/${encodeURIComponent(issueKey)}?fields=status`);
+    if (response.status === 404) return { exists: false, status: null };
+    if (!response.ok) return { exists: true, status: null };
+    const body = await response.json() as { fields?: { status?: { name?: string } } };
+    const statuses: Record<string, TicketStatus> = {
+      "to do": "To Do", open: "To Do", backlog: "To Do", "in progress": "In Progress",
+      "in development": "In Progress", "in review": "In Review", review: "In Review",
+      done: "Done", closed: "Done", resolved: "Done",
+    };
+    const name = body.fields?.status?.name?.toLowerCase();
+    return { exists: true, status: name ? statuses[name] ?? null : null };
+  } catch { return { exists: true, status: null }; }
+}
+
+export async function deleteIssue(creds: JiraCredentials, issueKey: string): Promise<boolean> {
+  try {
+    const response = await jiraFetch(creds, `/rest/api/3/issue/${encodeURIComponent(issueKey)}`, { method: "DELETE" });
+    return response.ok || response.status === 404;
+  } catch { return false; }
+}
+
+export interface UpdateIssueInput {
+  title: string;
+  description: string;
+  severity: Severity;
+  dueDate: string | null;
+}
+
+// Never throws — same best-effort contract as transitionIssue/deleteIssue.
+// PUT /rest/api/3/issue/{key} returns 204 with no body on success. Used to
+// push a Bankai ticket's fields onto an already-created Jira issue when the
+// underlying finding changes on a rescan (unlike createIssue, this can be
+// called repeatedly against the same issue).
+export async function updateIssue(creds: JiraCredentials, issueKey: string, input: UpdateIssueInput): Promise<boolean> {
+  try {
+    const res = await jiraFetch(creds, `/rest/api/3/issue/${encodeURIComponent(issueKey)}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        fields: {
+          summary: limitJiraSummary(input.title),
+          description: findingDescriptionToAdf(input.description),
+          priority: { name: SEVERITY_TO_PRIORITY[input.severity] },
+          duedate: input.dueDate,
+        },
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export interface JiraIssueSummary {
+  key: string;
+  url: string;
+  // null if the issue's description has no parseable "Fingerprint: <value>"
+  // line — e.g. a manually created issue, or one predating this feature.
+  fingerprint: string | null;
+  externalId?: string | null;
+  // Originating project's github_repo from the "Repo: …" Technical Details
+  // line. null for legacy issues written before that marker existed —
+  // reconcile keeps fingerprint-only matching for those (with a warning).
+  repo: string | null;
+  // The rest are only populated when `fingerprint` is non-null — parsing an
+  // issue that can never be linked or imported anyway is wasted work.
+  // Recovered from the issue's summary/description (the inverse of
+  // buildFindingDescription's format below) so reconcileJiraTickets()
+  // (ticketing.ts) can synthesize a brand-new local finding for an issue
+  // that has no match in this Bankai project — e.g. one created by a
+  // different Bankai project/account pointed at the same Jira project
+  // (and, after Repo filtering, the same github_repo).
+  title?: string | undefined;
+  service?: string | null;
+  severity?: Severity | null;
+  cvssScore?: number | null;
+  cwe?: string | null;
+  component?: string | null;
+  filePath?: string | null;
+  findingType?: string | null;
+  sourceStatus?: string | null;
+  dateFound?: string | null;
+  description?: string | null;
+  fixAvailable?: string | null;
+  sourceUrl?: string | null;
+  affectedPackages?: string | null;
+  currentVersions?: string | null;
+  fixedVersions?: string | null;
+  recommendations?: string | null;
+}
+
+const FINGERPRINT_LINE = /^Fingerprint:\s*(\S+)/m;
+const EM_DASH = "—"; // the "—" buildFindingDescription() writes for a missing value
+
+// Reads one "Label: value" line out of buildFindingDescription()'s format —
+// the inverse of that function. Returns null for a missing line or the
+// em-dash sentinel it writes for a null field.
+function parseLabelLine(text: string, label: string): string | null {
+  const match = new RegExp(`^${label}:\\s*(.*)$`, "m").exec(text);
+  if (!match) return null;
+  const value = match[1]!.trim();
+  return value === "" || value === EM_DASH ? null : value;
+}
+
+// Description is its own section (a bare "Description" heading followed by
+// body text) rather than a "Label: value" line, and its body may itself
+// contain embedded newlines (each became its own ADF paragraph,
+// indistinguishable from a new "line" once adfToPlainText rejoins them) —
+// so this captures everything between the "Description" heading and the
+// next known section heading (or end of string), rather than to end of line.
+function parseSectionBody(text: string, header: string): string | null {
+  const headerMatch = new RegExp(`^${header}$`, "m").exec(text);
+  if (!headerMatch) return null;
+
+  const rest = text.slice(headerMatch.index + headerMatch[0].length);
+  let end = rest.length;
+  for (const otherHeader of DESCRIPTION_SECTION_HEADERS) {
+    if (otherHeader === header) continue;
+    const otherMatch = new RegExp(`^${otherHeader}$`, "m").exec(rest);
+    if (otherMatch && otherMatch.index < end) end = otherMatch.index;
+  }
+
+  const value = rest.slice(0, end).trim();
+  return value === "" || value === EM_DASH ? null : value;
+}
+
+const VALID_SEVERITIES: readonly string[] = ["Critical", "High", "Medium", "Low"];
+
+interface ParsedFindingFields {
+  externalId: string | null;
+  title: string | null;
+  severity: Severity | null;
+  cvssScore: number | null;
+  cwe: string | null;
+  component: string | null;
+  filePath: string | null;
+  findingType: string | null;
+  sourceStatus: string | null;
+  dateFound: string | null;
+  description: string | null;
+  fixAvailable: string | null;
+  sourceUrl: string | null;
+  affectedPackages: string | null;
+  currentVersions: string | null;
+  fixedVersions: string | null;
+  recommendations: string | null;
+}
+
+function parseFindingFieldsFromDescription(text: string): ParsedFindingFields {
+  const severityRaw = parseLabelLine(text, "Severity");
+  const cvssRaw = parseLabelLine(text, "CVSS Score");
+  const cvssParsed = cvssRaw ? Number(cvssRaw) : NaN;
+
+  return {
+    externalId: parseLabelLine(text, "ID"),
+    title: parseLabelLine(text, "Title"),
+    severity: severityRaw && VALID_SEVERITIES.includes(severityRaw) ? (severityRaw as Severity) : null,
+    cvssScore: Number.isFinite(cvssParsed) ? cvssParsed : null,
+    cwe: parseLabelLine(text, "CWE"),
+    component: parseLabelLine(text, "Component"),
+    filePath: parseLabelLine(text, "File"),
+    findingType: parseLabelLine(text, "Scanner"),
+    sourceStatus: parseLabelLine(text, "Status"),
+    dateFound: parseLabelLine(text, "Date Found"),
+    description: parseSectionBody(text, "Description"),
+    fixAvailable: parseLabelLine(text, "Fix Available"),
+    sourceUrl: parseLabelLine(text, "GitHub"),
+    affectedPackages: parseSectionBody(text, "Affected Packages"),
+    currentVersions: parseSectionBody(text, "Current Versions"),
+    fixedVersions: parseSectionBody(text, "Fixed Versions"),
+    recommendations: parseSectionBody(text, "Recommendations"),
+  };
+}
+
+// Inverse of the `[${service}] ${title}` summary format written at
+// ticket.controller.ts:220 / ticketing.ts:250. The literal "Unassigned"
+// bracket value is a display fallback, not a real service name, so it maps
+// back to null rather than polluting the project's service list.
+function parseSummary(summary: string): { service: string | null; title: string } {
+  const match = /^\[(.+?)\]\s*(.*)$/.exec(summary);
+  if (!match) return { service: null, title: summary.trim() };
+  const service = match[1]!.trim();
+  return { service: service === "Unassigned" ? null : service, title: match[2]!.trim() };
+}
+
+// Lists every issue in the connected Jira project along with the
+// fingerprint (if any) parsed out of its description — plus, when a
+// fingerprint is present, every other finding field recoverable from the
+// description/summary — so reconcileJiraTickets() (ticketing.ts) can either
+// link an already-existing issue to a matching local finding, or synthesize
+// a brand-new one when no local match exists. Never throws —
+// returns whatever was collected before any failure (including [] if the
+// very first page fails), so a search-endpoint outage degrades to "no
+// reconciliation this run" rather than breaking the caller.
+//
+// NOTE: uses POST /rest/api/3/search/jql with cursor-based pagination
+// (nextPageToken), which superseded the older startAt/total-based
+// /rest/api/3/search endpoint. Verify this against a live Jira Cloud site
+// before relying on it — Atlassian's search endpoint/pagination contract
+// has changed over time and the exact current shape should be confirmed,
+// not assumed. Written defensively (capped page count, fails closed on any
+// shape mismatch) so an incorrect assumption here degrades gracefully
+// rather than looping or crashing.
+export async function searchIssuesInProject(creds: JiraCredentials, projectKey: string): Promise<JiraIssueSummary[]> {
+  const results: JiraIssueSummary[] = [];
+  let nextPageToken: string | undefined;
+  const jql = `project = "${projectKey}" ORDER BY created DESC`;
+  const MAX_PAGES = 50; // 50 * 100 = 5,000 issues ceiling
+
+  try {
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const res = await jiraFetch(creds, "/rest/api/3/search/jql", {
+        method: "POST",
+        body: JSON.stringify({
+          jql,
+          maxResults: 100,
+          fields: ["description", "summary"],
+          ...(nextPageToken ? { nextPageToken } : {}),
+        }),
+      });
+      if (!res.ok) return results;
+
+      const body = (await res.json()) as {
+        issues?: { key: string; fields?: { description?: unknown; summary?: string } }[];
+        nextPageToken?: string;
+        isLast?: boolean;
+      };
+      for (const issue of body.issues ?? []) {
+        const text = adfToPlainText(issue.fields?.description);
+        const match = FINGERPRINT_LINE.exec(text);
+        const fingerprint = match?.[1] ?? null;
+        const url = `${baseUrl(creds.site)}/browse/${issue.key}`;
+        if (!fingerprint) {
+          results.push({ key: issue.key, url, fingerprint: null, repo: null });
+          continue;
+        }
+
+        const fields = parseFindingFieldsFromDescription(text);
+        const summary = parseSummary(issue.fields?.summary ?? "");
+        results.push({
+          key: issue.key,
+          url,
+          fingerprint,
+          externalId: fields.externalId,
+          // "Repo:" is the machine marker (not Overview's "Repository:") —
+          // parseLabelLine("Repo") won't match "Repository:" because the
+          // label must be followed immediately by ":".
+          repo: parseLabelLine(text, "Repo"),
+          title: summary.title || fields.title || undefined,
+          service: summary.service,
+          severity: fields.severity,
+          cvssScore: fields.cvssScore,
+          cwe: fields.cwe,
+          component: fields.component,
+          filePath: fields.filePath,
+          findingType: fields.findingType,
+          sourceStatus: fields.sourceStatus,
+          dateFound: fields.dateFound,
+          description: fields.description,
+          fixAvailable: fields.fixAvailable,
+          sourceUrl: fields.sourceUrl,
+          affectedPackages: fields.affectedPackages,
+          currentVersions: fields.currentVersions,
+          fixedVersions: fields.fixedVersions,
+          recommendations: fields.recommendations,
+        });
+      }
+      if (body.isLast || !body.nextPageToken) return results;
+      nextPageToken = body.nextPageToken;
+    }
+    return results;
+  } catch {
+    return results;
+  }
+}

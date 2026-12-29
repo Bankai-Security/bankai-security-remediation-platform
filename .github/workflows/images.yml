@@ -1,0 +1,74 @@
+# Builds every image, starts the backend exactly as Railway does, and runs the database tests on an empty database.
+# It deploys nothing and uses no secrets.
+name: Images and database
+
+on:
+  pull_request:
+    branches: [main, staging]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Job names differ from those in deploy.yml: the branch rules require checks by name.
+jobs:
+  image-backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: docker build -t bankai-backend-component:phase2 backend # the context Railway uses
+      - run: npm ci
+        working-directory: backend
+      - run: npx vitest run --config vitest.container.config.ts
+        working-directory: backend
+      - run: bash .github/scripts/railway-start.sh bankai-backend-component:phase2
+
+  image-lockfile-runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run test:image # builds the image, then rebuilds real lockfiles with it
+        working-directory: lockfile-runner
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: frontend, context: ., file: deploy/Dockerfile }
+          - { name: verification-agent, context: infrastructure/jenkins/agent }
+          - { name: ci-agent, context: infrastructure/jenkins, file: infrastructure/jenkins/ci-agent/Dockerfile }
+          - { name: managed-controller, context: infrastructure/jenkins/managed-controller }
+          - { name: live-app, context: infrastructure/jenkins/live/app }
+          - { name: live-controller, context: infrastructure/jenkins/live/controller }
+    name: image-${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.name == 'managed-controller'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download bankai-credentials --pattern bankai-credentials.hpi --dir ${{ matrix.context }}
+      - env:
+          FILE: ${{ matrix.file || format('{0}/Dockerfile', matrix.context) }}
+          CONTEXT: ${{ matrix.context }}
+        # Once more after a pause: these images download from servers that sometimes do not answer.
+        run: docker build -f "$FILE" "$CONTEXT" || { sleep 30; docker build -f "$FILE" "$CONTEXT"; }
+
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash .github/scripts/database-tests.sh
