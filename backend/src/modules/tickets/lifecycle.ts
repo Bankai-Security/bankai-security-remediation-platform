@@ -7,6 +7,7 @@ import { loadJiraCreds } from "../integrations/jira/credentials.js";
 import { type JiraCredentials, transitionIssue } from "../integrations/jira/jira.js";
 import { AUTO_FIX_RESET } from "../remediation/auto-fix.js";
 import type { FindingForTicket, TicketingActor } from "./create-ticket.js";
+import { moveJiraIssue } from "./move-jira-issue.js";
 import { maybeEnqueueFixPrJob } from "./start-remediation.js";
 import { statusAllowedByCompletionGate } from "./ticket-status-sync.js";
 import { SELECT_TICKET, type TicketRow } from "./ticket.js";
@@ -107,7 +108,7 @@ export async function closeTicketsForResolvedFindings(
 
   if (jira) {
     const withJiraIssue = (closedRows ?? []).filter((t): t is { id: string; jira_issue_key: string } => !!t.jira_issue_key);
-    await Promise.allSettled(withJiraIssue.map((t) => transitionIssue(jira, t.jira_issue_key, "Done")));
+    await Promise.allSettled(withJiraIssue.map((t) => moveJiraIssue(supabase, jira, t.id, t.jira_issue_key, "Done")));
   }
 }
 
@@ -164,7 +165,7 @@ export async function markTicketPrMerged(
 
   if (ticket.jira_issue_key) {
     const jira = await loadJiraCreds(supabase, input.projectId);
-    if (jira) await transitionIssue(jira.creds, ticket.jira_issue_key, "In Review");
+    if (jira) await moveJiraIssue(supabase, jira.creds, ticket.id, ticket.jira_issue_key, "In Review");
   }
 
   await recordActivity(supabase, {
