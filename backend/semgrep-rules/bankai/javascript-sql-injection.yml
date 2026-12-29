@@ -1,0 +1,50 @@
+rules:
+  - id: javascript-sql-injection
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Data from an HTTP request is built into the text of an SQL query, so a caller can change the query. Pass the
+      value as a parameter (`query("... WHERE id = ?", [id])`), and choose column names from a fixed list.
+    metadata:
+      cwe: CWE-89
+      shortDescription: SQL injection from an HTTP request
+      security-severity: High
+    mode: taint
+    pattern-sources:
+      - label: REQUEST
+        patterns:
+          - pattern-either:
+              - pattern: $REQ.query
+              - pattern: $REQ.body
+              - pattern: $REQ.params
+              - pattern: $REQ.headers
+              - pattern: $REQ.cookies
+          - metavariable-regex: { metavariable: $REQ, regex: "^(req|request|ctx\\.request|ctx)$" }
+      # Both are needed, so that `client.query(req.body)` for something that is not SQL is not reported.
+      - label: SQL
+        patterns:
+          - pattern-either:
+              - pattern: |
+                  "$TEXT"
+              - pattern: |
+                  `...${...}...`
+          - pattern: $QUERY
+          - metavariable-regex:
+              metavariable: $QUERY
+              regex: (?is)^["'`]?\s*(select\s.+\sfrom|insert\s+into|update\s.+\sset|delete\s+from|replace\s+into|with\s.+\sas)\b
+    pattern-sanitizers:
+      - pattern: Number(...)
+      - pattern: parseInt(...)
+      - pattern: parseFloat(...)
+      - pattern: $DB.escape(...)
+      - pattern: $DB.escapeId(...)
+    pattern-sinks:
+      - requires: REQUEST and SQL
+        patterns:
+          - pattern-either:
+              - pattern: $DB.query($SQL, ...)
+              - pattern: $DB.execute($SQL, ...)
+              - pattern: $DB.raw($SQL, ...)
+              - pattern: $DB.$queryRawUnsafe($SQL, ...)
+              - pattern: $DB.$executeRawUnsafe($SQL, ...)
+          - focus-metavariable: $SQL

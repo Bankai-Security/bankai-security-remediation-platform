@@ -1,14 +1,14 @@
 import { object, str } from "./json.js";
 import { run, version } from "./process.js";
+import { semgrepRules } from "../static/semgrep.js";
 import type { ScannerRun } from "./types.js";
 
 /** What a scanner's answer depended on besides the code. */
 export type ToolDetails = Pick<ScannerRun, "version" | "rules" | "advisories" | "repeatable">;
 
-// Only an exact version can be compared with a later scan. Semgrep downloads its rules, and the advisory services
-// answer with whatever they know that day, so none of these can be repeated.
+// Only an exact version can be compared with a later scan. The advisory services answer with whatever they know
+// that day, so none of these can be repeated.
 const LIVE: Record<string, Pick<ScannerRun, "rules" | "advisories">> = {
-  semgrep: { rules: "p/security-audit, downloaded for each scan" },
   "npm-audit": { advisories: "registry.npmjs.org, live" },
   "pip-audit": { advisories: "PyPI, live" },
   osv: { advisories: "osv.dev, live" },
@@ -19,7 +19,7 @@ export async function toolDetails(scanner: string, command: string): Promise<Too
   if (scanner === "trivy") return trivyDetails(await run(command, ["--version", "--format", "json"], process.cwd()).then((result) => result.stdout, () => ""));
   const installed = await version(command, ["--version"]).catch(() => null);
   const live = LIVE[scanner];
-  return { version: installed ?? "version unavailable", ...(live ?? { rules: "built in" }), repeatable: !live && installed !== null && installed !== "unknown" };
+  return { version: installed ?? "version unavailable", ...(live ?? { rules: scanner === "semgrep" ? semgrepRules() : "built in" }), repeatable: !live && installed !== null && installed !== "unknown" };
 }
 
 export function trivyDetails(output: string): ToolDetails {

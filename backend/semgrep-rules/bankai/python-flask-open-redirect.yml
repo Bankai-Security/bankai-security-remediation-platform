@@ -1,0 +1,27 @@
+rules:
+  - id: python-flask-open-redirect
+    languages: [python]
+    severity: WARNING
+    message: >-
+      The address of this redirect comes from the request, so a link to this site can send people to any other site.
+      Redirect to a fixed address or `url_for(...)`, or check that the address is on a list of allowed ones.
+    metadata:
+      cwe: CWE-601
+      shortDescription: Open redirect from an HTTP request
+      security-severity: Medium
+    mode: taint
+    pattern-sources:
+      - pattern: flask.request.args
+      - pattern: flask.request.form
+      - pattern: flask.request.values
+      - pattern: flask.request.cookies
+      - pattern: flask.request.headers
+      - pattern: flask.request.json
+      - pattern: flask.request.get_json(...)
+    pattern-sanitizers:
+      - pattern: flask.url_for(...)
+      - pattern: int(...)
+    pattern-sinks:
+      - patterns:
+          - pattern: flask.redirect($URL, ...)
+          - focus-metavariable: $URL

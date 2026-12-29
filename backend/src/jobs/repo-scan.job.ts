@@ -4,7 +4,7 @@ import { loadGithubCreds } from "../modules/integrations/github/credentials.js";
 import { GithubApiError } from "../modules/integrations/github/github.js";
 import { logger } from "../lib/logger.js";
 import { publishPullRequestScanEvidence } from "../modules/schrift/reporting/pr-scan-evidence.js";
-import { absenceIsEvidence, npmLockfileWasRead } from "../modules/schrift/index.js";
+import { absenceIsEvidence, npmLockfileWasRead, semgrepRuleExists } from "../modules/schrift/index.js";
 import { recordFindingRecheck } from "../modules/quincy/index.js";
 import type { RepoScanJobData } from "../lib/queue.js";
 import { runFullRepoScan, runPullRequestRepoScan, type RepoScanResult } from "../modules/orchestration/repo-scan.js";
@@ -122,7 +122,7 @@ export async function processRepoScanJob(job: Job<RepoScanJobData>): Promise<voi
       const recheck = scan && job.data.pullRequestNumber
         ? await recordFindingRecheck({
             projectId, pullRequestNumber: job.data.pullRequestNumber, baseSha: job.data.baseSha ?? null, headSha: headSha!, creds: github.creds, scan,
-            absenceIsEvidence: (finding) => absenceIsEvidence(scan.partialPythonAudits, finding) && npmLockfileWasRead(scan.unreadNpmLockfiles, finding),
+            absenceIsEvidence: (finding) => absenceIsEvidence(scan.partialPythonAudits, finding) && npmLockfileWasRead(scan.unreadNpmLockfiles, finding) && semgrepRuleExists(finding),
           })
         : null;
       await publishPullRequestScanEvidence(projectId, scanId, recheck);
