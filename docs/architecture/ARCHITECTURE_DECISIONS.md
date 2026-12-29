@@ -27,7 +27,11 @@ The backend's Railway start command imports `dist/worker.js` and then `dist/serv
 
 ## 4. Untrusted code gets its own runner
 
-Code from a customer's repository, including its build and its dependencies' install steps, runs only in an isolated, short-lived runner without Bankai's secrets. The lockfile runner already works this way. Choosing the runner for Kido's tests and for scans is open, and needs a cost decision by the founder.
+Code from a customer's repository, including its build and its dependencies' install steps, runs only in an isolated, short-lived runner without Bankai's secrets. The lockfile runner already works this way.
+
+**Scans.** Scanners only read the code, but they read hostile files. `schrift/core/sandbox.ts` can run each scan in a Railway sandbox, a virtual machine of its own that is destroyed afterwards. It is off until its three settings exist ([RAILWAY_COMPATIBILITY.md](RAILWAY_COMPATIBILITY.md)). The sandbox runs the backend's own image, so the scanners and rules are the same. It gets the code and no secret. If it fails, the scan fails: it never runs in the backend instead.
+
+**Kido's tests.** Choosing their runner is open, and needs a cost decision by the founder.
 
 ## 5. Kido proposes, Bankai decides
 

@@ -1,11 +1,13 @@
 import pino, { type LoggerOptions } from "pino";
-import { env } from "../env.js";
+
+// Not from env.ts: a scan in a sandbox logs too, and has none of the backend's settings.
+const NODE_ENV = process.env.NODE_ENV || "development";
 
 const options: LoggerOptions = {
-  level: env.NODE_ENV === "production" ? "info" : "debug",
+  level: NODE_ENV === "production" ? "info" : "debug",
   base: {
     service: process.env.DD_SERVICE ?? "bankai-backend",
-    env: process.env.DD_ENV ?? env.NODE_ENV,
+    env: process.env.DD_ENV ?? NODE_ENV,
     version: process.env.DD_VERSION ?? "unknown",
     "git.sha": process.env.GIT_SHA ?? "unknown",
     "deployment.id": process.env.DEPLOYMENT_ID ?? "unknown",
@@ -29,7 +31,7 @@ const options: LoggerOptions = {
   },
 };
 
-if (env.NODE_ENV !== "production") {
+if (NODE_ENV !== "production") {
   options.transport = { target: "pino-pretty", options: { colorize: true } };
 }
 

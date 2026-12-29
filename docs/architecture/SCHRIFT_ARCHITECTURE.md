@@ -1,6 +1,6 @@
 # Schrift: finding vulnerabilities
 
-Schrift scans one exact commit of a repository and returns findings. It lives in `backend/src/modules/schrift/` and runs in the worker, as the code did before. It is a module, not a service.
+Schrift scans one exact commit of a repository and returns findings. It lives in `backend/src/modules/schrift/` and runs in the worker, as the code did before. It is a module, not a service. With `core/sandbox.ts` configured, the scanners run in a machine of their own for each scan ([decision 4](ARCHITECTURE_DECISIONS.md)); the worker fetches the code, starts the machine and checks what comes back.
 
 | Folder | Holds |
 |---|---|
@@ -52,7 +52,7 @@ A scanner must never run the repository's code or read its settings as instructi
 
 ## Not done yet
 
-- A runner of their own for scans ([decision 4](ARCHITECTURE_DECISIONS.md)), which is a hosting change.
+- Turning on scan sandboxes, which is a hosting change ([RAILWAY_COMPATIBILITY.md](RAILWAY_COMPATIBILITY.md)).
 - Dynamic scanning, interactive scanning and matching findings between them. [MODULE_DEPENDENCIES.md](MODULE_DEPENDENCIES.md) says where they go.
 
 Comparing a scan with earlier findings and updating tickets is not Schrift's work. That is `modules/orchestration/`.
