@@ -1,0 +1,129 @@
+DELETE /api/auth/account < originCheck requireAuth baselineProtect handler deleteAccount
+DELETE /api/orgs/:orgId < originCheck requireAuth baselineProtect loadOrg deleteOrg
+DELETE /api/orgs/:orgId/members/:memberId < originCheck requireAuth baselineProtect loadOrg removeOrgMember
+DELETE /api/orgs/:orgId/members/invites/:inviteId < originCheck requireAuth baselineProtect loadOrg revokeOrgInvite
+DELETE /api/orgs/:orgId/members/me < originCheck requireAuth baselineProtect loadOrg leaveOrg
+DELETE /api/orgs/:orgId/teams/:teamId < originCheck requireAuth baselineProtect loadOrg deleteTeam
+DELETE /api/orgs/:orgId/teams/:teamId/members/:memberId < originCheck requireAuth baselineProtect loadOrg removeTeamMember
+DELETE /api/orgs/:orgId/teams/:teamId/members/invites/:inviteId < originCheck requireAuth baselineProtect loadOrg revokeTeamInvite
+DELETE /api/orgs/:orgId/teams/:teamId/members/me < originCheck requireAuth baselineProtect loadOrg leaveTeam
+DELETE /api/projects/:id < originCheck requireAuth baselineProtect handler deleteProject
+DELETE /api/projects/:projectId/members/:memberId < originCheck requireAuth baselineProtect loadProject removeMember
+DELETE /api/projects/:projectId/members/invites/:inviteId < originCheck requireAuth baselineProtect loadProject revokeInvite
+GET /api/auth/github/authorize < originCheck requireAuth authorizeGithubAccount
+GET /api/auth/github/callback < originCheck githubAccountCallback
+GET /api/auth/github/repos < originCheck requireAuth listMyGithubRepos
+GET /api/auth/github/status < originCheck requireAuth getGithubAccountStatus
+GET /api/auth/jira/authorize < originCheck requireAuth startJiraAccountOAuth
+GET /api/auth/jira/projects < originCheck requireAuth listJiraAccountOAuthProjects
+GET /api/auth/jira/sites < originCheck requireAuth listJiraAccountOAuthSites
+GET /api/auth/jira/status < originCheck requireAuth getJiraAccountOAuthStatus
+GET /api/auth/session < originCheck requireAuth me
+GET /api/auth/sso/:provider < originCheck authorizeSso
+GET /api/auth/sso/callback < originCheck ssoCallback
+GET /api/invites < originCheck requireAuth baselineProtect listMyInvites
+GET /api/invites/:token < originCheck requireAuth baselineProtect getInviteByToken
+GET /api/jira/oauth/callback < jiraOAuthCallback
+GET /api/org-invites < originCheck requireAuth baselineProtect listMyOrgInvites
+GET /api/org-invites/:token < originCheck requireAuth baselineProtect getOrgInviteByToken
+GET /api/orgs < originCheck requireAuth baselineProtect listOrgs
+GET /api/orgs/:id < originCheck requireAuth baselineProtect getOrg
+GET /api/orgs/:orgId/activity < originCheck requireAuth baselineProtect loadOrg listOrgActivity
+GET /api/orgs/:orgId/members < originCheck requireAuth baselineProtect loadOrg listOrgMembers
+GET /api/orgs/:orgId/teams < originCheck requireAuth baselineProtect loadOrg listTeams
+GET /api/orgs/:orgId/teams/:teamId/members < originCheck requireAuth baselineProtect loadOrg listTeamMembers
+GET /api/projects < originCheck requireAuth baselineProtect listProjects
+GET /api/projects/:id < originCheck requireAuth baselineProtect getProject
+GET /api/projects/:projectId/activity < originCheck requireAuth baselineProtect loadProject listActivity
+GET /api/projects/:projectId/findings < originCheck requireAuth baselineProtect loadProject listFindings
+GET /api/projects/:projectId/github < originCheck requireAuth baselineProtect loadProject getGithubStatus
+GET /api/projects/:projectId/github/jenkins-setup < originCheck requireAuth baselineProtect loadProject getJenkinsCheckoutSetupStatus
+GET /api/projects/:projectId/github/jenkinsfile < originCheck requireAuth baselineProtect loadProject inspectJenkinsfile
+GET /api/projects/:projectId/history < originCheck requireAuth baselineProtect loadProject getHistory
+GET /api/projects/:projectId/jira < originCheck requireAuth baselineProtect loadProject getJiraStatus
+GET /api/projects/:projectId/jira/oauth/projects < originCheck requireAuth baselineProtect loadProject listJiraOAuthProjects
+GET /api/projects/:projectId/jira/oauth/sites < originCheck requireAuth baselineProtect loadProject listJiraOAuthSites
+GET /api/projects/:projectId/members < originCheck requireAuth baselineProtect loadProject listMembers
+GET /api/projects/:projectId/overview < originCheck requireAuth baselineProtect loadProject getOverview
+GET /api/projects/:projectId/pipeline/deployment-settings < originCheck requireAuth baselineProtect loadProject getJenkinsDeploymentSettings
+GET /api/projects/:projectId/scans < originCheck requireAuth baselineProtect loadProject listScans
+GET /api/projects/:projectId/scans/:scanId < originCheck requireAuth baselineProtect loadProject getScan
+GET /api/projects/:projectId/tickets < originCheck requireAuth baselineProtect loadProject listTickets
+GET /api/projects/:projectId/verification < originCheck requireAuth baselineProtect loadProject getVerificationSettings
+GET /api/team-invites < originCheck requireAuth baselineProtect listMyTeamInvites
+GET /api/team-invites/:token < originCheck requireAuth baselineProtect getTeamInviteByToken
+GET /healthz < originCheck handler
+PATCH /api/auth/password < originCheck requireAuth baselineProtect handler changePassword
+PATCH /api/auth/profile < originCheck requireAuth baselineProtect handler updateProfile
+PATCH /api/orgs/:orgId < originCheck requireAuth baselineProtect loadOrg handler updateOrg
+PATCH /api/orgs/:orgId/members/:memberId < originCheck requireAuth baselineProtect loadOrg handler updateOrgMemberRole
+PATCH /api/orgs/:orgId/teams/:teamId < originCheck requireAuth baselineProtect loadOrg handler updateTeam
+PATCH /api/orgs/:orgId/teams/:teamId/members/:memberId < originCheck requireAuth baselineProtect loadOrg handler updateTeamMemberRole
+PATCH /api/projects/:projectId < originCheck requireAuth baselineProtect loadProject handler updateProjectSettings
+PATCH /api/projects/:projectId/findings/:findingId < originCheck requireAuth baselineProtect loadProject handler updateFinding
+PATCH /api/projects/:projectId/members/:memberId < originCheck requireAuth baselineProtect loadProject handler updateMemberRole
+PATCH /api/projects/:projectId/sla < originCheck requireAuth baselineProtect loadProject handler updateSlaPolicy
+PATCH /api/projects/:projectId/tickets/:ticketId < originCheck requireAuth baselineProtect loadProject handler updateTicket
+POST /api/auth/desktop/exchange < originCheck baselineProtect handler exchangeDesktopAuthTransfer
+POST /api/auth/forgot-password < originCheck handler forgotPassword
+POST /api/auth/github/authorize-url < originCheck requireAuth getGithubAuthorizationUrl
+POST /api/auth/github/disconnect < originCheck requireAuth disconnectGithubAccount
+POST /api/auth/jira/disconnect < originCheck requireAuth disconnectJiraAccountOAuth
+POST /api/auth/login < originCheck handler login
+POST /api/auth/logout < originCheck logout
+POST /api/auth/refresh < originCheck refresh
+POST /api/auth/reset-password < originCheck baselineProtect handler resetPassword
+POST /api/auth/signup < originCheck handler signup
+POST /api/invites/:token/accept < originCheck requireAuth baselineProtect acceptInvite
+POST /api/invites/:token/decline < originCheck requireAuth baselineProtect declineInvite
+POST /api/jenkins/repository-token < originCheck refreshJenkinsRepositoryToken
+POST /api/org-invites/:token/accept < originCheck requireAuth baselineProtect acceptOrgInvite
+POST /api/org-invites/:token/decline < originCheck requireAuth baselineProtect declineOrgInvite
+POST /api/orgs < originCheck requireAuth baselineProtect handler createOrg
+POST /api/orgs/:orgId/members/invite < originCheck requireAuth baselineProtect loadOrg handler inviteOrgMember
+POST /api/orgs/:orgId/members/invites/:inviteId/resend < originCheck requireAuth baselineProtect loadOrg resendOrgInvite
+POST /api/orgs/:orgId/teams < originCheck requireAuth baselineProtect loadOrg handler createTeam
+POST /api/orgs/:orgId/teams/:teamId/members/invite < originCheck requireAuth baselineProtect loadOrg handler inviteTeamMember
+POST /api/orgs/:orgId/teams/:teamId/members/invites/:inviteId/resend < originCheck requireAuth baselineProtect loadOrg resendTeamInvite
+POST /api/orgs/:orgId/transfer < originCheck requireAuth baselineProtect loadOrg handler transferOrgOwnership
+POST /api/projects < originCheck requireAuth baselineProtect handler createProject
+POST /api/projects/:projectId/github/connect < originCheck requireAuth baselineProtect loadProject handler connectGithub
+POST /api/projects/:projectId/github/connect-account < originCheck requireAuth baselineProtect loadProject handler connectGithubFromAccount
+POST /api/projects/:projectId/github/disconnect < originCheck requireAuth baselineProtect loadProject disconnectGithub
+POST /api/projects/:projectId/github/hosted-ci/proposal < originCheck requireAuth baselineProtect loadProject proposeHostedCiWorkflow
+POST /api/projects/:projectId/github/hosted-ci/pull-request < originCheck requireAuth baselineProtect loadProject handler acceptHostedCiWorkflow
+POST /api/projects/:projectId/github/jenkins-checkout < originCheck requireAuth baselineProtect loadProject prepareJenkinsCheckout
+POST /api/projects/:projectId/github/jenkinsfile/proposal < originCheck requireAuth baselineProtect loadProject handler proposeJenkinsfile
+POST /api/projects/:projectId/github/jenkinsfile/pull-request < originCheck requireAuth baselineProtect loadProject handler acceptJenkinsfileProposal
+POST /api/projects/:projectId/github/jenkinsfile/pull-request/update < originCheck requireAuth baselineProtect loadProject handler updateJenkinsfilePullRequest
+POST /api/projects/:projectId/github/scan < originCheck requireAuth baselineProtect loadProject scanGithubRepo
+POST /api/projects/:projectId/jira/connect < originCheck requireAuth baselineProtect loadProject handler connectJira
+POST /api/projects/:projectId/jira/disconnect < originCheck requireAuth baselineProtect loadProject disconnectJira
+POST /api/projects/:projectId/jira/oauth/select < originCheck requireAuth baselineProtect loadProject handler selectJiraOAuthProject
+POST /api/projects/:projectId/jira/oauth/start < originCheck requireAuth baselineProtect loadProject startJiraOAuth
+POST /api/projects/:projectId/members/invite < originCheck requireAuth baselineProtect loadProject handler inviteMember
+POST /api/projects/:projectId/members/invites/:inviteId/resend < originCheck requireAuth baselineProtect loadProject resendMemberInvite
+POST /api/projects/:projectId/pipeline/audit < originCheck requireAuth baselineProtect loadProject recordJenkinsAuditAction
+POST /api/projects/:projectId/pipeline/claim < originCheck requireAuth baselineProtect loadProject claimJenkinsRun
+POST /api/projects/:projectId/pipeline/repository-grant < originCheck requireAuth baselineProtect loadProject createJenkinsRepositoryGrant
+POST /api/projects/:projectId/pipeline/runs/:runId/deployment < originCheck requireAuth baselineProtect loadProject reportJenkinsDeployment
+POST /api/projects/:projectId/pipeline/runs/:runId/heartbeat < originCheck requireAuth baselineProtect loadProject heartbeatJenkinsRun
+POST /api/projects/:projectId/pipeline/runs/:runId/progress < originCheck requireAuth baselineProtect loadProject reportJenkinsProgress
+POST /api/projects/:projectId/pipeline/runs/:runId/result < originCheck requireAuth baselineProtect loadProject finishJenkinsRun
+POST /api/projects/:projectId/pipeline/runs/:runId/verification < originCheck requireAuth baselineProtect loadProject reportJenkinsDeploymentVerification
+POST /api/projects/:projectId/pipeline/setup-failure < originCheck requireAuth baselineProtect loadProject reportJenkinsSetupFailure
+POST /api/projects/:projectId/pipeline/tickets/:ticketId/cancel < originCheck requireAuth baselineProtect loadProject cancelQueuedJenkinsRun
+POST /api/projects/:projectId/pipeline/tickets/:ticketId/deployment-reconcile < originCheck requireAuth baselineProtect loadProject reconcileJenkinsDeployment
+POST /api/projects/:projectId/pipeline/tickets/:ticketId/deployment-retry < originCheck requireAuth baselineProtect loadProject retryJenkinsDeployment
+POST /api/projects/:projectId/pipeline/tickets/:ticketId/deployment-verification-retry < originCheck requireAuth baselineProtect loadProject retryJenkinsDeploymentVerification
+POST /api/projects/:projectId/pipeline/tickets/:ticketId/retry < originCheck requireAuth baselineProtect loadProject retryJenkinsVerification
+POST /api/projects/:projectId/scans < originCheck requireAuth baselineProtect loadProject multerMiddleware uploadScan
+POST /api/projects/:projectId/tickets < originCheck requireAuth baselineProtect loadProject handler createTickets
+POST /api/projects/:projectId/tickets/:ticketId/reopen < originCheck requireAuth baselineProtect loadProject reopenTicketHandler
+POST /api/projects/:projectId/tickets/:ticketId/retry-fix < originCheck requireAuth baselineProtect loadProject retryTicketFix
+POST /api/projects/:projectId/tickets/sync < originCheck requireAuth baselineProtect loadProject syncTickets
+POST /api/team-invites/:token/accept < originCheck requireAuth baselineProtect acceptTeamInvite
+POST /api/team-invites/:token/decline < originCheck requireAuth baselineProtect declineTeamInvite
+POST /api/webhooks/github/:projectId < rawParser handleGithubWebhook
+PUT /api/projects/:projectId/pipeline/deployment-settings < originCheck requireAuth baselineProtect loadProject saveJenkinsDeploymentSettings
+PUT /api/projects/:projectId/verification < originCheck requireAuth baselineProtect loadProject handler setVerificationProvider
