@@ -1,6 +1,7 @@
 // One-time Jenkins connect provisioning: install the plugins Bankai's pipelines need and, for a controller on this
 // machine, start a Docker-based trusted verification agent. Nothing here runs against a remote controller's agents.
 const {withCrumbs} = require('./jenkins-preflight.cjs');
+const {replaceContainer} = require('./docker-commands.cjs');
 
 // timestamper: Bankai's generated Jenkinsfile uses options { timestamps() }, which a stock Jenkins rejects without it.
 const REQUIRED_PLUGINS = ['github-branch-source', 'workflow-multibranch', 'pipeline-model-definition', 'cloudbees-folder', 'timestamper'];
@@ -123,7 +124,7 @@ async function ensureAgentGitOnPath(credentials, fetchJenkins, post, nodeUrl) {
  * that also runs here: Bankai never enrolls a developer workstation into someone else's Jenkins.
  */
 async function provisionLocalAgent(credentials, fetchJenkins, {docker, sleep, attempts, label, node: nodeName, description, container,
-  build, runOptions, setup = async () => {}, remoteHint, purpose}) {
+  build, runOptions, setup = async () => {}, remoteHint, purpose, progress = () => {}}) {
   const base = credentials.url.replace(/\/$/, '');
   if (!isLoopback(base)) return {provisioned:false, reason:`Jenkins is remote, so Bankai does not attach this computer as its agent. ${remoteHint}`};
   const post = withCrumbs(credentials, fetchJenkins);
@@ -158,11 +159,12 @@ async function provisionLocalAgent(credentials, fetchJenkins, {docker, sleep, at
   if (!credentials.agentUrl) target.hostname = 'host.docker.internal';
   await ensureCiNetwork(docker);
   await setup();
+  progress(`Building the Bankai ${purpose}. The first build can take 15 minutes or longer on a slow connection…`);
   await docker(['build', '-q', ...build]);
-  await docker(['rm', '-f', container]).catch(() => {});
-  await docker(['run', '-d', '--name', container, '--restart', 'unless-stopped', '--network', CI_NETWORK, '--add-host', 'host.docker.internal:host-gateway',
+  progress(`Starting the Bankai ${purpose}…`);
+  await replaceContainer(docker, container, ['--restart', 'unless-stopped', '--network', CI_NETWORK, '--add-host', 'host.docker.internal:host-gateway',
     ...runOptions, ...(target.protocol === 'http:' ? ['-e', 'BANKAI_ALLOW_LOCAL_JENKINS_HTTP=1'] : []),
-    build[build.indexOf('-t') + 1], '-url', target.toString().replace(/\/$/, ''), '-secret', secret, '-name', nodeName, '-webSocket', '-workDir', '/home/jenkins/agent']);
+    build[build.indexOf('-t') + 1], '-url', target.toString().replace(/\/$/, ''), '-secret', secret, '-name', nodeName, '-webSocket', '-workDir', '/home/jenkins/agent'], {sleep, progress});
   for (let i = 0; i < attempts; i++) {
     const state = await fetchJenkins(credentials, node + 'api/json?tree=offline').catch(() => null);
     if (state?.ok && (await state.json()).offline === false) return {provisioned:true};
@@ -172,8 +174,8 @@ async function provisionLocalAgent(credentials, fetchJenkins, {docker, sleep, at
 }
 
 /** The trusted-docker verification agent. It drives the host Docker engine to create disposable kind clusters. */
-function ensureLocalVerificationAgent(credentials, fetchJenkins, {docker, buildContext, sleep = defaultSleep, attempts = 40}) {
-  return provisionLocalAgent(credentials, fetchJenkins, {docker, sleep, attempts, label:'trusted-docker', node:AGENT_NODE,
+function ensureLocalVerificationAgent(credentials, fetchJenkins, {docker, buildContext, sleep = defaultSleep, attempts = 40, progress}) {
+  return provisionLocalAgent(credentials, fetchJenkins, {docker, sleep, attempts, progress, label:'trusted-docker', node:AGENT_NODE,
     description:'Bankai trusted verification agent (Docker on this computer)', container:AGENT_CONTAINER, purpose:'verification agent',
     remoteHint:'Add a trusted-docker agent there (infrastructure/jenkins/agent).',
     build:['--build-arg', 'BANKAI_INSECURE_REGISTRY=' + LOCAL_REGISTRY, '-t', AGENT_IMAGE, buildContext],
@@ -196,8 +198,8 @@ function imagePlatform(env = process.env) {
  * no Docker socket, no added capabilities and no host ports. Rootless buildah needs user namespaces, which Docker's
  * default seccomp profile blocks; that is the only relaxation.
  */
-async function ensureLocalCiAgent(credentials, fetchJenkins, {docker, buildContext, sleep = defaultSleep, attempts = 40, env = process.env}) {
-  const result = await provisionLocalAgent(credentials, fetchJenkins, {docker, sleep, attempts, label:'pr-container', node:CI_NODE,
+async function ensureLocalCiAgent(credentials, fetchJenkins, {docker, buildContext, sleep = defaultSleep, attempts = 40, env = process.env, progress}) {
+  const result = await provisionLocalAgent(credentials, fetchJenkins, {docker, sleep, attempts, progress, label:'pr-container', node:CI_NODE,
     description:'Bankai pull-request CI agent (Docker on this computer)', container:CI_CONTAINER, purpose:'CI agent',
     remoteHint:'Add a pr-container agent there (infrastructure/jenkins/ci-agent).',
     setup: async () => {
