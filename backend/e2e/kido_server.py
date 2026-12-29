@@ -15,13 +15,15 @@ from kido.server.app import create_app
 
 class ScriptedModel:
     def __init__(self, edits):
+        self.held = 0
         self.replies = [json.dumps({"action": "tool", "tool": "edit_file", "arguments": edit}) for edit in edits]
 
     def chat(self, messages, structured=False):
         # A run that is still working: until its caller cancels it, or this service is restarted without E2E_HOLD.
         if os.environ.get("E2E_HOLD") and "HOLD-THIS-RUN" in str(messages):
-            time.sleep(0.2)
-            return json.dumps({"action": "tool", "tool": "read_file", "arguments": {"path": "package.json"}})
+            time.sleep(0.5)
+            self.held += 1  # Kido gives up on a model that repeats itself, so every step differs.
+            return json.dumps({"action": "tool", "tool": "read_file", "arguments": {"path": f"file-{self.held}.txt"}})
         return self.replies.pop(0) if self.replies else json.dumps({"action": "final", "answer": "Upgraded lodash."})
 
 
