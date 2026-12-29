@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {ensureRequiredPlugins, ensureLocalVerificationAgent, ensureLocalCiAgent, imagePlatform, REQUIRED_PLUGINS} = require('./jenkins-provision.cjs');
+const {restoreMissingLocalAgents, ensureRequiredPlugins, ensureLocalVerificationAgent, ensureLocalCiAgent, imagePlatform, REQUIRED_PLUGINS} = require('./jenkins-provision.cjs');
 
 const local = {url:'http://localhost:8080', username:'admin', apiToken:'t'};
 const crumb = () => Response.json({crumbRequestField:'Jenkins-Crumb', crumb:'c1'});
@@ -91,6 +91,44 @@ test('provisions a Docker verification agent for a local controller', async () =
   assert.ok(run.includes('BANKAI_ALLOW_LOCAL_JENKINS_HTTP=1'));
   assert.deepEqual(run.slice(run.indexOf('-url'), run.indexOf('-url') + 2), ['-url', 'http://host.docker.internal:8080']);
   assert.ok(run.includes('f'.repeat(64)) && run.includes('-webSocket'));
+});
+
+function managedAgents(existing = []) {
+  const nodes = new Set(existing), created = [];
+  const fetchJenkins = async (_c, url, options = {}) => {
+    if (url.endsWith('/crumbIssuer/api/json')) return crumb();
+    if (url.includes('/label/')) return Response.json({totalExecutors:0, clouds:[]});
+    if (url.endsWith('/computer/doCreateItem')) { const name = new URLSearchParams(options.body).get('name'); nodes.add(name); created.push(name); return new Response('', {status:302}); }
+    const node = url.match(/\/computer\/([^/]+)\//)?.[1];
+    if (!nodes.has(node)) return new Response('', {status:404});
+    if (url.includes('/api/json')) return Response.json({offline:!created.includes(node)});
+    if (url.endsWith('/config.xml')) return new Response('<slave><nodeProperties/></slave>');
+    if (url.endsWith('/jenkins-agent.jnlp')) return new Response('<argument>' + 'a'.repeat(64) + '</argument>');
+    throw new Error('unexpected ' + url);
+  };
+  return {created, fetchJenkins};
+}
+const contexts = {verificationContext:'/ctx/agent', ciContext:'/ctx'};
+
+test('a recreated Jenkins gets both agents back with new secrets', async () => {
+  const {created, fetchJenkins} = managedAgents();
+  const {calls, docker} = fakeDocker();
+  const managed = {...local, managed:true, agentUrl:'http://bankai-jenkins:8080'};
+  assert.deepEqual(await restoreMissingLocalAgents(managed, fetchJenkins, {docker, ...contexts, ...noWait}), {restored:2, problems:[]});
+  assert.deepEqual(created, ['bankai-trusted-docker-local', 'bankai-pr-container-local']);
+  const runs = calls.filter(call => call[0] === 'run' && call.includes('-secret'));
+  assert.equal(runs.length, 2);
+  assert.ok(runs.every(run => run.includes('a'.repeat(64)) && run.includes('http://bankai-jenkins:8080')));
+});
+
+test('agents Jenkins still knows are left alone while they reconnect, and problems are reported', async () => {
+  const known = managedAgents(['bankai-trusted-docker-local', 'bankai-pr-container-local']);
+  const {calls, docker} = fakeDocker();
+  assert.deepEqual(await restoreMissingLocalAgents(local, known.fetchJenkins, {docker, ...contexts, ...noWait}), {restored:0, problems:[]});
+  assert.equal(calls.length, 0);
+  const lost = await restoreMissingLocalAgents(local, managedAgents().fetchJenkins, {docker:fakeDocker({available:false}).docker, ...contexts, ...noWait});
+  assert.equal(lost.restored, 0);
+  assert.match(lost.problems[0], /Start Docker/);
 });
 
 test('leaves existing trusted-docker capacity alone', async () => {

@@ -23,6 +23,19 @@ describe('ticketStages', () => {
     expect(ticketHeadline(ticket)).toEqual({ tone: 'active', text: 'Preparing the fix pull request' });
   });
 
+  it('says a scan-closed ticket is already fixed, with or without an earlier closed pull request', () => {
+    for (const githubPrNumber of [null, 4]) {
+      const ticket = t({ status: 'Done', githubPrState: 'resolved_externally', githubPrNumber, ciStatus: null, cdStatus: 'not_configured', cdVerificationStatus: 'not_configured', pipeline: undefined });
+      expect(states(ticket)).toBe('fix:done ci:off deploy:off verify:off');
+      expect(ticketHeadline(ticket)).toMatchObject({ tone: 'done', text: 'Already fixed, no longer detected' });
+    }
+  });
+
+  it('shows a reopened ticket as work again, not as already fixed', () => {
+    const ticket = t({ status: 'In Progress', githubPrState: 'resolved_externally', githubPrNumber: null, ciStatus: null, cdStatus: 'not_configured', cdVerificationStatus: 'not_configured', pipeline: undefined });
+    expect(ticketHeadline(ticket).text).toBe('Preparing the fix pull request');
+  });
+
   it('points at the first stage that needs attention', () => {
     const ticket = t({ ciStatus: 'needs_review', ciError: 'Jenkins job does not accept parameters', cdStatus: 'not_configured', cdVerificationStatus: 'not_configured' });
     expect(states(ticket)).toBe('fix:done ci:error deploy:idle verify:idle');

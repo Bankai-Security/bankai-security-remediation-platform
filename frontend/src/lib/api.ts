@@ -597,7 +597,8 @@ export interface Ticket {
   githubBranchError: string | null;
   githubPrNumber: number | null;
   githubPrUrl: string | null;
-  githubPrState: "open" | "merged" | "closed" | null;
+  /** resolved_externally: a complete scan no longer finds the issue, so Bankai closed the ticket without a merged fix. */
+  githubPrState: "open" | "merged" | "closed" | "resolved_externally" | null;
   githubPrError: string | null;
   githubPrLowConfidence: boolean;
   ciStatus: "pending_setup" | "queued" | "running" | "passed" | "failed" | "retrying" | "needs_review" | "cancelled" | null;

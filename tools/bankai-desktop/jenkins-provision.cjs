@@ -215,4 +215,18 @@ async function ensureLocalCiAgent(credentials, fetchJenkins, {docker, buildConte
   return result;
 }
 
-module.exports = {ensureRequiredPlugins, ensureLocalVerificationAgent, ensureLocalCiAgent, imagePlatform, ensureRootUrl, REQUIRED_PLUGINS, AGENT_NODE, AGENT_CONTAINER};
+/**
+ * Registers Bankai's local agents again when the managed controller no longer knows them, for example because its volume
+ * was lost and Jenkins was recreated: their containers keep retrying with a secret the new Jenkins refuses. A node that
+ * exists is left alone, even offline, because its agent reconnects by itself after a restart.
+ */
+async function restoreMissingLocalAgents(credentials, fetchJenkins, {docker, verificationContext, ciContext, ...options}) {
+  const base = credentials.url.replace(/\/$/, '');
+  const missing = async node => (await fetchJenkins(credentials, `${base}/computer/${node}/api/json?tree=offline`)).status === 404;
+  const results = [];
+  if (await missing(AGENT_NODE)) results.push(await ensureLocalVerificationAgent(credentials, fetchJenkins, {docker, buildContext:verificationContext, ...options}));
+  if (await missing(CI_NODE)) results.push(await ensureLocalCiAgent(credentials, fetchJenkins, {docker, buildContext:ciContext, ...options}));
+  return {restored:results.filter(result => result.provisioned).length, problems:results.filter(result => !result.provisioned).map(result => result.reason)};
+}
+
+module.exports = {restoreMissingLocalAgents, ensureRequiredPlugins, ensureLocalVerificationAgent, ensureLocalCiAgent, imagePlatform, ensureRootUrl, REQUIRED_PLUGINS, AGENT_NODE, AGENT_CONTAINER};
