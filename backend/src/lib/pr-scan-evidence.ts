@@ -17,9 +17,9 @@ export async function publishPullRequestScanEvidence(projectId: string, scanId: 
     if (!scan || scan.scan_type !== "pull_request" || !scan.pull_request_number || !scan.commit_sha || !github) return;
 
     const passed = scan.status === "Done" && scan.scan_complete === true;
-    const scannerRuns = Array.isArray(scan.scanner_runs) ? scan.scanner_runs as Array<{ scanner?: unknown; status?: unknown }> : [];
+    const scannerRuns = Array.isArray(scan.scanner_runs) ? scan.scanner_runs as Array<{ scanner?: unknown; status?: unknown; reason?: unknown }> : [];
     const scannerSummary = scannerRuns
-      .map((run) => `${String(run.scanner ?? "scanner")}: ${run.status === "complete" ? "complete" : "unavailable"}`)
+      .map((run) => `${String(run.scanner ?? "scanner")}: ${run.status === "complete" ? (run.reason ? "partly checked" : "complete") : "unavailable"}`)
       .slice(0, 8)
       .join(" · ");
     const commitUrl = `https://github.com/${github.creds.repo}/commit/${encodeURIComponent(scan.commit_sha)}`;

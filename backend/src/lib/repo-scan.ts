@@ -6,6 +6,7 @@ import {
   type NormalizedFinding,
 } from "./csv-ingest.js";
 import { getBranchHeadSha, type GithubCredentials } from "./github.js";
+import { absenceIsEvidence } from "./python-requirements.js";
 import { scanRepository } from "./scanners.js";
 import { closeTicketsForResolvedFindings } from "./ticketing.js";
 import type { SlaPolicyDays } from "./sla.js";
@@ -147,7 +148,9 @@ export async function runFullRepoScan(input: RunRepoScanInput): Promise<RepoScan
   // ticketed finding remains present. Include externally fixed findings even
   // when they have no Bankai PR; closeTicketsForResolvedFindings preserves any
   // open remediation PR and pushes completion to Jira when applicable.
-  let resolvedFingerprints = plan.notDetectedFingerprints;
+  // A package the scan could not check is not evidence that its finding is gone.
+  const unchecked = new Set(existing.filter((finding) => !absenceIsEvidence(scan.partialPythonAudits, finding)).map((finding) => finding.fingerprint));
+  let resolvedFingerprints = plan.notDetectedFingerprints.filter((fingerprint) => !unchecked.has(fingerprint));
   if (resolvedFingerprints.length > 0) {
     // Jobs scan a pinned SHA. If the default branch moved during the scan, its
     // absence results are stale and must not complete tickets.

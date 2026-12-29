@@ -35,6 +35,7 @@ import { logger } from "../lib/logger.js";
 import { env } from "../env.js";
 import type { FixPrJobData } from "../lib/queue.js";
 import { findingStillPresent } from "../lib/finding-revalidation.js";
+import { absenceIsEvidence } from "../lib/python-requirements.js";
 import { scanRepository } from "../lib/scanners.js";
 import { attemptBranchCreation, loadGithubCreds, loadJiraCreds } from "../lib/ticketing.js";
 import { supabaseAdmin } from "../lib/supabase.js";
@@ -357,7 +358,9 @@ export async function processFixPrJob(job: Job<FixPrJobData>): Promise<void> {
       await setTicketError(ticketId, "Could not verify this finding against the current default branch. No remediation changes were made; retry after the repository scan is available.");
       return;
     }
-    const scannerRun = currentScan.scanners.find((run) => run.scanner.toLowerCase().replace(/[\s_]+/g, "-") === scannerName);
+    // pip-audit runs once per requirements file; one failed file means the finding may have been missed.
+    const scannerRuns = currentScan.scanners.filter((run) => run.scanner.toLowerCase().replace(/[\s_]+/g, "-") === scannerName);
+    const scannerRun = scannerRuns.find((run) => run.status === "failed") ?? scannerRuns[0];
     if (!scannerRun || scannerRun.status === "failed") {
       await setTicketError(ticketId, scannerRun?.reason
         ? `Could not verify this finding because ${scannerRun.scanner} failed: ${scannerRun.reason}`
@@ -386,6 +389,10 @@ export async function processFixPrJob(job: Job<FixPrJobData>): Promise<void> {
       cves: item.cves,
     }));
     if (!findingStillPresent(storedFinding, rescannedFindings)) {
+      if (!absenceIsEvidence(currentScan.partialPythonAudits, storedFinding)) {
+        await setTicketError(ticketId, "Could not verify this finding: pip-audit could not check every Python package without running its code. No remediation changes were made; review the package manually.");
+        return;
+      }
       // A completed scanner run against the live default-branch head is
       // positive evidence that this ticket is stale. Resolve it here so a
       // normal retry doesn't leave users with an unrecoverable scanner error.

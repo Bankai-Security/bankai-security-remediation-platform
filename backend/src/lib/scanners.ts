@@ -1,7 +1,7 @@
 import { execFile as execFileCallback, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
@@ -10,6 +10,7 @@ import type { NormalizedFinding } from "./csv-ingest.js";
 import type { Severity } from "./finding-types.js";
 import type { GithubCredentials } from "./github.js";
 import { logger } from "./logger.js";
+import { manifestPath, readRequirements, removeEscapingLinks, resolveRequirements, type PartialPythonAudits } from "./python-requirements.js";
 
 const execFile = promisify(execFileCallback);
 const SCANNER_TIMEOUT_MS = 15 * 60_000;
@@ -28,6 +29,8 @@ export interface RepositoryScan {
   scanners: ScannerRun[];
   complete: boolean;
   filesScanned: number;
+  /** Set when some Python packages could not be checked; see absenceIsEvidence. */
+  partialPythonAudits?: PartialPythonAudits;
 }
 
 type JsonObject = Record<string, unknown>;
@@ -181,7 +184,7 @@ export function normalizeScannerFindings(scanner: string, data: unknown, repo: s
 async function run(command: string, args: string[], cwd: string, allowFindings = false): Promise<{ stdout: string; stderr: string; code: number }> {
   return new Promise((resolvePromise, reject) => {
     const home = process.env.HOME ?? tmpdir();
-    const child = spawn(command, args, { cwd, env: { PATH: process.env.PATH ?? "", HOME: home, XDG_CACHE_HOME: process.env.XDG_CACHE_HOME ?? join(home, ".cache"), TMPDIR: process.env.TMPDIR ?? tmpdir(), LANG: "C.UTF-8", ...(process.env.SSL_CERT_FILE ? { SSL_CERT_FILE: process.env.SSL_CERT_FILE } : {}), ...(process.env.PIP_BUILD_CONSTRAINT ? { PIP_BUILD_CONSTRAINT: process.env.PIP_BUILD_CONSTRAINT } : {}), TRIVY_CACHE_DIR: process.env.TRIVY_CACHE_DIR ?? join(tmpdir(), "bankai-trivy-cache"), PIP_DISABLE_PIP_VERSION_CHECK: "1", GIT_TERMINAL_PROMPT: "0", NPM_CONFIG_USERCONFIG: "/dev/null" }, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, args, { cwd, env: { PATH: process.env.PATH ?? "", HOME: home, XDG_CACHE_HOME: process.env.XDG_CACHE_HOME ?? join(home, ".cache"), TMPDIR: process.env.TMPDIR ?? tmpdir(), LANG: "C.UTF-8", ...(process.env.SSL_CERT_FILE ? { SSL_CERT_FILE: process.env.SSL_CERT_FILE } : {}), TRIVY_CACHE_DIR: process.env.TRIVY_CACHE_DIR ?? join(tmpdir(), "bankai-trivy-cache"), PIP_DISABLE_PIP_VERSION_CHECK: "1", PYTHONSAFEPATH: "1", GIT_TERMINAL_PROMPT: "0", NPM_CONFIG_USERCONFIG: "/dev/null" }, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = ""; let stderr = ""; let bytes = 0;
     const timer = setTimeout(() => child.kill("SIGKILL"), SCANNER_TIMEOUT_MS);
     child.stdout.on("data", (chunk: Buffer) => { bytes += chunk.length; if (bytes > MAX_OUTPUT_BYTES) child.kill("SIGKILL"); else stdout += chunk.toString(); });
@@ -215,13 +218,14 @@ async function scanner<T>(name: string, command: string, args: string[], root: s
   return { value: data, run: { scanner: name, version: await version(command, ["--version"]).catch(() => "version unavailable"), findings: 0, status: "complete" } };
 }
 
-async function scanDirectory(root: string, repo: string, sha: string): Promise<RepositoryScan> {
+/** `workspace` is an empty folder outside the repository. Tools that load code or settings from the folder they run in run there. */
+async function scanDirectory(root: string, workspace: string, repo: string, sha: string): Promise<RepositoryScan> {
   const runs: ScannerRun[] = []; const findings: NormalizedFinding[] = [];
-  const invoke = async (name: string, command: string, args: string[], allowFindings = false, findingFilePath?: string, parse: (stdout: string, stderr?: string, exitCode?: number) => unknown = (stdout) => JSON.parse(stdout)) => {
+  const invoke = async (name: string, command: string, args: string[], allowFindings = false, findingFilePath?: string, parse: (stdout: string, stderr?: string, exitCode?: number) => unknown = (stdout) => JSON.parse(stdout), cwd = root) => {
     try {
       let result: Awaited<ReturnType<typeof scanner>>;
       try {
-        result = await scanner(name, command, args, root, parse, allowFindings);
+        result = await scanner(name, command, args, cwd, parse, allowFindings);
       } catch (primaryError) {
         if (name !== "pip-audit") throw primaryError;
 
@@ -232,7 +236,7 @@ async function scanDirectory(root: string, repo: string, sha: string): Promise<R
         if (!isPipAuditAdvisoryServiceFailure(primaryError)) throw primaryError;
         logger.warn({ scanner: name, service: "pypi", reason: primaryReason }, "pip-audit primary advisory service failed; retrying with OSV");
         try {
-          result = await scanner(name, command, ["--vulnerability-service", "osv", ...args], root, parse, allowFindings);
+          result = await scanner(name, command, ["--vulnerability-service", "osv", ...args], cwd, parse, allowFindings);
           result.run.version = `${result.run.version} (OSV fallback)`;
         } catch (fallbackError) {
           const fallbackReason = fallbackError instanceof Error ? fallbackError.message : "Scanner failed.";
@@ -261,7 +265,8 @@ async function scanDirectory(root: string, repo: string, sha: string): Promise<R
   };
   const files = await readdir(root, { recursive: true });
   const names = files.map(String);
-  await invoke("trivy", "trivy", ["fs", "--scanners", "vuln,misconfig,secret", "--format", "json", "--quiet", root]);
+  const hasIgnoreFile = await access(join(root, ".trivyignore")).then(() => true, () => false);
+  await invoke("trivy", "trivy", ["fs", "--scanners", "vuln,misconfig,secret", "--format", "json", "--quiet", ...(hasIgnoreFile ? ["--ignorefile", join(root, ".trivyignore")] : []), root], false, undefined, undefined, workspace);
   await invoke("semgrep", "semgrep", ["scan", "--json", "--quiet", "--metrics=off", "--config", "p/security-audit", root], true);
   await invoke("gitleaks", "gitleaks", ["dir", "--report-format", "json", "--report-path", "-", "--exit-code", "0", root]);
   const addSkipped = (name: string, reason: string) => runs.push({ scanner: name, version: "not-run", findings: 0, status: "skipped", reason });
@@ -276,23 +281,49 @@ async function scanDirectory(root: string, repo: string, sha: string): Promise<R
     }
   } else addSkipped("npm-audit", "No npm lockfile was found.");
   const reqFiles = names.filter(n => /(^|[\\/])requirements[^/\\]*\.txt$/i.test(n));
-  if (reqFiles.length) for (const req of reqFiles) await invoke("pip-audit", "pip-audit", ["--format", "json", "-r", resolve(root, req)], true, req, parsePipAuditOutput);
-  else addSkipped("pip-audit", "No supported requirements file was found.");
+  const partialPythonAudits: PartialPythonAudits = {};
+  for (const [index, req] of reqFiles.entries()) {
+    const manifest = manifestPath(root, req);
+    const folder = join(workspace, `python-${index}`);
+    let resolved: Awaited<ReturnType<typeof resolveRequirements>>;
+    try {
+      await mkdir(folder);
+      resolved = await resolveRequirements(await readRequirements(root, req), folder, run);
+      await writeFile(join(folder, "resolved.txt"), `${resolved.lines.join("\n")}\n`);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "Could not resolve the requirements.";
+      logger.warn({ scanner: "pip-audit", reason }, "Repository scanner failed");
+      runs.push({ scanner: "pip-audit", version: "unknown", findings: 0, status: "failed", reason });
+      continue;
+    }
+    if (resolved.partial) partialPythonAudits[manifest] = resolved.checked;
+    if (!resolved.lines.length) {
+      addSkipped("pip-audit", resolved.partial ?? `${manifest} lists no packages.`);
+      continue;
+    }
+    // The versions are already exact, so pip-audit only looks them up and does not start pip on them.
+    await invoke("pip-audit", "pip-audit", ["--format", "json", "--no-deps", "--disable-pip", "-r", join(folder, "resolved.txt")], true, manifest, parsePipAuditOutput, folder);
+    const last = runs.at(-1)!;
+    if (resolved.partial && last.status === "complete") last.reason = resolved.partial;
+  }
+  if (!reqFiles.length) addSkipped("pip-audit", "No supported requirements file was found.");
   const hasManifest = names.some(n => /(^|[\\/])(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|poetry\.lock|Pipfile\.lock|requirements[^/\\]*\.txt|Cargo\.lock|go\.sum|Gemfile\.lock|composer\.lock)$/.test(n));
   if (hasManifest) await invoke("osv", "osv-scanner", ["scan", "source", "-r", root, "--format", "json"], true);
   else addSkipped("osv", "No supported dependency manifest or lockfile was found.");
-  return { findings, scanners: runs, complete: runs.every(run => run.status !== "failed"), filesScanned: names.length };
+  return { findings, scanners: runs, complete: runs.every(run => run.status !== "failed"), filesScanned: names.length,
+    ...(Object.keys(partialPythonAudits).length ? { partialPythonAudits } : {}) };
 }
 
 export async function scanRepository(creds: GithubCredentials, commitSha: string): Promise<RepositoryScan> {
-  const base = await mkdtemp(join(tmpdir(), "bankai-scan-")); const archive = join(base, "repo.tar.gz"); const root = join(base, "repo");
-  await mkdir(root);
+  const base = await mkdtemp(join(tmpdir(), "bankai-scan-")); const archive = join(base, "repo.tar.gz"); const root = join(base, "repo"); const workspace = join(base, "workspace");
+  await mkdir(root); await mkdir(workspace);
   try {
     const response = await fetch(`https://api.github.com/repos/${creds.repo}/tarball/${commitSha}`, { headers: { Authorization: `Bearer ${creds.token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" } });
     if (!response.ok || !response.body) throw new Error(`Could not fetch pinned repository archive (${response.status}).`);
     await pipeline(response.body, createWriteStream(archive));
     await execFile("tar", ["-xzf", archive, "--strip-components=1", "-C", root], { timeout: 60_000, maxBuffer: 4 * 1024 * 1024 });
+    await removeEscapingLinks(root);
     logger.info({ repo: creds.repo, commitSha }, "Running Bankai repository scanner set");
-    return await scanDirectory(root, creds.repo, commitSha);
+    return await scanDirectory(root, workspace, creds.repo, commitSha);
   } finally { await rm(base, { recursive: true, force: true }); }
 }
