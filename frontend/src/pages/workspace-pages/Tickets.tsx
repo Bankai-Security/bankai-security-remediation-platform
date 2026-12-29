@@ -635,7 +635,8 @@ export default function Tickets() {
                               >
                                 <JiraIcon size={13} />
                               </a>
-                            ) : t.jiraSyncError ? (
+                            ) : null}
+                            {t.jiraSyncError ? (
                               <span className="ws-icon-btn ws-icon-btn--warn" title={t.jiraSyncError}>!</span>
                             ) : null}
 
@@ -721,7 +722,8 @@ export default function Tickets() {
                           >
                             <JiraIcon size={11} />
                           </a>
-                        ) : t.jiraSyncError ? (
+                        ) : null}
+                        {t.jiraSyncError ? (
                           <span className="ws-icon-btn ws-icon-btn--warn ws-icon-btn--sm" title={t.jiraSyncError}>!</span>
                         ) : null}
 

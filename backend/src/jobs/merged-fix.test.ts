@@ -19,10 +19,12 @@ let repo: FakeRepo;
 let jira: string[];
 let mergeSha: string;
 let containsMerge: boolean;
+let reviewLeadsTo: string;
 
 beforeEach(async () => {
   resetWorld();
   containsMerge = true;
+  reviewLeadsTo = "In Review";
   repo = repos["acme/shop"] = new FakeRepo("acme/shop", files);
   const handle = repo.handle.bind(repo);
   repo.handle = (path, method, body) => {
@@ -37,7 +39,7 @@ beforeEach(async () => {
   };
   jira = [];
   services["https://acme.atlassian.net"] = (path, method, body) => {
-    if (path.endsWith("/transitions") && method === "GET") return reply({ transitions: [{ id: "In Review", name: "In Review" }, { id: "Done", name: "Done" }] });
+    if (path.endsWith("/transitions") && method === "GET") return reply({ transitions: [{ id: "In Review", name: "In Review", to: { name: reviewLeadsTo } }, { id: "Done", name: "Done" }] });
     if (path.endsWith("/transitions")) jira.push(body.transition.id);
     return reply({});
   };
@@ -80,6 +82,17 @@ describe("after a fix is merged", () => {
     expect(ticket()).toMatchObject({ status: "Done", github_pr_state: "merged" });
     expect(jira).toEqual(["In Review", "Done"]);
     expect(shown()).toBe("confirmed");
+  });
+
+  it("warns on the ticket when Jira has no step to In Review, until Jira follows again", async () => {
+    reviewLeadsTo = "In Progress";
+    pushMerge(clean, found);
+    await merge();
+    expect(jira).toEqual([]);
+    expect(ticket()).toMatchObject({ status: "In Review", jira_sync_error: expect.stringContaining("Jira does not show this ticket's status") });
+    await scan("s2");
+    expect(jira).toEqual(["Done"]);
+    expect(ticket()).toMatchObject({ status: "Done", jira_sync_error: null });
   });
 
   it("closes the ticket when the scan finished before the merge was reported", async () => {
