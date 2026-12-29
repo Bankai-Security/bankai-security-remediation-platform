@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { kidoRunRequestSchema } from "../contracts/kido.js";
 
 vi.mock("../env.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../env.js")>();
@@ -34,6 +35,7 @@ describe("kido client", () => {
     const body = JSON.parse(init.body);
     expect(body).toMatchObject({ mode: "remediation", goal: "Fix it", evidence: "log", self_review: true,
       repo: { clone_url: "https://github.com/acme/app.git", sha: "a".repeat(40), token: "ghs_x" } });
+    expect(kidoRunRequestSchema.safeParse(body).success).toBe(true);
   });
 
   it("trims very large evidence, keeping the start and the end", async () => {
