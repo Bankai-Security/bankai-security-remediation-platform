@@ -17,7 +17,7 @@ function stableFingerprint(scanner: string, identity: string): string {
   return `${scanner}:${createHash("sha256").update(identity.toLowerCase()).digest("hex")}`;
 }
 
-function repositoryRelativePath(path: string | null, repoRoot: string): string | null {
+export function repositoryRelativePath(path: string | null, repoRoot: string): string | null {
   if (!path) return null;
   let normalized = path.trim();
   if (/^file:\/\//i.test(normalized)) {

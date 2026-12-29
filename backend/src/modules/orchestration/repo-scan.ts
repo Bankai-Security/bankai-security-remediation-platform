@@ -6,7 +6,7 @@ import {
   type NormalizedFinding,
 } from "../findings/csv-ingest.js";
 import { getBranchHeadSha, type GithubCredentials } from "../integrations/github/github.js";
-import { absenceIsEvidence, npmLockfileWasRead, scanRepository, type ScannerRun } from "../schrift/index.js";
+import { absenceIsEvidence, npmLockfileWasRead, scanRepository, type RepositoryScan, type ScannerRun } from "../schrift/index.js";
 import { closeTicketsForResolvedFindings } from "../tickets/lifecycle.js";
 import type { SlaPolicyDays } from "../findings/sla.js";
 import { loadJiraCreds } from "../integrations/jira/credentials.js";
@@ -62,14 +62,14 @@ export async function runPullRequestRepoScan(input: {
   scanId: string;
   github: { creds: GithubCredentials };
   headSha: string;
-}): Promise<{ commitSha: string; filesScanned: number; findingCount: number; scanners: ScannerRun[] }> {
+}): Promise<{ commitSha: string; filesScanned: number; findingCount: number; scanners: ScannerRun[]; scan: RepositoryScan }> {
   const scan = await scanRepository(input.github.creds, input.headSha);
   if (!scan.complete) {
     const failed = scan.scanners.filter((run) => run.status === "failed").map((run) => run.scanner).join(", ");
     await input.supabase.from("scans").update({ scanner_runs: scan.scanners, scan_complete: false }).eq("id", input.scanId);
     throw new Error(`Pull request scanner coverage was incomplete (${failed}).`);
   }
-  return { commitSha: input.headSha, filesScanned: scan.filesScanned, findingCount: scan.findings.length, scanners: scan.scanners };
+  return { commitSha: input.headSha, filesScanned: scan.filesScanned, findingCount: scan.findings.length, scanners: scan.scanners, scan };
 }
 
 export async function runFullRepoScan(input: RunRepoScanInput): Promise<RepoScanResult> {

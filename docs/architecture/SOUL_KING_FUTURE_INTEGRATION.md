@@ -14,7 +14,7 @@ Soul King, the planned learning service, does not exist. There is no repository,
 
 | Need | From | Missing today |
 |---|---|---|
-| Results of verified fixes | Quincy | A stored, final result per finding and commit. Nothing records the vulnerability re-check yet |
+| Results of verified fixes | Quincy | A stored, final result per finding and commit. The vulnerability re-check is saved only for Jenkins runs |
 | Advice for a new fix | Bankai asks before it calls Kido | A versioned contract in `backend/src/contracts/`, with a short time limit |
 | What worked before | `remediation` | Kido's lessons exist per repository. Sharing them wider needs customers' consent |
 | Vulnerability research | Public advisories | Everything |

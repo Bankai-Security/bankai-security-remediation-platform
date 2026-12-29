@@ -134,6 +134,8 @@ export interface CompareFileEntry {
   previousPath: string | null;
   sha: string | null; // blob sha at `head`; null for a removed file (no content there)
   status: "added" | "modified" | "removed" | "renamed" | "changed" | "copied";
+  /** The change itself; null when GitHub leaves it out (large or binary files). */
+  patch: string | null;
 }
 
 // Used for incremental (webhook-triggered) scans — gives the changed-file
@@ -145,13 +147,14 @@ export async function compareCommits(creds: GithubCredentials, base: string, hea
     throw new GithubApiError(`Could not compare commits (status ${res.status}).`, res.status);
   }
   const body = (await res.json()) as {
-    files?: { filename: string; previous_filename?: string; status: string; sha: string }[];
+    files?: { filename: string; previous_filename?: string; status: string; sha: string; patch?: string }[];
   };
   return (body.files ?? []).map((f) => ({
     path: f.filename,
     previousPath: f.previous_filename ?? null,
     sha: f.status === "removed" ? null : f.sha,
     status: f.status as CompareFileEntry["status"],
+    patch: f.patch ?? null,
   }));
 }
 
