@@ -3,6 +3,7 @@
 const path = require('node:path');
 const {randomBytes, createHash} = require('node:crypto');
 const {mintApiToken, tokenNameForThisComputer} = require('./jenkins-token.cjs');
+const {replaceContainer} = require('./docker-commands.cjs');
 
 const CONTAINER = 'bankai-jenkins';
 const IMAGE = 'bankai-jenkins:local';
@@ -94,7 +95,7 @@ async function ensureManagedController({docker, resourcesDir, contextDir, getPlu
   const port = current?.port ?? await findFreePort({isFree});
   const url = `http://localhost:${port}`;
 
-  progress('Preparing Bankai Jenkins (first time takes a few minutes)…');
+  progress('Preparing Bankai Jenkins (the first time can take 15 minutes or longer on a slow connection)…');
   const inputs = await writeBuildContext({resourcesDir, contextDir, getPlugin});
   await docker(['network', 'create', NETWORK]).catch(error => { if (!/already exists/i.test(error.message)) throw error; });
 
@@ -105,11 +106,10 @@ async function ensureManagedController({docker, resourcesDir, contextDir, getPlu
   if (!current || current.inputs !== inputs || !knowsPassword) {
     await docker(['build', '-q', '-t', IMAGE, contextDir]);
     progress('Starting Bankai Jenkins…');
-    await docker(['rm', '-f', CONTAINER]).catch(() => undefined);
-    await docker(['run', '-d', '--name', CONTAINER, '--restart', 'unless-stopped', '--network', NETWORK, '--network-alias', CONTAINER,
+    await replaceContainer(docker, CONTAINER, ['--restart', 'unless-stopped', '--network', NETWORK, '--network-alias', CONTAINER,
       '-p', `127.0.0.1:${port}:8080`, '-v', `${VOLUME}:/var/jenkins_home`,
       '-e', `BANKAI_ADMIN_USER=${ADMIN_USER}`, '-e', `BANKAI_ADMIN_PASSWORD=${adminPassword}`, '-e', `BANKAI_JENKINS_URL=${url}/`,
-      '--label', `${INPUTS_LABEL}=${inputs}`, IMAGE]);
+      '--label', `${INPUTS_LABEL}=${inputs}`, IMAGE], {sleep, progress});
   } else {
     await docker(['start', CONTAINER]).catch(() => undefined);
   }

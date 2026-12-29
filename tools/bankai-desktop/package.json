@@ -73,6 +73,7 @@
       "background.cjs",
       "deep-links.cjs",
       "docker-setup.cjs",
+      "docker-commands.cjs",
       "jenkins-token.cjs",
       "jenkins-managed-controller.cjs",
       "jenkins-sso-token.cjs",
