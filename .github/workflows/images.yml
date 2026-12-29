@@ -10,8 +10,9 @@ on:
 permissions:
   contents: read
 
+# Job names differ from those in deploy.yml: the branch rules require checks by name.
 jobs:
-  backend:
+  image-backend:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -28,7 +29,7 @@ jobs:
         working-directory: backend
       - run: bash .github/scripts/railway-start.sh bankai-backend-component:phase2
 
-  lockfile-runner:
+  image-lockfile-runner:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -39,7 +40,7 @@ jobs:
       - run: npm run test:image # builds the image, then rebuilds real lockfiles with it
         working-directory: lockfile-runner
 
-  others:
+  image:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -52,7 +53,7 @@ jobs:
           - { name: managed-controller, context: infrastructure/jenkins/managed-controller }
           - { name: live-app, context: infrastructure/jenkins/live/app }
           - { name: live-controller, context: infrastructure/jenkins/live/controller }
-    name: ${{ matrix.name }}
+    name: image-${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
       - if: matrix.name == 'managed-controller'
