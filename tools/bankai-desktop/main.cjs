@@ -3,7 +3,8 @@ const {restoreMissingLocalAgents, ensureRequiredPlugins, ensureLocalVerification
 const {syncVerificationJob} = require('./jenkins-executor.cjs');
 const {startAutoUpdates} = require('./desktop-updater.cjs');
 const {MacSelfUpdater, hasDeveloperIdSignature, appBundlePath} = require('./mac-self-updater.cjs');
-const {dockerCli, ensureDocker} = require('./docker-setup.cjs');
+const {ensureDocker} = require('./docker-setup.cjs');
+const {runDocker} = require('./docker-commands.cjs');
 const {ensureManagedController, ensureManagedControllerRunning, jenkinsAnswers, findLocalJenkins} = require('./jenkins-managed-controller.cjs');
 const {signInAndMintToken} = require('./jenkins-sso-token.cjs');
 const {settingsFromDeepLink} = require('./deep-links.cjs');
@@ -194,13 +195,6 @@ function validateJenkinsResourceUrl(credentials, rawUrl) {
   target.search = '';
   target.hash = '';
   return target;
-}
-function runDocker(args) {
-  const cli = dockerCli();
-  // A fresh Docker install's credential helpers sit next to its CLI, which may not be on this process's PATH yet.
-  const env = cli === 'docker' ? process.env : { ...process.env, PATH: `${path.dirname(cli)}${path.delimiter}${process.env.PATH || ''}` };
-  return new Promise((resolve, reject) => require('node:child_process').execFile(cli, args, {timeout: 900000, windowsHide: true, env},
-    (error, stdout, stderr) => error ? reject(new Error(String(stderr || error.message).slice(0, 500))) : resolve(stdout)));
 }
 function jenkinsResources() {
   return app.isPackaged ? path.join(process.resourcesPath, 'jenkins') : path.join(__dirname, '..', '..', 'infrastructure', 'jenkins');
@@ -991,8 +985,9 @@ async function provisionAndSave(credentials, enrollment, progress = () => {}) {
   await agentRestore; // never two setups replacing the same agent containers at once
   const plugins = await ensureRequiredPlugins(credentials, jenkinsFetch);
   await ensureRootUrl(credentials, jenkinsFetch);
-  const agent = await ensureLocalVerificationAgent(credentials, jenkinsFetch, {docker: runDocker, buildContext: path.join(jenkinsResources(), 'agent')});
-  const ciAgent = await ensureLocalCiAgent(credentials, jenkinsFetch, {docker: runDocker, buildContext: jenkinsResources()});
+  const agentProgress = (message) => progress('agents', message);
+  const agent = await ensureLocalVerificationAgent(credentials, jenkinsFetch, {docker: runDocker, progress: agentProgress, buildContext: path.join(jenkinsResources(), 'agent')});
+  const ciAgent = await ensureLocalCiAgent(credentials, jenkinsFetch, {docker: runDocker, progress: agentProgress, buildContext: jenkinsResources()});
   let preflight;
   try { preflight = await controllerPreflight(credentials, jenkinsFetch); }
   catch (error) { throw new Error(agent.reason && !agent.provisioned ? error.message + '\n' + agent.reason : error.message); }

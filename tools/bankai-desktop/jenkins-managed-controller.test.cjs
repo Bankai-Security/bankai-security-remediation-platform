@@ -25,11 +25,16 @@ function jenkins({tokenValid = true} = {}) {
   return {requests, fetchImpl};
 }
 
-function fakeDocker({existing = null, imageChanges = true} = {}) {
+// `removalPolls`: how many times a removed container is still listed before Docker frees its name.
+function fakeDocker({existing = null, imageChanges = true, removalPolls = 0} = {}) {
   const calls = [];
+  let removing = null;
   let image = 0;
   const docker = async args => {
     calls.push(args);
+    if (args[0] === 'rm') removing = removalPolls;
+    if (args[0] === 'ps' && removing !== null && removing-- <= 0) { existing = null; removing = null; }
+    if (args[0] === 'run' && existing) throw new Error('Conflict. The container name "/bankai-jenkins" is already in use by container "abc123".');
     if (args[0] === 'ps') return existing ? 'abc123\n' : '';
     if (args[0] === 'port') return existing?.port ? `127.0.0.1:${existing.port}\n` : '';
     if (args[0] === 'inspect' && args[2].includes('Labels')) return existing?.inputs ?? '';
@@ -147,4 +152,24 @@ test('recovery never installs Docker and says what to do when the container is g
   await assert.rejects(ensureManagedControllerRunning({docker: async () => '', url: 'http://localhost:8085', fetchImpl,
     ensureDocker: async ({install}) => { await install().catch(error => { installAttempted = error.message; }); return {ready: true}; }}), /container was removed/);
   assert.match(installAttempted, /Click Connect Jenkins/);
+});
+
+test('recreating the controller waits until Docker has freed its name and keeps the volume', async () => {
+  const {calls, docker} = fakeDocker({existing: {port: 8090}, removalPolls: 5});
+  const {fetchImpl} = jenkins();
+  const lines = [];
+  await ensureManagedController({docker, fetchImpl, ...noWait, ...await resources(), password: () => 'new', progress: line => lines.push(line)});
+  assert.equal(calls.filter(call => call[0] === 'run').length, 1, 'started once, after the name was free');
+  assert.ok(calls.find(call => call[0] === 'run').includes('bankai-jenkins-home:/var/jenkins_home'));
+  assert.ok(!calls.some(call => call[0] === 'volume' || (call[0] === 'rm' && call.some(arg => /^(-\w*v\w*|--volumes)$/.test(arg)))), 'no volume is removed');
+  assert.match(lines[0], /first time can take 15 minutes or longer/);
+  assert.ok(lines.some(line => /Waiting for Docker to remove/.test(line)));
+});
+
+test('a controller Docker never finishes removing is reported and not started twice', async () => {
+  const {calls, docker} = fakeDocker({existing: {port: 8090}, removalPolls: Infinity});
+  const {fetchImpl} = jenkins();
+  await assert.rejects(ensureManagedController({docker, fetchImpl, ...noWait, ...await resources(), password: () => 'new'}),
+    /not finished removing the old bankai-jenkins container.*Restart Docker Desktop/);
+  assert.equal(calls.some(call => call[0] === 'run'), false);
 });

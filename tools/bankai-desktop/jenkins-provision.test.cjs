@@ -300,3 +300,32 @@ test('agents of the Bankai-managed controller connect over the private Docker ne
   assert.deepEqual(run.slice(run.indexOf('-url'), run.indexOf('-url') + 2), ['-url', 'http://bankai-jenkins:8080']);
   assert.ok(run.includes('BANKAI_ALLOW_LOCAL_JENKINS_HTTP=1'));
 });
+
+test('both agents wait for Docker to free the old container name before starting the replacement', async () => {
+  for (const [ensure, options, container] of [[ensureLocalVerificationAgent, {}, 'bankai-verification-agent'],
+    [ensureLocalCiAgent, {label:'pr-container', node:'bankai-pr-container-local'}, 'bankai-ci-agent']]) {
+    const {fetchJenkins} = agentController(options);
+    const {calls, docker:base} = fakeDocker();
+    let polls = 0;
+    const docker = async args => {
+      const output = await base(args);
+      if (args[0] === 'ps' && args.includes(`name=^${container}$`)) return ++polls < 4 ? 'abc123\n' : '';
+      if (args[0] === 'run' && args.includes(container) && polls < 4) throw new Error(`Conflict. The container name "/${container}" is already in use`);
+      return output;
+    };
+    const lines = [];
+    assert.equal((await ensure(local, fetchJenkins, {docker, buildContext:'/ctx', progress:line => lines.push(line), ...noWait})).provisioned, true);
+    assert.equal(polls, 4);
+    assert.equal(calls.filter(call => call[0] === 'run' && call.includes(container)).length, 1);
+    assert.ok(calls.findIndex(call => call[0] === 'build') < calls.findIndex(call => call[0] === 'rm'), 'the old agent runs until its replacement is built');
+    assert.match(lines[0], /first build can take 15 minutes or longer/);
+  }
+});
+
+test('an agent container Docker never finishes removing stops setup with a clear error', async () => {
+  const {fetchJenkins} = agentController();
+  const {calls, docker} = fakeDocker({running:true});
+  await assert.rejects(ensureLocalVerificationAgent(local, fetchJenkins, {docker, buildContext:'/ctx', ...noWait}),
+    /not finished removing the old bankai-verification-agent container.*Restart Docker Desktop/);
+  assert.equal(calls.some(call => call[0] === 'run'), false);
+});

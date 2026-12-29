@@ -1,6 +1,6 @@
 # Restructuring plan and status
 
-Goal: clear modules without changing what Bankai does or how it is deployed. The work is on `refactor/architecture` in both repositories, in draft pull requests into `staging`.
+Goal: clear modules without changing what Bankai does or how it is deployed. It was released to staging and production on 2026-12-29.
 
 | Phase | Work | Status |
 |---|---|---|
@@ -10,7 +10,7 @@ Goal: clear modules without changing what Bankai does or how it is deployed. The
 | D | Verification becomes Quincy | Done |
 | E | Kido contract, tested against the real service | Done |
 | F | Integrations, remediation, tickets, dependency rules, documents | Done |
-| G | [Staging validation](STAGING_VALIDATION.md) | Needs approval |
+| G | [Staging validation](STAGING_VALIDATION.md) | Mostly passed; moving Jira issues to In Review failed |
 
 ## Changes in behaviour
 
