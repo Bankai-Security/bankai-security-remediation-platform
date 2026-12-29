@@ -1,5 +1,5 @@
 const {readCrumbs, controllerPreflight} = require('./jenkins-preflight.cjs');
-const {ensureRequiredPlugins, ensureLocalVerificationAgent, ensureLocalCiAgent, ensureRootUrl} = require('./jenkins-provision.cjs');
+const {restoreMissingLocalAgents, ensureRequiredPlugins, ensureLocalVerificationAgent, ensureLocalCiAgent, ensureRootUrl} = require('./jenkins-provision.cjs');
 const {syncVerificationJob} = require('./jenkins-executor.cjs');
 const {startAutoUpdates} = require('./desktop-updater.cjs');
 const {MacSelfUpdater, hasDeveloperIdSignature, appBundlePath} = require('./mac-self-updater.cjs');
@@ -84,6 +84,17 @@ async function refreshManagedController(saved) {
   managedControllerRefreshed = true;
   if (current.apiToken !== saved.apiToken || current.url !== saved.url) await saveJenkinsCredentials({ ...saved, ...current });
 }
+// Once per launch, in the background: rebuilding an agent image can take minutes and must not hold up the Jenkins page.
+// After a failure, wait five minutes before trying again: every Jenkins call comes through here.
+let agentRestore = null;
+let agentRestoreAfter = 0;
+function restoreAgentsInBackground(credentials) {
+  if (Date.now() < agentRestoreAfter) return;
+  agentRestore ??= restoreMissingLocalAgents(credentials, jenkinsFetch, {docker: runDocker,
+    verificationContext: path.join(jenkinsResources(), 'agent'), ciContext: jenkinsResources()})
+    .then(({problems}) => { if (problems.length) throw new Error(problems.join(' ')); })
+    .catch((error) => { console.warn('Could not restore the Jenkins build agents:', error.message); agentRestore = null; agentRestoreAfter = Date.now() + 5 * 60_000; });
+}
 async function usableJenkinsCredentials() {
   const credentials = await readJenkinsCredentials();
   if (!credentials) return null;
@@ -98,7 +109,11 @@ async function usableJenkinsCredentials() {
     jenkinsAvailability = {url: credentials.url, until: now + 30_000, promise};
   }
   await jenkinsAvailability.promise;
-  return credentials;
+  if (!credentials.managed) return credentials;
+  // The refresh above may have saved a new token or address.
+  const current = await readJenkinsCredentials();
+  if (current?.managed) restoreAgentsInBackground(current);
+  return current;
 }
 async function readJenkinsCredentials() {
   try {
@@ -973,6 +988,7 @@ ipcMain.handle('bankai:jenkins-open-in-browser', async (event) => {
 // never looks connected while the pipeline it needs was never made.
 async function provisionAndSave(credentials, enrollment, progress = () => {}) {
   progress('agents', 'Installing Jenkins plugins and Bankai build agents…');
+  await agentRestore; // never two setups replacing the same agent containers at once
   const plugins = await ensureRequiredPlugins(credentials, jenkinsFetch);
   await ensureRootUrl(credentials, jenkinsFetch);
   const agent = await ensureLocalVerificationAgent(credentials, jenkinsFetch, {docker: runDocker, buildContext: path.join(jenkinsResources(), 'agent')});

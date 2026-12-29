@@ -5,6 +5,11 @@ export type StageKey = 'fix' | 'ci' | 'deploy' | 'verify';
 export interface Stage { key: StageKey; label: string; state: StageState }
 export interface Headline { tone: 'done' | 'active' | 'error' | 'review' | 'idle'; text: string; detail?: string }
 
+/** Closed because a complete scan of the default branch no longer finds the issue, not by a Bankai pull request. */
+export function isAlreadyFixed(t: Ticket): boolean {
+  return t.status === 'Done' && t.githubPrState === 'resolved_externally';
+}
+
 function fixState(t: Ticket): StageState {
   if (t.githubPrNumber) return 'done';
   if (t.githubPrError || t.githubBranchError) return 'error';
@@ -71,6 +76,12 @@ export function autoFixActive(t: Ticket): boolean {
 
 /** The remediation loop as four stages, in order, for the ticket card's rail. */
 export function ticketStages(t: Ticket): Stage[] {
+  if (isAlreadyFixed(t)) return [
+    { key: 'fix', label: 'Fix', state: 'done' },
+    { key: 'ci', label: 'CI', state: 'off' },
+    { key: 'deploy', label: 'Deploy', state: 'off' },
+    { key: 'verify', label: 'Verify', state: 'off' },
+  ];
   const stages: Stage[] = [
     { key: 'fix', label: 'Fix', state: fixState(t) },
     { key: 'ci', label: 'CI', state: ciState(t) },
@@ -112,6 +123,8 @@ const DEPLOY_TEXT: Record<string, string> = {
 
 /** One sentence for the card: the first stage that is not done, or the pipeline's verdict when all are. */
 export function ticketHeadline(t: Ticket): Headline {
+  if (isAlreadyFixed(t)) return { tone: 'done', text: 'Already fixed, no longer detected',
+    detail: 'A complete scan of the default branch no longer finds this issue, so Bankai closed the ticket.' };
   const [fix, ci, deploy, verify] = ticketStages(t);
   const env = t.cdVerificationEnvironment ? ` on ${t.cdVerificationEnvironment}` : '';
   if (fix.state === 'error') return { tone: 'error', text: 'Automatic fix needs attention', detail: (t.githubPrError ?? t.githubBranchError) || undefined };
