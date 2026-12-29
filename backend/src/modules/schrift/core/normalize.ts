@@ -9,7 +9,7 @@ import { normalizeGitleaks } from "../static/gitleaks.js";
 import { normalizeSemgrep } from "../static/semgrep.js";
 import { finding, type AddFinding } from "./finding.js";
 
-const NORMALIZERS: Record<string, (data: unknown, add: AddFinding) => void> = {
+const NORMALIZERS: Record<string, (data: unknown, add: AddFinding, lockfile?: string) => void> = {
   trivy: normalizeTrivy,
   semgrep: normalizeSemgrep,
   bandit: normalizeBandit,
@@ -20,8 +20,8 @@ const NORMALIZERS: Record<string, (data: unknown, add: AddFinding) => void> = {
   codeql: normalizeCodeql,
 };
 
-export function normalizeScannerFindings(scanner: string, data: unknown, repo: string, sha: string, repoRoot: string): NormalizedFinding[] {
+export function normalizeScannerFindings(scanner: string, data: unknown, repo: string, sha: string, repoRoot: string, lockfile?: string): NormalizedFinding[] {
   const out: NormalizedFinding[] = [];
-  NORMALIZERS[scanner]?.(data, (value) => out.push(finding({ ...value, scanner, commitSha: sha, __repo: repo, repoRoot })));
+  NORMALIZERS[scanner]?.(data, (value) => out.push(finding({ ...value, scanner, commitSha: sha, __repo: repo, repoRoot })), lockfile);
   return out;
 }

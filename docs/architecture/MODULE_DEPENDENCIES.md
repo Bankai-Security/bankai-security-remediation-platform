@@ -29,14 +29,14 @@ A new module must be added to the table in the test, with what it may use.
 
 ## Where future work goes
 
-None of this exists yet. Create a folder when there is code for it, not before.
+Except where noted, none of this exists yet. Create a folder when there is code for it, not before.
 
 | Work | Place | Joins at |
 |---|---|---|
 | A new scanner | `schrift/static` or `schrift/dependency` | `core/normalize.ts` and `core/scan.ts` |
 | Dynamic or interactive scanning | `schrift/dynamic`, `schrift/interactive` | Returns the same `NormalizedFinding`. Needs an isolated runner first |
 | Matching static and dynamic findings | `schrift/correlation` | Between scanning and `orchestration`. Must keep fingerprints |
-| Comparing scans before and after a fix | `quincy/differential` | Takes two lists of findings; does not start a scan |
+| Comparing scans before and after a fix | `quincy/differential` | Exists for the original finding. Comparing whole scans does not. Does not start a scan |
 | Policy rules | `quincy/policy` | Before a fix is called ready, beside `verification/pipeline-readiness.ts` |
 | Security immunity: tests that stop a fixed vulnerability from returning | `quincy/immunity` | Needs a new table, an approval step, and an isolated runner |
 | Dependency graph | `modules/dependency-graph` | Reads findings and lockfiles; used by `remediation`. Needs new tables |

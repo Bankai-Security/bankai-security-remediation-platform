@@ -4,7 +4,7 @@ Schrift scans one exact commit of a repository and returns findings. It lives in
 
 | Folder | Holds |
 |---|---|
-| `index.ts` | What the rest of Bankai may use: `scanRepository`, `absenceIsEvidence` and their types |
+| `index.ts` | What the rest of Bankai may use: `scanRepository`, `absenceIsEvidence`, `npmLockfileWasRead` and their types |
 | `core/` | Fetching the commit, running the scanners, turning results into findings, fingerprints |
 | `static/` | Semgrep, Bandit, Gitleaks (and a reader for CodeQL results, which Bankai does not run) |
 | `dependency/` | Trivy, npm audit, pip-audit, OSV, and the safe reading of Python requirements |
@@ -24,8 +24,9 @@ Fingerprints are stored in customers' projects, so the way `core/finding.ts` mak
 
 1. Add a file to `static/` or `dependency/` with the scanner's arguments and a function that reads its output.
 2. Register the function in `core/normalize.ts` and start the scanner in `core/scan.ts`.
-3. Install a pinned version in `backend/Dockerfile`.
-4. Add its output to `backend/src/regression/repo-scan.test.ts`.
+3. If it only mentions files it could not read, or says which it read, add it to `core/files-read.ts`. Otherwise a fix that breaks a file looks like a fix that works.
+4. Install a pinned version in `backend/Dockerfile`.
+5. Add its output to `backend/src/regression/repo-scan.test.ts`.
 
 A scanner must never run the repository's code or read its settings as instructions.
 

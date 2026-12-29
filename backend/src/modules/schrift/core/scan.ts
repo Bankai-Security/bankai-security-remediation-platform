@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import type { NormalizedFinding } from "../../findings/csv-ingest.js";
 import type { GithubCredentials } from "../../integrations/github/github.js";
 import { logger } from "../../../lib/logger.js";
-import { npmAuditArgs } from "../dependency/npm-audit.js";
+import { auditNpmLockfiles, npmLockfiles } from "../dependency/npm-audit.js";
 import { osvArgs } from "../dependency/osv.js";
 import { isPipAuditAdvisoryServiceFailure, parsePipAuditOutput, pipAuditArgs } from "../dependency/pip-audit.js";
 import { manifestPath, readRequirements, removeEscapingLinks, resolveRequirements, type PartialPythonAudits } from "../dependency/python-requirements.js";
@@ -16,6 +16,7 @@ import { trivyArgs } from "../dependency/trivy.js";
 import { banditArgs } from "../static/bandit.js";
 import { gitleaksArgs } from "../static/gitleaks.js";
 import { semgrepArgs } from "../static/semgrep.js";
+import { filesRead } from "./files-read.js";
 import { normalizeScannerFindings } from "./normalize.js";
 import { run, version } from "./process.js";
 import type { RepositoryScan, ScannerRun } from "./types.js";
@@ -35,7 +36,8 @@ async function scanner<T>(name: string, command: string, args: string[], root: s
 
 /** `workspace` is an empty folder outside the repository. Tools that load code or settings from the folder they run in run there. */
 async function scanDirectory(root: string, workspace: string, repo: string, sha: string): Promise<RepositoryScan> {
-  const runs: ScannerRun[] = []; const findings: NormalizedFinding[] = [];
+  const runs: ScannerRun[] = []; const findings: NormalizedFinding[] = []; const read: Record<string, string[]> = {};
+  const noteFilesRead = (name: string, data: unknown) => { const files = filesRead(name, data, root); if (files) read[name] = files; };
   const invoke = async (name: string, command: string, args: string[], allowFindings = false, findingFilePath?: string, parse: (stdout: string, stderr?: string, exitCode?: number) => unknown = (stdout) => JSON.parse(stdout), cwd = root) => {
     try {
       let result: Awaited<ReturnType<typeof scanner>>;
@@ -59,6 +61,7 @@ async function scanDirectory(root: string, workspace: string, repo: string, sha:
         }
       }
       const rows = normalizeScannerFindings(name, result.value, repo, sha, root);
+      noteFilesRead(name, result.value);
       // pip-audit reports the vulnerable distribution name, not the
       // requirements file that caused it to be installed. Preserve the
       // manifest context so remediation targets a real repository file.
@@ -87,12 +90,21 @@ async function scanDirectory(root: string, workspace: string, repo: string, sha:
   const addSkipped = (name: string, reason: string) => runs.push({ scanner: name, version: "not-run", findings: 0, status: "skipped", reason });
   if (names.some(n => n.endsWith(".py"))) await invoke("bandit", "bandit", banditArgs(root), true);
   else addSkipped("bandit", "No Python source files were found.");
-  if (names.some(n => ["package-lock.json", "npm-shrinkwrap.json"].includes(n.split(/[\\/]/).at(-1) ?? ""))) {
+  const lockfiles = npmLockfiles(names);
+  let unreadNpmLockfiles: string[] = [];
+  if (lockfiles.length) {
     try {
-      const out = await run("npm", npmAuditArgs(), root, true);
-      const rows = normalizeScannerFindings("npm-audit", JSON.parse(out.stdout), repo, sha, root); findings.push(...rows); runs.push({ scanner: "npm-audit", version: await version("npm", ["--version"]), findings: rows.length, status: "complete" });
+      const audit = await auditNpmLockfiles(root, lockfiles, run);
+      const rows = audit.reports.flatMap(({ lockfile, report }) => normalizeScannerFindings("npm-audit", report, repo, sha, root, lockfile));
+      if (audit.reports.length) runs.push({ scanner: "npm-audit", version: await version("npm", ["--version"]), findings: rows.length, status: "complete" });
+      findings.push(...rows);
+      read["npm-audit"] = audit.reports.map(({ lockfile }) => lockfile);
+      unreadNpmLockfiles = audit.unread;
+      if (audit.unread.length) addSkipped("npm-audit", `npm could not read ${audit.unread.slice(0, 5).join(", ")}${audit.unread.length > 5 ? ` and ${audit.unread.length - 5} more` : ""}.`);
     } catch (error) {
-      runs.push({ scanner: "npm-audit", version: await version("npm", ["--version"]).catch(() => "unknown"), findings: 0, status: "failed", reason: error instanceof Error ? error.message : "Scanner failed." });
+      const reason = error instanceof Error ? error.message : "Scanner failed.";
+      logger.warn({ scanner: "npm-audit", reason }, "Repository scanner failed");
+      runs.push({ scanner: "npm-audit", version: await version("npm", ["--version"]).catch(() => "unknown"), findings: 0, status: "failed", reason });
     }
   } else addSkipped("npm-audit", "No npm lockfile was found.");
   const reqFiles = names.filter(n => /(^|[\\/])requirements[^/\\]*\.txt$/i.test(n));
@@ -124,8 +136,9 @@ async function scanDirectory(root: string, workspace: string, repo: string, sha:
   const hasManifest = names.some(n => /(^|[\\/])(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|poetry\.lock|Pipfile\.lock|requirements[^/\\]*\.txt|Cargo\.lock|go\.sum|Gemfile\.lock|composer\.lock)$/.test(n));
   if (hasManifest) await invoke("osv", "osv-scanner", osvArgs(root), true);
   else addSkipped("osv", "No supported dependency manifest or lockfile was found.");
-  return { findings, scanners: runs, complete: runs.every(run => run.status !== "failed"), filesScanned: names.length,
-    ...(Object.keys(partialPythonAudits).length ? { partialPythonAudits } : {}) };
+  return { findings, scanners: runs, complete: runs.every(run => run.status !== "failed"), filesScanned: names.length, filesRead: read,
+    ...(Object.keys(partialPythonAudits).length ? { partialPythonAudits } : {}),
+    ...(unreadNpmLockfiles.length ? { unreadNpmLockfiles } : {}) };
 }
 
 export async function scanRepository(creds: GithubCredentials, commitSha: string): Promise<RepositoryScan> {

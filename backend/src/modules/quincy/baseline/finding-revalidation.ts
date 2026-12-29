@@ -14,11 +14,11 @@ function normalizeIdentity(value: string | null | undefined): string {
   return value?.trim().toLowerCase().replaceAll("\\", "/").replace(/\s+/g, " ") ?? "";
 }
 
-function normalizeScanner(value: string | null | undefined): string {
+export function normalizeScanner(value: string | null | undefined): string {
   return normalizeIdentity(value).replace(/[\s_]+/g, "-");
 }
 
-function normalizePath(value: string | null | undefined): string {
+export function normalizePath(value: string | null | undefined): string {
   let path = value?.trim() ?? "";
   if (/^file:\/\//i.test(path)) {
     try { path = decodeURIComponent(new URL(path).pathname); } catch { /* Keep malformed paths distinct. */ }
