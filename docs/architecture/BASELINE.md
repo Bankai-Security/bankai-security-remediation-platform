@@ -55,16 +55,16 @@ It passes on the baseline commit too, apart from one recorded difference: the pi
 | Sign-in, session, request origin | `regression/api` |
 | Project creation and access | `regression/api` |
 | All 129 routes and their guards | `regression/api-routes.txt` |
-| CSV findings, deduplication | `regression/api`, `lib/csv-ingest` |
+| CSV findings, deduplication | `regression/api`, `findings/csv-ingest` |
 | Repository scan, normalised findings, fingerprints, scanner options | `regression/repo-scan` |
-| Tickets, Jira issue creation | `regression/api`, `lib/ticketing`, `lib/jira` |
-| Jira status sync | `lib/ticket-status-sync`, `lib/ticketing` (parts) |
+| Tickets, Jira issue creation | `regression/api`, `tickets/ticketing`, `integrations/jira/jira` |
+| Jira status sync | `tickets/ticket-status-sync`, `tickets/ticketing` (parts) |
 | Fix job, pull request, resume, refusals | `regression/fix-pr` |
 | Kido request and result | `regression/fix-pr`, `contracts/`, `e2e/`, Kido's `tests/test_contract.py` |
-| Lockfiles | `lib/lockfile-sync`, `lib/npm-lockfile`, lockfile runner tests |
+| Lockfiles | `remediation/lockfile-sync`, `remediation/npm-lockfile`, lockfile runner tests |
 | GitHub webhooks | `regression/api`, `controllers/webhook` |
 | GitHub connection | `controllers/github`, `controllers/github-oauth` |
-| Jenkins connection, CI/CD, evidence | `controllers/pipeline`, `controllers/jenkins-settings`, `lib/jenkins-*`, `lib/pipeline-*` |
+| Jenkins connection, CI/CD, evidence | `controllers/pipeline`, `controllers/jenkins-settings`, `integrations/jenkins/`, `quincy/` |
 | Queues, workers, timers, entry points | `regression/wiring`, `lib/queue.component` |
 | Railway start command and health check | `.github/scripts/railway-start.sh` |
 | Organisation rules in the database | `supabase/tests/hierarchy_assertions.sql` |

@@ -30,4 +30,3 @@ These were missing before the move, and the move does not change them:
 - Nothing writes `vulnerability_recheck`, so that check shows "untested".
 - Older Jenkins builds are not cancelled when a newer commit arrives.
 - The pipeline endpoints in `controllers/pipeline.controller.ts` still hold logic, such as claiming runs and recording results, that belongs here. Moving it means splitting functions, not only files, so it needs its own change.
-- Quincy still takes GitHub, Jira and credential functions from `lib/`. Those move in phase F.

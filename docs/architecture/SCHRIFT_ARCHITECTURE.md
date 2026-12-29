@@ -15,7 +15,7 @@ Schrift scans one exact commit of a repository and returns findings. It lives in
 `backend/src/modules/boundaries.test.ts` enforces these:
 - Modules do not import controllers, routes, middleware or jobs.
 - The rest of Bankai imports only `index.ts` and `reporting/`.
-- Outside `reporting/`, Schrift uses no database, settings or GitHub client. It takes types and the logger from `lib/`.
+- Outside `reporting/`, Schrift uses no database, settings or GitHub client. It takes types from `findings` and `integrations`, and the logger from `lib/`.
 - Schrift and Quincy do not import each other.
 
 Fingerprints are stored in customers' projects, so the way `core/finding.ts` makes them must not change.
@@ -31,6 +31,7 @@ A scanner must never run the repository's code or read its settings as instructi
 
 ## Not done yet
 
-- Scans still run in the same container as Bankai's API, next to its settings. They need their own runner, which is a hosting change.
-- `NormalizedFinding` is still defined in `lib/csv-ingest.ts`. It moves with the findings code in phase F.
-- Comparing findings and creating tickets (`lib/repo-scan.ts`) is not part of Schrift and stays outside it.
+- A runner of their own for scans ([decision 4](ARCHITECTURE_DECISIONS.md)), which is a hosting change.
+- Dynamic scanning, interactive scanning and matching findings between them. [MODULE_DEPENDENCIES.md](MODULE_DEPENDENCIES.md) says where they go.
+
+Comparing a scan with earlier findings and updating tickets is not Schrift's work. That is `modules/orchestration/repo-scan.ts`.
