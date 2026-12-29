@@ -3,6 +3,7 @@ import { recordActivity } from "../../lib/activity.js";
 import { logger } from "../../lib/logger.js";
 import { type FindingUpsertRow, normalizeDate, normalizeSeverity } from "../findings/csv-ingest.js";
 import type { Bucket, Severity } from "../findings/finding-types.js";
+import { isOpen } from "../findings/replaced.js";
 import { computeSlaDueDate, computeSlaStatus, type SlaPolicyDays, ttrStatusLabel } from "../findings/sla.js";
 import { buildFindingDescription, type JiraCredentials, type JiraIssueSummary, searchIssuesInProject, updateIssue } from "../integrations/jira/jira.js";
 import type { TicketingActor } from "./create-ticket.js";
@@ -59,6 +60,7 @@ interface ReconcileCandidateFinding {
   severity: Severity;
   sla_due_date: string | null;
   bucket: Bucket;
+  source_status: string | null;
   tickets: { id: string }[] | { id: string } | null;
 }
 
@@ -91,7 +93,7 @@ export async function reconcileJiraTickets(
   const { projectId, jira, actor, rpcName, slaPolicyDays } = input;
 
   const [{ data: findings, error }, { data: projectRow }] = await Promise.all([
-    supabase.from("findings").select("id, fingerprint, title, source, external_id, component, file_path, finding_type, service, severity, sla_due_date, bucket, tickets ( id )").eq("project_id", projectId),
+    supabase.from("findings").select("id, fingerprint, title, source, external_id, component, file_path, finding_type, service, severity, sla_due_date, bucket, source_status, tickets ( id )").eq("project_id", projectId),
     supabase.from("projects").select("github_repo").eq("id", projectId).single(),
   ]);
 
@@ -105,7 +107,7 @@ export async function reconcileJiraTickets(
   const allFindings = (findings ?? []) as ReconcileCandidateFinding[];
   const knownFingerprints = new Set(allFindings.map((f) => f.fingerprint));
   const candidates = allFindings.filter(
-    (f) => f.bucket !== "Resolved" && (Array.isArray(f.tickets) ? f.tickets.length === 0 : !f.tickets),
+    (f) => isOpen(f) && (Array.isArray(f.tickets) ? f.tickets.length === 0 : !f.tickets),
   );
 
   const issues = await searchIssuesInProject(jira.creds, jira.projectKey);

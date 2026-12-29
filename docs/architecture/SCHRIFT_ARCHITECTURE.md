@@ -38,6 +38,8 @@ Anything else leaves the finding open, and its `rationale` says what is missing.
 
 Bankai scans with its own copy in [`backend/semgrep-rules/`](../../backend/semgrep-rules/README.md) and downloads none. That file lists where the rules come from and their licences. A rule's folder and name are part of its fingerprint, so rules must not be moved or renamed.
 
+When a rule goes away, its findings can never be proven fixed. If a rule of today reports the same weakness (CWE) on the same line of the commit where the finding was last seen, the finding is marked as replaced: `source_status` is `replaced-by-newer-rule` and its bucket stays. `modules/findings/replaced.ts` decides what counts as open. A replaced finding is neither open nor fixed, and it is not counted. A finding with a ticket is never marked. `static/retired-semgrep-rules.ts` holds the weakness of the old rules, so removing a rule means adding it there.
+
 ## Adding a scanner
 
 1. Add a file to `static/` or `dependency/` with the scanner's arguments and a function that reads its output.

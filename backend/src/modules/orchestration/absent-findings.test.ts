@@ -106,3 +106,43 @@ describe("a finding missing from a scan", () => {
     expect(rows.map((item) => verdicts.get(item.id)!.gone)).toEqual([true, true, true, true, false]);
   });
 });
+
+describe("a finding of a Semgrep rule that Bankai no longer runs", () => {
+  const OLD_RULE = "python.lang.security.audit.eval-detected.eval-detected";
+  const semgrep = run({ scanner: "semgrep", rules: "new" });
+  const files = { scanners: [semgrep], filesRead: { semgrep: ["app.py"] } };
+  const newer = (lineStart = 9, externalId = "gitlab.python_eval_rule-eval", filePath = "app.py") => ({ fingerprint: `semgrep:${externalId}`, findingType: "semgrep", externalId, component: null, filePath, lineStart, cves: null });
+  const old = (extra: Partial<StoredFinding> = {}) => row({ finding_type: "semgrep", fingerprint: "semgrep:old", external_id: OLD_RULE, line_start: 9, commit_sha: NEW, ...extra });
+  const lines = (count: number, ...at: number[]) => [{ scanner: "semgrep", locations: at.map((line) => ({ path: "app.py", line })), locationCount: count }];
+  const judgeIn = (found: object[], finding = old()) => judge({ ...files, findings: found as never }, finding);
+
+  it("is replaced when a rule of today reports the same weakness on the same line", async () => {
+    expect(await judgeIn([newer()])).toEqual({ gone: false, reason: "A newer rule now checks for the same problem: gitlab.python_eval_rule-eval.", replacedBy: ["gitlab.python_eval_rule-eval"] });
+    expect(await judgeIn([newer(9), newer(20)], old({ scanner_provenance: lines(2, 9, 20) }))).toMatchObject({ replacedBy: ["gitlab.python_eval_rule-eval"] });
+    expect(scanRepository).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["another line", [newer(10)], old()],
+    ["another weakness on that line", [newer(9, "gitlab.python_flask_rule-app-debug")], old()],
+    ["another file", [newer(9, "gitlab.python_eval_rule-eval", "other.py")], old()],
+    ["only one of its lines", [newer(9)], old({ scanner_provenance: lines(2, 9, 20) })],
+    ["the lines Bankai kept, when it did not keep all", [newer(9)], old({ scanner_provenance: lines(120, 9) })],
+    ["a rule whose meaning is not known", [newer(9)], old({ external_id: "ruby.lang.security.no-eval.ruby-eval" })],
+    ["a line that is not known", [newer(9)], old({ line_start: null })],
+  ])("stays open when they report %s", async (_case, found, finding) => {
+    const verdict = await judgeIn(found, finding);
+    expect(verdict.gone).toBe(false);
+    expect(verdict).not.toHaveProperty("replacedBy");
+  });
+
+  it("is looked up in the commit it was last seen in, because lines move, and only once when nothing replaces it", async () => {
+    scanRepository.mockResolvedValue(scanOf({ ...files, findings: [newer(9)] as never }));
+    expect(await judgeIn([newer(30)], old({ commit_sha: OLD }))).toMatchObject({ replacedBy: ["gitlab.python_eval_rule-eval"] });
+    scanRepository.mockClear().mockResolvedValue(scanOf(files));
+    const verdict = await judgeIn([], old({ commit_sha: OLD }));
+    expect(verdict).toMatchObject({ gone: false, lastSeen: { reported: false } });
+    await judgeIn([], old({ commit_sha: OLD, scanner_provenance: [(verdict as { lastSeen: unknown }).lastSeen] }));
+    expect(scanRepository).toHaveBeenCalledTimes(1);
+  });
+});

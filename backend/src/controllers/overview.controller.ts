@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import { toPublicActivityEvent } from "../lib/activity.js";
 import { HttpError } from "../lib/http-error.js";
 import type { Severity } from "../modules/findings/finding-types.js";
+import { isOpen, isReplaced } from "../modules/findings/replaced.js";
 import { computeSlaStatus } from "../modules/findings/sla.js";
 import { createUserScopedSupabaseClient } from "../lib/supabase.js";
 import { repairPrematureDoneTickets } from "../modules/tickets/lifecycle.js";
@@ -20,7 +21,7 @@ export async function getOverview(req: Request, res: Response): Promise<void> {
   const [findingsRes, ticketsRes, scansRes, activityRes] = await Promise.all([
     supabase
       .from("findings")
-      .select("id, severity, service, bucket, sla_due_date, source")
+      .select("id, severity, service, bucket, sla_due_date, source, source_status")
       .eq("project_id", projectId)
       .neq("source", "jira_import"),
     supabase.from("tickets").select("id, status, created_at, updated_at, completed_at").eq("project_id", projectId),
@@ -41,8 +42,9 @@ export async function getOverview(req: Request, res: Response): Promise<void> {
     throw new HttpError(500, "Could not load the project overview.");
   }
 
-  const findings = findingsRes.data ?? [];
-  const open = findings.filter((f) => f.bucket !== "Resolved");
+  // A replaced finding is the same problem as a newer one, so it is not counted twice.
+  const findings = (findingsRes.data ?? []).filter((f) => !isReplaced(f));
+  const open = findings.filter(isOpen);
   const withSla = open.map((f) => ({ ...f, slaStatus: computeSlaStatus(f.severity as Severity, f.sla_due_date, req.project!.slaPolicyDays) }));
 
   // "Total CVITs" is every CVIT scanned for this project, resolved or not.

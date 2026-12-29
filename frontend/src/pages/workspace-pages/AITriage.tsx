@@ -20,7 +20,12 @@ import './AITriage.css';
 const BUCKETS: Bucket[] = ['New Delta', 'In Progress', 'Changed', 'Resolved'];
 
 function hiddenFromActiveTriage(row: Finding): boolean {
-  return row.bucket === 'Resolved' || (row.ticketStatus === 'Done' && row.notDetectedInLatestScan);
+  return isReplaced(row) || findingIsResolved(row);
+}
+
+// A ticket keeps its finding, also when a newer rule reports the same problem.
+function isReplaced(row: Finding): boolean {
+  return row.replaced && !row.ticketKey;
 }
 
 function findingIsResolved(row: Finding): boolean {
@@ -119,7 +124,7 @@ export default function AITriage() {
         (fService === 'all' || r.service === fService) &&
         (fSeverity === 'all' || r.severity === fSeverity) &&
         (fSla === 'all' || r.sla === fSla) &&
-        (fBucket === 'active' ? !hiddenFromActiveTriage(r) : fBucket === 'all' || r.bucket === fBucket),
+        (fBucket === 'active' ? !hiddenFromActiveTriage(r) : fBucket === 'all' || (fBucket === 'replaced' ? isReplaced(r) : r.bucket === fBucket && !isReplaced(r))),
     );
     if (sortKey === 'severity') list = [...list].sort((a, b) => (SEV_RANK[a.severity] - SEV_RANK[b.severity]) * sortDir);
     return list;
@@ -133,7 +138,7 @@ export default function AITriage() {
   };
 
   const toggleRow = (row: Finding) => {
-    if (row.ticketKey) return; // already has a ticket — nothing to select
+    if (row.ticketKey || isReplaced(row)) return; // a ticket or a newer finding covers it — nothing to select
     if (!canEdit(project?.myRole)) return;
     setSelected((prev) => ({ ...prev, [row.id]: !prev[row.id] }));
   };
@@ -279,6 +284,7 @@ export default function AITriage() {
             <option value="active">Active findings</option>
             <option value="all">All buckets</option>
             {BUCKETS.map((b) => <option key={b} value={b}>{b}</option>)}
+            <option value="replaced">Replaced by newer rules</option>
           </select>
         </div>
       </div>
@@ -353,7 +359,7 @@ export default function AITriage() {
                 className="ws-table-row ws-table-row--clickable triage-grid"
                 style={{
                   background: checked ? 'var(--color-blue-bg)' : openId === r.id ? 'var(--color-bg)' : 'transparent',
-                  opacity: findingIsResolved(r) ? 0.42 : r.ticketKey ? 0.48 : 1,
+                  opacity: hiddenFromActiveTriage(r) ? 0.42 : r.ticketKey ? 0.48 : 1,
                 }}
                 onClick={() => {
                   setOpenId(r.id);
@@ -365,9 +371,9 @@ export default function AITriage() {
               >
                 <span
                   className="triage-checkbox-cell"
-                  aria-disabled={!!r.ticketKey}
-                  style={r.ticketKey ? { cursor: 'default', opacity: 0.4 } : undefined}
-                  title={r.ticketKey ? `Already ticketed as ${r.ticketKey}` : undefined}
+                  aria-disabled={!!r.ticketKey || isReplaced(r)}
+                  style={r.ticketKey || isReplaced(r) ? { cursor: 'default', opacity: 0.4 } : undefined}
+                  title={r.ticketKey ? `Already ticketed as ${r.ticketKey}` : isReplaced(r) ? 'A newer rule reports the same problem' : undefined}
                   onClick={(e) => {
                     e.stopPropagation();
                     toggleRow(r);
@@ -383,7 +389,9 @@ export default function AITriage() {
                 <span><span className={sevBadgeClass(r.severity)}>{r.severity}</span></span>
                 <span className="ws-dot-status" style={{ color: sla.color }}><span className="ws-dot" style={{ background: sla.dot }} />{r.sla}</span>
                 <span>
-                  <span className={bucketBadgeClass(r.bucket)}>{r.bucket}</span>
+                  {isReplaced(r)
+                    ? <span className="ws-badge ws-badge--outline ws-badge--bucket-resolved" title="A newer rule reports the same problem. This does not mean it is fixed.">Replaced</span>
+                    : <span className={bucketBadgeClass(r.bucket)}>{r.bucket}</span>}
                   {r.notDetectedInLatestScan && <span className="ws-badge ws-badge--outline ws-badge--bucket-changed" title="Missing from the latest completed repository scan; finding remains open until verified.">Not detected</span>}
                 </span>
                 <span className="ws-col-right triage-review-link">
@@ -458,7 +466,7 @@ export default function AITriage() {
               <div className="triage-drawer-meta-grid">
                 <div className="triage-drawer-meta-tile">
                   <div className="triage-drawer-meta-tile-label">AI bucket</div>
-                  <div className="triage-drawer-meta-tile-value">{openRow.bucket}</div>
+                  <div className="triage-drawer-meta-tile-value">{isReplaced(openRow) ? 'Replaced by newer rules' : openRow.bucket}</div>
                 </div>
                 <div className="triage-drawer-meta-tile">
                   <div className="triage-drawer-meta-tile-label">Suggested priority</div>
@@ -489,6 +497,10 @@ export default function AITriage() {
               ) : findingIsResolved(openRow) ? (
                 <div className="triage-ticket-lock">
                   <span>This finding is resolved and no longer detected in the latest scan. Triage actions are disabled.</span>
+                </div>
+              ) : isReplaced(openRow) ? (
+                <div className="triage-ticket-lock">
+                  <span>A newer rule reports the same problem. Work on that finding instead; this one stays here as history and does not count as fixed.</span>
                 </div>
               ) : reassigning ? (
                 <select

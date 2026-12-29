@@ -243,6 +243,8 @@ export interface ExistingFinding {
   cves?: string | null;
   lastSeenAt?: string | null;
   verifiedRemediation?: boolean;
+  /** A newer rule reports it instead, so its absence says nothing. */
+  replaced?: boolean;
 }
 
 export function canonicalPath(path: string | null | undefined): string {
@@ -443,6 +445,7 @@ export function planIngest(
     .filter((f) =>
       !seenFingerprints.has(f.fingerprint)
       && f.bucket !== "Resolved"
+      && !f.replaced
     )
     .map((f) => f.fingerprint);
   counts.notDetected = notDetectedFingerprints.length;
