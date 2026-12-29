@@ -8,7 +8,8 @@ RUN python3 -m venv /opt/bankai-scanners \
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY . ./
-RUN npm run build
+RUN npm run build \
+    && /opt/bankai-scanners/bin/python scripts/bundle-semgrep-rules.py
 
 FROM node:22-alpine@sha256:b6f26b36c8ff49624cfdac716b8ea1138d606df02586a77d364bb5536a634f85 AS runtime
 WORKDIR /app
@@ -49,6 +50,7 @@ RUN npm ci --omit=dev --no-audit --no-fund \
     && rm -rf /root/.npm
 COPY --from=build /opt/bankai-scanners /opt/bankai-scanners
 COPY --from=build --chown=10001:10001 /app/dist ./dist
+COPY --from=build /app/semgrep-rules ./semgrep-rules
 
 USER 10001:10001
 

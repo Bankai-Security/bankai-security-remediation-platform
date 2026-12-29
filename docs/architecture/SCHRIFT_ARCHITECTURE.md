@@ -30,9 +30,13 @@ A scanner also reports nothing when it did not look. `modules/orchestration/abse
 4. The scans are comparable. If the scanner, rules, advisories and ignore settings are exactly the same, they are. Otherwise Bankai scans the commit where the finding was last seen again, and today's scanner must report it there.
 5. No new comment or setting tells the scanner to ignore it.
 
-Anything else leaves the finding open, and its `rationale` says what is missing. Semgrep's rules and most advisory data have no version, so their findings always need the second scan. Trivy does not list files it only searched for secrets, so those findings usually stay open.
+Anything else leaves the finding open, and its `rationale` says what is missing. Most advisory data has no version, so those findings always need the second scan. A Semgrep finding whose rule Bankai no longer runs stays open for the same reason, and the re-check of its fix is "untested". Trivy does not list files it only searched for secrets, so those findings usually stay open.
 
 `scans.scanner_runs` holds each scanner's version, rules, advisories, status, start, duration and error. `findings.scanner_provenance` holds every place a finding was seen (at most 100 per scanner), because a fingerprint leaves out the line.
+
+## Semgrep's rules
+
+Bankai scans with its own copy in [`backend/semgrep-rules/`](../../backend/semgrep-rules/README.md) and downloads none. That file lists where the rules come from and their licences. A rule's folder and name are part of its fingerprint, so rules must not be moved or renamed.
 
 ## Adding a scanner
 

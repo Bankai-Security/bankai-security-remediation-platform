@@ -45,6 +45,17 @@ describe("a pull request scan of a fix", () => {
     expect(comment.mock.calls[0]![2]).toContain("**Original vulnerability re-check:** Passed.");
   });
 
+  it("does not pass a finding whose Semgrep rule Bankai no longer runs", async () => {
+    tools.output.semgrep = { results: [], paths: { scanned: ["app.py"] } };
+    Object.assign(table("tickets")[0]!.findings, { finding_type: "semgrep", fingerprint: "semgrep:stored", external_id: "gitlab.python_eval_rule-eval" });
+    await scan();
+    expect(run("r1").vulnerability_recheck).toMatchObject({ status: "passed" });
+    table("scans").length = 0;
+    table("tickets")[0]!.findings.external_id = "python.lang.security.audit.eval-detected.eval-detected";
+    await scan();
+    expect(run("r1").vulnerability_recheck).toMatchObject({ status: "untested", reason: "semgrep could not check for this finding." });
+  });
+
   it("stores a failed re-check when the scanner still reports the finding", async () => {
     tools.output.bandit = { results: [issue], errors: [], metrics: { "./app.py": {} } };
     await scan();

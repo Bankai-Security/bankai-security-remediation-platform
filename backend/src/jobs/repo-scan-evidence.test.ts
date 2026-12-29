@@ -31,7 +31,7 @@ describe("the evidence of a repository scan", () => {
   it("records what each scanner used and how long it took, and every place a finding was seen", async () => {
     const runs = (await scan("s1")).scanner_runs as Row[];
     expect(runs.find((run) => run.scanner === "bandit")).toMatchObject({ version: "1.0.0", rules: "built in", repeatable: true, startedAt: expect.any(String), durationMs: expect.any(Number) });
-    expect(runs.find((run) => run.scanner === "semgrep")).toMatchObject({ rules: expect.stringContaining("p/security-audit"), repeatable: false });
+    expect(runs.find((run) => run.scanner === "semgrep")).toMatchObject({ rules: expect.stringContaining("sha256:"), repeatable: true });
     expect(table("findings")).toHaveLength(1);
     expect(table("findings")[0]!.scanner_provenance).toMatchObject([{ scanner: "bandit", locations: [{ path: "app.py", line: 4 }, { path: "app.py", line: 9 }], locationCount: 2 }]);
   });

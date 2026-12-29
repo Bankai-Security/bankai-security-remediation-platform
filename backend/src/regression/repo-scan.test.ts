@@ -75,7 +75,7 @@ describe("a repository scan", () => {
     expect(tools.calls.map(({ command, args }) => tidy([command, ...args].join(" ")))).toMatchInlineSnapshot(`
       [
         "trivy fs --scanners vuln,misconfig,secret --format json --quiet <scan>/repo",
-        "semgrep scan --json --quiet --metrics=off --config p/security-audit <scan>/repo",
+        "semgrep scan --json --quiet --metrics=off --disable-version-check --config rules.json <scan>/repo",
         "gitleaks dir --report-format json --report-path - --exit-code 0 <scan>/repo",
         "bandit -q -f json -r <scan>/repo",
         "npm audit --package-lock-only --json --userconfig /dev/null --registry https://registry.npmjs.org",

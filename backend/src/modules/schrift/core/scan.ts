@@ -15,7 +15,7 @@ import { manifestPath, readRequirements, removeEscapingLinks, resolveRequirement
 import { trivyArgs } from "../dependency/trivy.js";
 import { banditArgs } from "../static/bandit.js";
 import { gitleaksArgs } from "../static/gitleaks.js";
-import { semgrepArgs } from "../static/semgrep.js";
+import { SEMGREP_RULES, semgrepArgs } from "../static/semgrep.js";
 import { filesRead } from "./files-read.js";
 import { addLocations } from "./locations.js";
 import { normalizeScannerFindings } from "./normalize.js";
@@ -96,7 +96,7 @@ async function scanDirectory(root: string, workspace: string, repo: string, sha:
   const names = files.map(String);
   const ignoreFile = await access(join(root, ".trivyignore")).then(() => join(root, ".trivyignore"), () => null);
   await invoke("trivy", "trivy", trivyArgs(root, ignoreFile), false, undefined, undefined, workspace);
-  await invoke("semgrep", "semgrep", semgrepArgs(root), true);
+  await invoke("semgrep", "semgrep", semgrepArgs(root), true, undefined, undefined, SEMGREP_RULES);
   await invoke("gitleaks", "gitleaks", gitleaksArgs(root));
   const addSkipped = (name: string, reason: string) => runs.push({ scanner: name, version: "not-run", findings: 0, status: "skipped", reason });
   if (names.some(n => n.endsWith(".py"))) await invoke("bandit", "bandit", banditArgs(root), true);
