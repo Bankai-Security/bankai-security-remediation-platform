@@ -35,8 +35,7 @@ import { logger } from "../lib/logger.js";
 import { env } from "../env.js";
 import type { FixPrJobData } from "../lib/queue.js";
 import { findingStillPresent } from "../lib/finding-revalidation.js";
-import { absenceIsEvidence } from "../lib/python-requirements.js";
-import { scanRepository } from "../lib/scanners.js";
+import { absenceIsEvidence, scanRepository } from "../modules/schrift/index.js";
 import { attemptBranchCreation, loadGithubCreds, loadJiraCreds } from "../lib/ticketing.js";
 import { supabaseAdmin } from "../lib/supabase.js";
 

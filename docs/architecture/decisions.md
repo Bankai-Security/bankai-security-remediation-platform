@@ -1,6 +1,6 @@
 # Architecture decisions
 
-Decisions for sprint S02 (modular architecture). Each one says what is true today and what is only planned. The components named Schrift (scanning) and Soul King (memory) have not been started; there is no earlier code to migrate.
+Decisions for sprint S02 (modular architecture). Each one says what is true today and what is only planned. Schrift (scanning) is now a module inside the backend, see [SCHRIFT_ARCHITECTURE.md](SCHRIFT_ARCHITECTURE.md). Soul King (memory) has not been started.
 
 ## 1. Contracts are a module inside the backend first
 

@@ -5,12 +5,12 @@ const { upsertPullRequestScanEvidenceComment, loadGithubCreds, maybeSingle } = v
   loadGithubCreds: vi.fn(),
   maybeSingle: vi.fn(),
 }));
-vi.mock("./github.js", () => ({ upsertPullRequestScanEvidenceComment }));
-vi.mock("./github-app-token.js", () => ({
+vi.mock("../../../lib/github.js", () => ({ upsertPullRequestScanEvidenceComment }));
+vi.mock("../../../lib/github-app-token.js", () => ({
   issueRepositoryAppCredentials: vi.fn(async () => ({creds: {repo: "owner/repo", token: "installation-token"}, authorLogin: "bankai[bot]"})),
 }));
-vi.mock("./ticketing.js", () => ({ loadGithubCreds }));
-vi.mock("./supabase.js", () => ({ supabaseAdmin: { from: vi.fn(() => ({ select: vi.fn(() => ({ eq: vi.fn(() => ({ eq: vi.fn(() => ({ maybeSingle })) })) })) })) } }));
+vi.mock("../../../lib/ticketing.js", () => ({ loadGithubCreds }));
+vi.mock("../../../lib/supabase.js", () => ({ supabaseAdmin: { from: vi.fn(() => ({ select: vi.fn(() => ({ eq: vi.fn(() => ({ eq: vi.fn(() => ({ maybeSingle })) })) })) })) } }));
 
 describe("pull request scan evidence", () => {
   beforeEach(() => {

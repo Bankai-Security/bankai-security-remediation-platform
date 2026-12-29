@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 const { scanRepository } = vi.hoisted(() => ({ scanRepository: vi.fn() }));
-vi.mock("./scanners.js", () => ({ scanRepository }));
+vi.mock("../modules/schrift/index.js", async (original) => ({ ...await original<object>(), scanRepository }));
 
 describe("pull request repository scan evidence", () => {
   it("scans the pinned head SHA without reconciling baseline findings", async () => {

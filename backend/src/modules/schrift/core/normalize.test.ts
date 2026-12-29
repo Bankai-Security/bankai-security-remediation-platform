@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeScannerFindings } from "./scanners.js";
+import { normalizeScannerFindings } from "./normalize.js";
 
 describe("scanner finding identity", () => {
   it("normalizes temporary checkout paths and package casing for advisory identity", () => {

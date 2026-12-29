@@ -1,8 +1,8 @@
-import { upsertPullRequestScanEvidenceComment } from "./github.js";
-import { issueRepositoryAppCredentials } from "./github-app-token.js";
-import { logger } from "./logger.js";
-import { loadGithubCreds } from "./ticketing.js";
-import { supabaseAdmin } from "./supabase.js";
+import { upsertPullRequestScanEvidenceComment } from "../../../lib/github.js";
+import { issueRepositoryAppCredentials } from "../../../lib/github-app-token.js";
+import { logger } from "../../../lib/logger.js";
+import { loadGithubCreds } from "../../../lib/ticketing.js";
+import { supabaseAdmin } from "../../../lib/supabase.js";
 
 /** Keep one short, secret-free scan evidence comment current for a PR. */
 export async function publishPullRequestScanEvidence(projectId: string, scanId: string): Promise<void> {

@@ -6,8 +6,7 @@ import {
   type NormalizedFinding,
 } from "./csv-ingest.js";
 import { getBranchHeadSha, type GithubCredentials } from "./github.js";
-import { absenceIsEvidence } from "./python-requirements.js";
-import { scanRepository } from "./scanners.js";
+import { absenceIsEvidence, scanRepository, type ScannerRun } from "../modules/schrift/index.js";
 import { closeTicketsForResolvedFindings } from "./ticketing.js";
 import type { SlaPolicyDays } from "./sla.js";
 import {
@@ -39,7 +38,7 @@ export interface RepoScanResult {
   filesScanned: number;
   filesEligible: number;
   findingCount: number;
-  scanners: import("./scanners.js").ScannerRun[];
+  scanners: ScannerRun[];
   counts: { newDelta: number; changed: number; inProgress: number; notDetected: number };
 }
 
@@ -66,7 +65,7 @@ export async function runPullRequestRepoScan(input: {
   scanId: string;
   github: { creds: GithubCredentials };
   headSha: string;
-}): Promise<{ commitSha: string; filesScanned: number; findingCount: number; scanners: import("./scanners.js").ScannerRun[] }> {
+}): Promise<{ commitSha: string; filesScanned: number; findingCount: number; scanners: ScannerRun[] }> {
   const scan = await scanRepository(input.github.creds, input.headSha);
   if (!scan.complete) {
     const failed = scan.scanners.filter((run) => run.status === "failed").map((run) => run.scanner).join(", ");
