@@ -2,5 +2,6 @@
 // about tickets. The rest of Bankai uses only this file and reporting/.
 export { scanRepository } from "./core/scan.js";
 export type { RepositoryScan, ScannerRun } from "./core/types.js";
+export { fileEvidence, isScannerFinding, sameTools, scannerName, toolsUsed, whyNotChecked, whyNotFixed, type FileEvidence } from "./core/evidence.js";
 export { npmLockfileWasRead } from "./dependency/npm-audit.js";
 export { absenceIsEvidence, type PartialPythonAudits } from "./dependency/python-requirements.js";

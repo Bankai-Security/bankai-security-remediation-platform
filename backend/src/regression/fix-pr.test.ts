@@ -107,6 +107,11 @@ describe("a finding that came from a scanner", () => {
   });
 
   it("is resolved when a complete scan no longer finds it", async () => {
+    // Bankai scans the current commit, then the one where the finding was last seen. Semgrep names the files it read.
+    finding.commit_sha = repo.branches.main;
+    repo.commit("main", { ...files, "app.py": "run([user_input])\n" });
+    const answers = [{ results: [], paths: { scanned: ["app.py"] } }, { results: [{ check_id: "python.exec", path: "app.py", start: { line: 1 }, extra: { message: "exec on input", severity: "ERROR" } }] }];
+    tools.output.semgrep = { toJSON: () => answers.shift() };
     await run();
     expect(ticket).toMatchObject({ status: "Done", github_pr_state: "resolved_externally", github_pr_error: null });
     expect(finding.bucket).toBe("Resolved");

@@ -36,6 +36,7 @@ import { env } from "../env.js";
 import type { FixPrJobData } from "../lib/queue.js";
 import { findingStillPresent } from "../modules/quincy/index.js";
 import { absenceIsEvidence, npmLockfileWasRead, scanRepository } from "../modules/schrift/index.js";
+import { judgeAbsentFindings, STORED_FINDING_COLUMNS, type StoredFinding } from "../modules/orchestration/absent-findings.js";
 import { loadGithubCreds } from "../modules/integrations/github/credentials.js";
 import { loadJiraCreds } from "../modules/integrations/jira/credentials.js";
 import { attemptBranchCreation } from "../modules/tickets/start-remediation.js";
@@ -398,8 +399,16 @@ export async function processFixPrJob(job: Job<FixPrJobData>): Promise<void> {
         await setTicketError(ticketId, `Could not verify this finding: npm could not read ${storedFinding.filePath ?? "a lockfile"}. No remediation changes were made; repair the lockfile and retry.`);
         return;
       }
-      // A completed scanner run against the live default-branch head is
-      // positive evidence that this ticket is stale. Resolve it here so a
+      const { data: known, error: knownError } = await supabaseAdmin.from("findings").select(STORED_FINDING_COLUMNS).eq("project_id", projectId);
+      const stored = ((known ?? []) as unknown as StoredFinding[]).find((row) => row.id === findingId);
+      const verdict = knownError || !stored ? undefined
+        : (await judgeAbsentFindings({ supabase: supabaseAdmin, creds: github.creds, scan: currentScan, commitSha: currentBranchSha, absent: [stored], known: known as unknown as StoredFinding[] })).get(findingId);
+      if (!verdict?.gone) {
+        await setTicketError(ticketId, `${scannerRun.scanner} no longer reports this finding, but Bankai couldn't verify that it is fixed. ${verdict?.reason ?? "Its earlier scan could not be loaded."} No remediation changes were made; review it manually.`);
+        return;
+      }
+      // The finding is proven gone from the live default-branch head, so
+      // this ticket is stale. Resolve it here so a
       // normal retry doesn't leave users with an unrecoverable scanner error.
       try {
         if (await getBranchHeadSha(github.creds, github.defaultBranch) === currentBranchSha) {

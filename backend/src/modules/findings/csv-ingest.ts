@@ -245,11 +245,12 @@ export interface ExistingFinding {
   verifiedRemediation?: boolean;
 }
 
-function canonicalPath(path: string | null | undefined): string {
+export function canonicalPath(path: string | null | undefined): string {
   return (path ?? "").replaceAll("\\", "/").replace(/^\/?tmp\/bankai-scan-[^/]+\/repo\//i, "").replace(/^\.\//, "").toLowerCase();
 }
 
-function sameFindingIdentity(existing: ExistingFinding, row: NormalizedFinding): boolean {
+/** Whether a scan result is this stored finding, also when its fingerprint was made differently. */
+export function sameFindingIdentity(existing: Pick<ExistingFinding, "findingType" | "externalId" | "component" | "cves" | "filePath">, row: NormalizedFinding): boolean {
   const rowCves = new Set((row.cves ?? "").toLowerCase().match(/cve-\d{4}-\d+/g) ?? []);
   const existingCves = (existing.cves ?? "").toLowerCase().match(/cve-\d{4}-\d+/g) ?? [];
   const sameComponent = (existing.component ?? "").trim().toLowerCase() === (row.component ?? "").trim().toLowerCase();

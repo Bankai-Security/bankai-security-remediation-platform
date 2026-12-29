@@ -91,7 +91,10 @@ describe("a repository scan", () => {
     const before = table("findings").length;
     expect(await scan("s2")).toMatchObject({ new_delta_count: 0 });
     expect(table("findings")).toHaveLength(before);
-    tools.output.semgrep = { results: [] };
+    // Bankai scans the fixed commit, then the one where the finding was last seen. Semgrep names the files it read.
+    const answers = [{ results: [], paths: { scanned: ["app.py"] } }, tools.output.semgrep];
+    tools.output.semgrep = { toJSON: () => answers.shift() };
+    repo.commit("main", { ...files, "app.py": "import sys\n" });
     await scan("s3");
     expect(table("findings").filter((row) => row.bucket === "Resolved").map((row) => row.external_id)).toEqual(["python.exec"]);
   });
