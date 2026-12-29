@@ -1,69 +1,14 @@
 // Client for Kido's service API (`kido serve`). Kido clones the repository at an exact commit,
 // edits it until the goal is met, and returns the net change set. It never commits or pushes:
 // Bankai validates the changes and commits them itself (see kido-remediation.ts).
-import { z } from "zod";
+import {
+  KIDO_CONTRACT_MAJOR, KIDO_MAX_LESSONS, KIDO_RUN_ID, kidoCapabilitiesSchema, kidoResultProblems,
+  type KidoCapabilities, type KidoLesson, type KidoResult, type KidoRunRequestBody, type KidoTaskType,
+} from "../contracts/kido.js";
 import { env } from "../env.js";
 import { logger } from "./logger.js";
 
-export type KidoRunStatus =
-  | "completed" | "no_change" | "escalated" | "guard_rejected" | "gave_up" | "budget_exhausted" | "cancelled" | "error";
-
-export interface KidoChangedFile {
-  path: string;
-  op: "create" | "modify" | "delete";
-  diff: string;
-  content: string | null;
-  /** Git blob SHA of the file Kido started from; null for created files. */
-  before_sha: string | null;
-}
-
-export interface KidoEscalation {
-  kind: "pipeline_file";
-  path: string;
-  proposed_content: string;
-  current_content: string | null;
-  reason: string;
-}
-
-/** What a run established about the repository (commands that worked, missing tools, where the fix went).
- * Opaque to Bankai: kept per project and repository and sent back to later runs as `lessons`. */
-export type KidoLesson = Record<string, unknown>;
-
-/** Kido's task types. `security_fix` is for a vulnerability in the project's own code: Kido reproduces it,
- * localizes it from the advisory and writes a bypass check. `remediation` covers dependency, CI and deployment work. */
-export type KidoTaskType = "remediation" | "security_fix" | "bug_fix" | "feature";
-
-export interface KidoRegressionTest {
-  verified?: boolean;
-  command?: string;
-  tests?: string[];
-  exit_with_fix?: number | null;
-  exit_without_fix?: number | null;
-}
-
-export interface KidoResult {
-  status: KidoRunStatus;
-  summary: string;
-  changed_files: KidoChangedFile[];
-  steps: number;
-  escalation: KidoEscalation | null;
-  violations: string[];
-  usage: Record<string, number | boolean>;
-  checks: Array<{ path: string; ok: boolean; kind: string; hard: boolean; errors: Array<{ line?: number; message: string }> }>;
-  /** `error` says why the review could not run when the verdict is "unavailable". */
-  review: { verdict: "approve" | "revise" | "unavailable"; issues?: string[]; revisions?: number; error?: string } | null;
-  pr_description: string | null;
-  /** Fields below come from newer Kido versions; older services omit them. */
-  regression_test?: KidoRegressionTest | null;
-  test_comparison?: { new_failures?: string[]; already_failing?: string[]; command?: string } | null;
-  reproduction_checks?: Array<{ kind?: string; command?: string; verified?: boolean }> | null;
-  build_check?: { status?: "ok" | "broken" | "unavailable"; checks?: unknown[] } | null;
-  variants?: unknown[] | null;
-  attempts?: unknown[] | null;
-  chosen_attempt?: number | null;
-  shrunk?: { removed?: unknown[] } & Record<string, unknown> | null;
-  lesson?: KidoLesson | null;
-}
+export type * from "../contracts/kido.js";
 
 export interface KidoRunOutcome {
   runId: string;
@@ -73,19 +18,6 @@ export interface KidoRunOutcome {
   sandboxReady: boolean;
   result: KidoResult;
 }
-
-const capabilitiesSchema = z.object({
-  schema_version: z.string().regex(/^\d+\.\d+$/),
-  run_options: z.object({
-    task_types: z.array(z.string()),
-    max_attempts: z.number().int(),
-    max_lessons: z.number().int(),
-    stop_when_proven: z.boolean(),
-  }),
-  sandbox: z.object({ ready: z.boolean(), reason: z.string().nullish() }),
-});
-export type KidoCapabilities = z.infer<typeof capabilitiesSchema>;
-const CAPABILITIES_MAJOR = "1";
 
 export interface KidoRunRequest {
   cloneUrl: string;
@@ -112,7 +44,6 @@ export function kidoEnabled(): boolean {
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_EVIDENCE_CHARS = 60_000;
-const MAX_LESSONS = 6;
 const TOKEN_REJECTED = "Kido rejected Bankai's service token. Check KIDO_SERVICE_TOKEN on both services.";
 // How often to ask Kido to resume a run its restart left `interrupted` (a private repository needs the token again).
 const RESUME_INTERVAL_MS = 30_000;
@@ -146,10 +77,10 @@ export async function getKidoCapabilities(): Promise<KidoCapabilities | null> {
   if (!response.ok) throw new KidoError(`Kido could not report its capabilities: ${await errorMessage(response)}`, response.status);
   const body: unknown = await response.json().catch(() => null);
   const version = (body as { schema_version?: unknown } | null)?.schema_version;
-  if (typeof version === "string" && version.split(".")[0] !== CAPABILITIES_MAJOR) {
+  if (typeof version === "string" && version.split(".")[0] !== KIDO_CONTRACT_MAJOR) {
     throw new KidoError(`Kido's API version ${version.slice(0, 20)} is not supported by this version of Bankai. Update Bankai.`);
   }
-  const parsed = capabilitiesSchema.safeParse(body);
+  const parsed = kidoCapabilitiesSchema.safeParse(body);
   if (!parsed.success) throw new KidoError("Kido returned an invalid capabilities response.");
   return parsed.data;
 }
@@ -170,29 +101,27 @@ export async function startKidoRun(input: KidoRunRequest): Promise<string> {
   const evidence = input.evidence && input.evidence.length > MAX_EVIDENCE_CHARS
     ? `${input.evidence.slice(0, 4_000)}\n... truncated ...\n${input.evidence.slice(-(MAX_EVIDENCE_CHARS - 4_100))}`
     : input.evidence;
-  const response = await kidoFetch("/v1/runs", {
-    method: "POST",
-    body: JSON.stringify({
-      mode: "remediation",
-      repo: { clone_url: input.cloneUrl, sha: input.sha, token: input.token },
-      goal: input.goal,
-      evidence,
-      budget: input.budget,
-      model: env.KIDO_MODEL,
-      self_review: true,
-      task_type: input.taskType,
-      lessons: input.lessons?.length ? input.lessons.slice(0, MAX_LESSONS) : undefined,
-      // Several attempts multiply the cost; a run with more than one is not resumed after a Kido restart.
-      attempts: env.KIDO_ATTEMPTS > 1 ? env.KIDO_ATTEMPTS : undefined,
-      stop_when_proven: env.KIDO_ATTEMPTS > 1 ? true : undefined,
-    }),
-  });
+  const body: KidoRunRequestBody = {
+    mode: "remediation",
+    repo: { clone_url: input.cloneUrl, sha: input.sha, token: input.token },
+    goal: input.goal,
+    evidence,
+    budget: input.budget,
+    model: env.KIDO_MODEL,
+    self_review: true,
+    task_type: input.taskType,
+    lessons: input.lessons?.length ? input.lessons.slice(0, KIDO_MAX_LESSONS) : undefined,
+    // Several attempts multiply the cost; a run with more than one is not resumed after a Kido restart.
+    attempts: env.KIDO_ATTEMPTS > 1 ? env.KIDO_ATTEMPTS : undefined,
+    stop_when_proven: env.KIDO_ATTEMPTS > 1 ? true : undefined,
+  };
+  const response = await kidoFetch("/v1/runs", { method: "POST", body: JSON.stringify(body) });
   if (response.status === 429) throw new KidoError("Kido is at its limit of concurrent runs. Retry shortly.", 429);
   if (response.status === 401) throw new KidoError(TOKEN_REJECTED, 401);
   if (response.status !== 202) throw new KidoError(`Kido refused the run: ${await errorMessage(response)}`, response.status);
-  const body = (await response.json()) as { id?: string };
-  if (!body.id || !/^[0-9a-f]{32}$/.test(body.id)) throw new KidoError("Kido returned an invalid run id.");
-  return body.id;
+  const started = (await response.json()) as { id?: string };
+  if (!started.id || !KIDO_RUN_ID.test(started.id)) throw new KidoError("Kido returned an invalid run id.");
+  return started.id;
 }
 
 /** Continues a run Kido's restart left `interrupted`, from its last checkpoint. False if Kido refused. */
@@ -229,6 +158,9 @@ export async function waitForKidoResult(
     if (response?.status === 200) {
       const body = (await response.json()) as { status: string; head_sha: string | null; result: KidoResult | null };
       if (!body.result) throw new KidoError(`Kido finished the run (${body.status}) without a result.`);
+      // Reported, not refused: a run that worked before the contract was written down keeps working.
+      const problems = kidoResultProblems(body.result);
+      if (problems.length) logger.warn({ runId, problems }, "Kido's result does not match the contract");
       return { runId, headSha: body.head_sha, result: { ...body.result, changed_files: body.result.changed_files ?? [] } };
     }
     if (response?.status === 404) {
