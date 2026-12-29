@@ -23,7 +23,7 @@ Scope: Bankai's API, workers, Kido, the lockfile runner, Bankai Desktop and the 
 | Bankai → lockfile runner | Own service, no Bankai secrets | Refuse unsupported lockfiles |
 | Desktop → Jenkins | Loopback address, generated password, credentials in the OS store | Run only on computers whose owner accepts that; hosted runner later |
 | Jobs → results | Pull request head checked before "ready" | `job_runs` (decision 3) |
-| Merge → closed ticket | People merge | Separate "merged" from "verified" (Quincy) |
+| Merge → closed ticket | People merge. A scan of the default branch must prove the fix before the ticket closes, unless a person closes it | |
 
 ## Rules
 1. No customer workload is offered as isolated until the isolation tests below pass.

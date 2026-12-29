@@ -27,7 +27,7 @@ The API and the workers run in one container today. Schrift and Quincy are modul
 4. Bankai checks the change, rebuilds lockfiles and opens a pull request.
 5. Jenkins or hosted CI builds it. Quincy follows the build, deployment and checks for that commit.
 6. A failure goes back to Kido, up to a limit. The evidence goes to GitHub and Jira.
-7. A person merges, which closes the ticket.
+7. A person merges. The next scan of the default branch confirms the fix, which closes the ticket.
 
 ## Jobs
 

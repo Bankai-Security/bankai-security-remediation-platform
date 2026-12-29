@@ -601,6 +601,8 @@ export interface Ticket {
   githubPrUrl: string | null;
   /** resolved_externally: a complete scan no longer finds the issue, so Bankai closed the ticket without a merged fix. */
   githubPrState: "open" | "merged" | "closed" | "resolved_externally" | null;
+  /** After the merge: whether a scan of the default branch confirmed the fix. "closed" means a person closed it without that. */
+  mergedFix?: "waiting" | "unconfirmed" | "confirmed" | "closed" | null;
   githubPrError: string | null;
   githubPrLowConfidence: boolean;
   ciStatus: "pending_setup" | "queued" | "running" | "passed" | "failed" | "retrying" | "needs_review" | "cancelled" | null;

@@ -40,10 +40,22 @@ Trivy does not say which files it searched for secrets, so its secret findings u
 
 The answer appears in the scan comment on the pull request. It is also saved in `pipeline_runs.vulnerability_recheck`, which the ticket shows. Only Jenkins creates those rows, so with hosted CI or no CI the ticket still shows "untested". The answer does not decide whether a fix is ready to merge.
 
+## After the merge
+
+A merge is not proof. `markTicketPrMerged` records it, and the ticket and its Jira issue stay In Review. The scan of the default branch then decides (`orchestration/merged-fixes.ts`):
+
+| The scan | The ticket |
+|---|---|
+| Proves that the finding is gone | Done, in Jira too |
+| Still finds it | Stays In Review and says so. "Redo fix" writes another fix |
+| Cannot tell, or cannot check this kind of finding | Stays In Review with the reason. A person checks it and marks it Done |
+| Does not contain the merge commit yet | Waits for the next scan |
+
+"Merged, not confirmed yet" is status In Review with `github_pr_state` `merged`; `github_pr_error` holds the reason. A ticket that a person closes without that proof says so.
+
 ## Not done yet
 
 These were missing before the move, and the move does not change them:
-- A merged pull request marks its ticket Done even when verification did not finish.
 - The re-check does not affect "Ready for manual merge", and is saved only for Jenkins runs.
 - Older Jenkins builds are not cancelled when a newer commit arrives.
 - The pipeline endpoints in `controllers/pipeline.controller.ts` still hold logic, such as claiming runs and recording results, that belongs here. Moving it means splitting functions, not only files, so it needs its own change.
