@@ -14,6 +14,8 @@ export interface RepositoryScan {
   scanners: ScannerRun[];
   complete: boolean;
   filesScanned: number;
+  /** Files each scanner fully read, for the scanners that say. Missing from this list means "no findings" proves nothing. */
+  filesRead?: Record<string, string[]>;
   /** Set when some Python packages could not be checked; see absenceIsEvidence. */
   partialPythonAudits?: PartialPythonAudits;
 }
