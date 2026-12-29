@@ -17,7 +17,7 @@ vi.mock("node:child_process", async () => {
       npm.calls.push(`${folder}${args.includes("--prefix") ? " --prefix" : ""}`);
       const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: () => true });
       setImmediate(() => {
-        child.stdout.emit("data", Buffer.from(JSON.stringify(npm.audits[folder] ?? unreadable)));
+        child.stdout.emit("data", Buffer.from(JSON.stringify(answer(folder))));
         child.emit("close", 1);
       });
       return child;
@@ -36,6 +36,10 @@ const report = (...names: string[]) => ({
   auditReportVersion: 2,
   vulnerabilities: Object.fromEntries(names.map((name) => [name, { severity: "high", via: [{ url: `https://github.com/advisories/${name}`, title: `${name} problem` }], fixAvailable: false }])),
 });
+
+/** A list answers one audit after the other: first the new commit, then the one where a finding was last seen. */
+const answer = (folder: string) => { const audits = npm.audits[folder]; return (Array.isArray(audits) ? audits.shift() : audits) ?? unreadable; };
+const push = () => repos["acme/shop"]!.commit("main", { ...tools.files, "README.md": "fixed" });
 
 function commit(...lockfiles: string[]) {
   tools.files = Object.fromEntries(lockfiles.map((file) => [file, "{}"]));
@@ -62,7 +66,8 @@ describe("npm audit in a repository scan", () => {
     npm.audits = { ".": report("axios", "lodash") };
     await scan("s1");
     expect(npmRuns("s1")).toMatchObject([{ status: "complete", findings: 2 }]);
-    npm.audits = { ".": report("lodash") };
+    push();
+    npm.audits = { ".": [report("lodash"), report("axios", "lodash")] };
     await scan("s2");
     expect(findings()).toEqual(["axios package-lock.json resolved", "lodash package-lock.json"]);
   });
@@ -91,7 +96,8 @@ describe("npm audit in a repository scan", () => {
     commit("package-lock.json", "web/package-lock.json");
     npm.audits = { ".": report("lodash"), web: report("axios") };
     await scan("s1");
-    npm.audits = { ".": report(), web: unreadable };
+    push();
+    npm.audits = { ".": [report(), report("lodash")], web: unreadable };
     await scan("s2");
     expect(npmRuns("s2")).toMatchObject([{ status: "complete", findings: 0 }, { status: "skipped", reason: expect.stringContaining("web/package-lock.json") }]);
     expect(findings()).toEqual(["axios web/package-lock.json", "lodash package-lock.json resolved"]);
