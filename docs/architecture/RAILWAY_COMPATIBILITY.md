@@ -23,8 +23,19 @@ The restructuring changes no Railway setting, variable, service or domain. The s
 | Change | Why |
 |---|---|
 | Separate services for the API and the workers | One restart or crash stops both today |
-| An isolated runner for scans and for Kido's tests | [Decision 4](ARCHITECTURE_DECISIONS.md) |
+| Turning on a sandbox for every scan (below) | The code is ready, but it needs a Railway project, a token and three variables, and it costs money per scan |
+| An isolated runner for Kido's tests | [Decision 4](ARCHITECTURE_DECISIONS.md) |
 | A volume for Kido | A deployment loses unfinished runs |
 | Health checks for Kido and the lockfile runner | Their `railway.toml` asks for one, but the live settings do not show it |
 
-A graceful stop also belongs here. The backend does not handle Railway's stop signal, so a deployment can interrupt a job. That is a code change, but it changes behaviour, so it needs its own pull request.
+## Turning on scan sandboxes
+
+1. `.github/workflows/scan-image.yml` publishes the backend's image for every commit on `staging` and `main`. Make the package public once, in its settings on GitHub.
+2. Create a separate Railway project with nothing in it, and an environment for staging and one for production. The backend refuses its own environment.
+3. Create a project token for each environment.
+4. Set `SCAN_SANDBOX_TOKEN`, `SCAN_SANDBOX_ENVIRONMENT_ID` and `SCAN_SANDBOX_IMAGE` (`ghcr.io/bankai-security/bankai-backend`, no tag) on the backend, on staging first.
+5. Run the isolation test plan in [threat-model.md](threat-model.md) before calling scans isolated.
+
+To turn it off, remove the three variables. Sandboxes are billed per minute of use, so a usage limit on that project is wise.
+
+A graceful stop also belongs to the table above. The backend does not handle Railway's stop signal, so a deployment can interrupt a job. That is a code change, but it changes behaviour, so it needs its own pull request.

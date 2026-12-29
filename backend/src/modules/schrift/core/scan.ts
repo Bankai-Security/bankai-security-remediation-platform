@@ -20,6 +20,7 @@ import { filesRead } from "./files-read.js";
 import { addLocations } from "./locations.js";
 import { normalizeScannerFindings } from "./normalize.js";
 import { run } from "./process.js";
+import { sandboxSettings, scanInSandbox } from "./sandbox.js";
 import { readSilencers } from "./silencers.js";
 import { toolDetails } from "./tools.js";
 import type { RepositoryScan, ScannerRun } from "./types.js";
@@ -160,16 +161,26 @@ async function scanDirectory(root: string, workspace: string, repo: string, sha:
     ...(unreadNpmLockfiles.length ? { unreadNpmLockfiles } : {}) };
 }
 
-export async function scanRepository(creds: GithubCredentials, commitSha: string): Promise<RepositoryScan> {
-  const base = await mkdtemp(join(tmpdir(), "bankai-scan-")); const archive = join(base, "repo.tar.gz"); const root = join(base, "repo"); const workspace = join(base, "workspace");
+/** Unpacks one commit and scans it on this machine. */
+export async function scanArchive(archive: string, repo: string, commitSha: string): Promise<RepositoryScan> {
+  const base = await mkdtemp(join(tmpdir(), "bankai-scan-")); const root = join(base, "repo"); const workspace = join(base, "workspace");
   await mkdir(root); await mkdir(workspace);
+  try {
+    await execFile("tar", ["-xzf", archive, "--strip-components=1", "-C", root], { timeout: 60_000, maxBuffer: 4 * 1024 * 1024 });
+    await removeEscapingLinks(root);
+    return await scanDirectory(root, workspace, repo, commitSha);
+  } finally { await rm(base, { recursive: true, force: true }); }
+}
+
+/** Scans one commit, in a sandbox when one is configured. A sandbox that fails fails the scan: it never runs here instead. */
+export async function scanRepository(creds: GithubCredentials, commitSha: string): Promise<RepositoryScan> {
+  const sandbox = sandboxSettings();
+  const base = await mkdtemp(join(tmpdir(), "bankai-archive-")); const archive = join(base, "repo.tar.gz");
   try {
     const response = await fetch(`https://api.github.com/repos/${creds.repo}/tarball/${commitSha}`, { headers: { Authorization: `Bearer ${creds.token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" } });
     if (!response.ok || !response.body) throw new Error(`Could not fetch pinned repository archive (${response.status}).`);
     await pipeline(response.body, createWriteStream(archive));
-    await execFile("tar", ["-xzf", archive, "--strip-components=1", "-C", root], { timeout: 60_000, maxBuffer: 4 * 1024 * 1024 });
-    await removeEscapingLinks(root);
-    logger.info({ repo: creds.repo, commitSha }, "Running Bankai repository scanner set");
-    return await scanDirectory(root, workspace, creds.repo, commitSha);
+    logger.info({ repo: creds.repo, commitSha, sandbox: Boolean(sandbox) }, "Running Bankai repository scanner set");
+    return sandbox ? await scanInSandbox(sandbox, { archive, repo: creds.repo, commitSha }) : await scanArchive(archive, creds.repo, commitSha);
   } finally { await rm(base, { recursive: true, force: true }); }
 }
