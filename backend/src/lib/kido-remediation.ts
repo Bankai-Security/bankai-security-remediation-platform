@@ -231,35 +231,38 @@ const count = (value: unknown[] | null | undefined) => (Array.isArray(value) ? v
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const code = (text: string) => `\`${text.replaceAll("`", "'").slice(0, 200)}\``;
 
-/** What Kido proved about the fix, as Markdown list items; empty when the run reported nothing to prove. */
-export function kidoProofLines(result: KidoRunOutcome["result"]): string[] {
+/** What Kido proved about the fix, as Markdown list items; empty when the run reported nothing to prove.
+ * Without a command sandbox nothing was executed, so passing results are not shown; problems still are. */
+export function kidoProofLines({ result, sandboxReady }: Pick<KidoRunOutcome, "result" | "sandboxReady">): string[] {
   const lines: string[] = [];
-  const regression = result.regression_test;
+  if (!sandboxReady) {
+    lines.push("- **Not tested:** Kido had no command sandbox for this run, so it could not run tests or a build. Rely on CI and your review.");
+  }
+  const regression = sandboxReady ? result.regression_test : null;
   if (regression?.verified) {
     lines.push(`- **Regression test:** fails without the fix and passes with it${regression.command ? ` (${code(regression.command)})` : ""}.`);
   } else if (regression) {
     lines.push("- **Regression test:** written, but Kido could not show that it fails without the fix.");
   }
-  const verified = (result.reproduction_checks ?? []).filter((check) => check?.verified);
+  const verified = (sandboxReady ? result.reproduction_checks ?? [] : []).filter((check) => check?.verified);
   const bypasses = verified.filter((check) => check.kind === "bypass").length;
   const reproductions = verified.length - bypasses;
   if (reproductions) lines.push(`- **Reproduction:** ${plural(reproductions, "check")} reproduce the problem on the original code and pass with the fix.`);
   if (bypasses) lines.push(`- **Bypass checks:** ${plural(bypasses, "check")} confirm the fix also stops variations of the attack.`);
   const build = result.build_check?.status;
-  if (build === "ok") lines.push("- **Build:** compiles with the change.");
+  if (build === "ok" && sandboxReady) lines.push("- **Build:** compiles with the change.");
   else if (build === "broken") lines.push("- **Build:** broken with the change. Review before merging.");
   const comparison = result.test_comparison;
   if (comparison) {
     const fresh = (comparison.new_failures ?? []).filter((name): name is string => typeof name === "string");
     const old = comparison.already_failing ?? [];
-    lines.push(fresh.length
-      ? `- **Tests:** ${plural(fresh.length, "test")} newly fail: ${fresh.slice(0, 5).map(code).join(", ")}.`
-      : `- **Tests:** no test that passed before fails now${old.length ? ` (${old.length} already failed before the fix)` : ""}.`);
+    if (fresh.length) lines.push(`- **Tests:** ${plural(fresh.length, "test")} newly fail: ${fresh.slice(0, 5).map(code).join(", ")}.`);
+    else if (sandboxReady) lines.push(`- **Tests:** no test that passed before fails now${old.length ? ` (${old.length} already failed before the fix)` : ""}.`);
   }
   const variants = count(result.variants);
   if (variants) lines.push(`- **Other instances:** Kido checked ${plural(variants, "other place")} with the same code.`);
   const removed = count(result.shrunk?.removed);
-  if (removed) lines.push(`- **Minimized:** ${plural(removed, "change")} undone because the checks pass without ${removed === 1 ? "it" : "them"}.`);
+  if (removed && sandboxReady) lines.push(`- **Minimized:** ${plural(removed, "change")} undone because the checks pass without ${removed === 1 ? "it" : "them"}.`);
   const attempts = count(result.attempts);
   if (attempts > 1 && result.chosen_attempt) lines.push(`- **Attempts:** kept attempt ${result.chosen_attempt} of ${attempts}, ranked by Kido's checks.`);
   return lines;
@@ -270,7 +273,7 @@ export function kidoPullRequestSection(outcome: KidoRunOutcome, setupPullRequest
   const { result } = outcome;
   const tokens = typeof result.usage?.total_tokens === "number" ? result.usage.total_tokens.toLocaleString("en-US") : null;
   const cost = typeof result.usage?.cost_usd === "number" ? `$${result.usage.cost_usd.toFixed(2)}` : null;
-  const proof = kidoProofLines(result);
+  const proof = kidoProofLines(outcome);
   const issues = result.review?.verdict === "revise" ? openReviewIssues(result, lockfilesRebuilt) : [];
   // Kido wrote its description before Bankai rebuilt the lockfiles, so it may still describe the old ones.
   const staleLockfileText = lockfilesRebuilt && [result.pr_description ?? "", result.summary ?? "", ...(result.review?.issues ?? [])].some(isLockfileComplaint);
