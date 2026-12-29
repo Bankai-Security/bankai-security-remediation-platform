@@ -18,12 +18,12 @@ Scope: Bankai's API, workers, Kido, the lockfile runner, Bankai Desktop and the 
 |---|---|---|
 | Browser → API | Session, project membership checks, row-level security | Cross-project tests with the job model |
 | API ↔ workers | Separate modules | Two services (decision 2) |
-| Workers → customer repositories | Scanners get a reduced environment, a time limit and an output limit | Isolated runner (decision 4) |
+| Workers → customer repositories | Scanners get a reduced environment, a time limit and an output limit | A sandbox per scan (decision 4): built, not turned on |
 | Bankai → Kido | Service token, pinned commit, versioned contract, change set checked file by file | Isolated runner (decision 4) |
 | Bankai → lockfile runner | Own service, no Bankai secrets | Refuse unsupported lockfiles |
 | Desktop → Jenkins | Loopback address, generated password, credentials in the OS store | Run only on computers whose owner accepts that; hosted runner later |
 | Jobs → results | Pull request head checked before "ready" | `job_runs` (decision 3) |
-| Merge → closed ticket | People merge | Separate "merged" from "verified" (Quincy) |
+| Merge → closed ticket | People merge. A scan of the default branch must prove the fix before the ticket closes, unless a person closes it | |
 
 ## Rules
 1. No customer workload is offered as isolated until the isolation tests below pass.

@@ -28,6 +28,7 @@ jobs:
       - run: npx vitest run --config vitest.container.config.ts
         working-directory: backend
       - run: bash .github/scripts/railway-start.sh bankai-backend-component:phase2
+      - run: bash .github/scripts/scan-job.sh bankai-backend-component:phase2
 
   image-lockfile-runner:
     runs-on: ubuntu-latest

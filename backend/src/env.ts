@@ -53,6 +53,13 @@ const envSchema = z.object({
   LOCKFILE_RUNNER_TOKEN: optionalNonEmptyString,
   LOCKFILE_RUNNER_TIMEOUT_MS: z.coerce.number().int().positive().default(25 * 60_000),
 
+  // Scans run in a Railway sandbox each when all three are set, else in the backend. The token is a project token of a
+  // separate Railway project that holds nothing else. The image is this backend's own image from a public registry;
+  // without a tag, the backend's commit is the tag. Read by modules/schrift/core/sandbox.ts.
+  SCAN_SANDBOX_TOKEN: optionalNonEmptyString,
+  SCAN_SANDBOX_ENVIRONMENT_ID: optionalNonEmptyString,
+  SCAN_SANDBOX_IMAGE: optionalNonEmptyString,
+
   // Backs the repo-scan job queue (backend/src/lib/queue.ts) — required by
   // both the API server (to enqueue) and the worker (backend/src/worker.ts,
   // to process). Defaults to a local Redis for dev.
@@ -102,6 +109,10 @@ const envSchema = z.object({
   }
   if (env.LOCKFILE_RUNNER_URL && env.APP_ENV === "production" && !env.LOCKFILE_RUNNER_URL.startsWith("https://") && !/\.railway\.internal(:\d+)?(\/|$)/.test(env.LOCKFILE_RUNNER_URL)) {
     ctx.addIssue({ code: "custom", path: ["LOCKFILE_RUNNER_URL"], message: "must use https in production (or a Railway private-network address)" });
+  }
+  const sandbox = ["SCAN_SANDBOX_TOKEN", "SCAN_SANDBOX_ENVIRONMENT_ID", "SCAN_SANDBOX_IMAGE"] as const;
+  for (const name of sandbox) {
+    if (!env[name] && sandbox.some((other) => env[other])) ctx.addIssue({ code: "custom", path: [name], message: `required when any of ${sandbox.join(", ")} is set` });
   }
   if (env.NODE_ENV === "production" && env.APP_ENV !== "production") {
     ctx.addIssue({

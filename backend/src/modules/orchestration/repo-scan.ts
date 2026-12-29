@@ -12,6 +12,7 @@ import type { SlaPolicyDays } from "../findings/sla.js";
 import { loadJiraCreds } from "../integrations/jira/credentials.js";
 import { fetchAlreadyTicketedFingerprints, updateTicketsForChangedFindings } from "../tickets/jira-sync.js";
 import { judgeAbsentFindings, noteUnverifiedFindings, STORED_FINDING_COLUMNS, toExisting, type StoredFinding } from "./absent-findings.js";
+import { reviewMergedFixes } from "./merged-fixes.js";
 
 // The repo-scan pipeline: scan a pinned repository revision -> diff against
 // existing findings -> upsert into `findings`, same as the CSV path.
@@ -145,6 +146,10 @@ export async function runFullRepoScan(input: RunRepoScanInput): Promise<RepoScan
       jira: jiraCreds?.creds ?? null,
     });
   }
+  await reviewMergedFixes({
+    supabase, projectId, creds: github.creds, jira: jiraCreds?.creds ?? null, branch: github.defaultBranch, commitSha, stored,
+    reportedFingerprints: new Set(plan.upsertRows.map((row) => row.fingerprint)), verdicts,
+  });
 
   return {
     commitSha,

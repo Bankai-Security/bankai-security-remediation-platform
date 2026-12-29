@@ -25,5 +25,7 @@ export function reconciledTicketStatus(
   const gatedCurrent = statusAllowedByCompletionGate(current, evidence);
   if (current === "Done") return gatedCurrent;
   if (hasOpenPr) return "In Review";
+  // A merged fix waits for a scan, whatever Jira says.
+  if (current === "In Review" && evidence.githubPrState === "merged") return current;
   return jira && jira !== "Done" ? jira : gatedCurrent;
 }

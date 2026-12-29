@@ -1,0 +1,27 @@
+# Publishes the backend's image, tagged with its commit, so that each scan can run in a sandbox with the same scanners
+# and rules. The image holds only what this public repository holds. See docs/architecture/RAILWAY_COMPATIBILITY.md.
+name: Scan image
+
+on:
+  push:
+    branches: [main, staging]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t "$IMAGE" backend
+        env:
+          IMAGE: ghcr.io/bankai-security/bankai-backend:${{ github.sha }}
+      - run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
+        env:
+          IMAGE: ghcr.io/bankai-security/bankai-backend:${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}

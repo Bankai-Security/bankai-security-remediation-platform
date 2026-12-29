@@ -356,6 +356,15 @@ export async function getCommit(creds: GithubCredentials, sha: string): Promise<
 }
 
 /** Return the exact patch GitHub serves for an immutable base/candidate pair. */
+/** Whether `head` includes `commit`. */
+export async function commitContains(creds: GithubCredentials, commit: string, head: string): Promise<boolean> {
+  if (commit === head) return true;
+  const res = await githubFetch(creds, `/repos/${creds.repo}/compare/${encodeURIComponent(commit)}...${encodeURIComponent(head)}`);
+  if (!res.ok) throw new GithubApiError(`Could not compare commits (status ${res.status}).`, res.status);
+  const { status } = (await res.json()) as { status?: string };
+  return status === "ahead" || status === "identical";
+}
+
 export async function getCommitDiff(creds: GithubCredentials, baseSha: string, candidateSha: string): Promise<string> {
   const res = await githubFetch(creds, `/repos/${creds.repo}/compare/${baseSha}...${candidateSha}`, {
     headers: { Accept: "application/vnd.github.diff" },
@@ -468,9 +477,12 @@ export interface CreatedPullRequest {
   merged: boolean;
   /** Head branch lives outside the base repository (or its fork was deleted). Never deploy it with privileged credentials. */
   fromFork?: boolean;
+  /** The commit the merge made on the base branch. Null until it is merged. */
+  mergeCommitSha?: string | null;
 }
 
 interface GithubPullRequestApiBody {
+  merge_commit_sha?: string | null;
   number: number;
   html_url: string;
   state: string;
@@ -487,6 +499,7 @@ function toCreatedPullRequest(body: GithubPullRequestApiBody): CreatedPullReques
     headRef: body.head?.ref ?? null,
     headSha: body.head?.sha ?? null,
     merged: body.merged ?? false,
+    ...(body.merged ? { mergeCommitSha: body.merge_commit_sha ?? null } : {}),
     fromFork: Boolean(body.base?.repo?.full_name)
       && body.head?.repo?.full_name?.toLowerCase() !== body.base?.repo?.full_name?.toLowerCase(),
   };

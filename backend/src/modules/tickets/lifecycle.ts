@@ -65,7 +65,7 @@ export async function closeTicketsForResolvedFindings(
 
   const { data: candidates, error: selectError } = await supabase
     .from("tickets")
-    .select("id, jira_issue_key, github_pr_state")
+    .select("id, key, title, jira_issue_key, github_pr_state")
     .eq("project_id", projectId)
     .in("finding_id", resolvedFindingIds)
     .neq("status", "Done");
@@ -88,7 +88,7 @@ export async function closeTicketsForResolvedFindings(
     if (group.length === 0) continue;
     const { data, error } = await supabase
       .from("tickets")
-      .update({ status: "Done", ...(status === "resolved_externally" ? { github_pr_state: status } : {}) })
+      .update({ status: "Done", ...(status === "resolved_externally" ? { github_pr_state: status } : { github_pr_error: null }) })
       .in("id", group.map((ticket) => ticket.id))
       .select("id, jira_issue_key");
     if (error) {
@@ -96,6 +96,13 @@ export async function closeTicketsForResolvedFindings(
       continue;
     }
     closedRows.push(...(data ?? []));
+    if (status === "merged") for (const closed of data ?? []) {
+      const ticket = group.find(({ id }) => id === closed.id)!;
+      await recordActivity(supabase, {
+        projectId, actorId: null, actorLabel: "AI Scan", eventType: "ticket", summary: "confirmed the merged fix for", linkLabel: ticket.key, linkTo: "tickets",
+        meta: `${ticket.title} · no longer found on the default branch`,
+      });
+    }
   }
 
   if (jira) {
@@ -105,14 +112,16 @@ export async function closeTicketsForResolvedFindings(
 }
 
 // Called from webhook.controller.ts's pull_request handler when a PR is
-// merged. The user reviews and merges manually; the merge webhook closes the ticket.
+// merged. A merge is not proof: the ticket and its Jira issue stay In Review until a
+// scan of the default branch confirms the fix (closeTicketsForResolvedFindings).
+// Returns whether the merge is recorded.
 export async function markTicketPrMerged(
   supabase: SupabaseClient,
   input: { projectId: string; prNumber: number },
 ): Promise<boolean> {
   const { data: ticket, error: loadError } = await supabase
     .from("tickets")
-    .select("id, key, title, jira_issue_key, status, ci_status")
+    .select("id, key, title, jira_issue_key, status, ci_status, finding_id, github_pr_state")
     .eq("project_id", input.projectId)
     .eq("github_pr_number", input.prNumber)
     .maybeSingle();
@@ -123,29 +132,26 @@ export async function markTicketPrMerged(
   }
   if (!ticket) return false;
 
-  // Persist merge evidence and completion together so database completion
-  // guards can evaluate the merged state in the same write.
+  // "Sync" reports every merged pull request again. Only the scan that ran since may have changed something.
+  if (ticket.github_pr_state === "merged") {
+    if (ticket.status !== "Done") await closeIfResolved(supabase, input.projectId, ticket.finding_id);
+    return true;
+  }
+
   const { data: updated, error: updateError } = await supabase
     .from("tickets")
     .update({
-      github_pr_state: "merged", github_pr_error: null, status: "Done", ...AUTO_FIX_RESET,
+      github_pr_state: "merged", github_pr_error: null, ...(ticket.status === "Done" ? {} : { status: "In Review" }), ...AUTO_FIX_RESET,
       ...(ticket.ci_status === "queued" || ticket.ci_status === "running" || ticket.ci_status === "retrying"
         ? { ci_status: "cancelled", ci_error: "The pull request merged before Jenkins verification finished." }
         : {}),
     })
     .eq("id", ticket.id)
     .eq("project_id", input.projectId)
-    .select("status")
+    .select("id")
     .maybeSingle();
-  if (updateError) {
-    logger.error({ err: updateError, ticketId: ticket.id }, "Could not complete the ticket after its PR merged");
-    return false;
-  }
-  if (!updated || updated.status !== "Done") {
-    logger.error(
-      { ticketId: ticket.id, prNumber: input.prNumber, persistedStatus: updated?.status ?? null },
-      "Database did not move the merged-PR ticket to Done",
-    );
+  if (updateError || !updated) {
+    logger.error({ err: updateError, ticketId: ticket.id, prNumber: input.prNumber }, "Could not record that the ticket's PR merged");
     return false;
   }
 
@@ -158,7 +164,7 @@ export async function markTicketPrMerged(
 
   if (ticket.jira_issue_key) {
     const jira = await loadJiraCreds(supabase, input.projectId);
-    if (jira) await transitionIssue(jira.creds, ticket.jira_issue_key, "Done");
+    if (jira) await transitionIssue(jira.creds, ticket.jira_issue_key, "In Review");
   }
 
   await recordActivity(supabase, {
@@ -171,7 +177,16 @@ export async function markTicketPrMerged(
     linkTo: "tickets",
     meta: `${ticket.title} · PR #${input.prNumber}`,
   });
+  // Read after the merge is saved: a scan that finished first left the ticket alone, because its pull request was still open.
+  await closeIfResolved(supabase, input.projectId, ticket.finding_id);
   return true;
+}
+
+async function closeIfResolved(supabase: SupabaseClient, projectId: string, findingId: string): Promise<void> {
+  const { data: finding } = await supabase.from("findings").select("bucket").eq("id", findingId).eq("project_id", projectId).maybeSingle();
+  if (finding?.bucket !== "Resolved") return;
+  const jira = await loadJiraCreds(supabase, projectId);
+  await closeTicketsForResolvedFindings(supabase, { projectId, resolvedFindingIds: [findingId], jira: jira?.creds ?? null });
 }
 
 // Reopens a Done ticket whose finding is still open (bucket != Resolved) so
@@ -187,7 +202,7 @@ export async function reopenTicket(
 
   const { data: existing, error: loadError } = await supabase
     .from("tickets")
-    .select("id, key, title, status, jira_issue_key, github_pr_number, findings ( bucket, source )")
+    .select("id, key, title, status, jira_issue_key, github_pr_number, github_pr_state, findings ( bucket, source )")
     .eq("id", ticketId)
     .eq("project_id", projectId)
     .maybeSingle();
@@ -210,7 +225,11 @@ export async function reopenTicket(
 
   const { data: updated, error: updateError } = await supabase
     .from("tickets")
-    .update({ status: "In Progress" })
+    .update({
+      status: "In Progress",
+      // Not waiting for a scan any more: this offers "Redo fix".
+      ...(existing.github_pr_state === "merged" ? { github_pr_error: "Reopened after its fix was merged. Use Redo fix to have Bankai write another one." } : {}),
+    })
     .eq("id", ticketId)
     .eq("project_id", projectId)
     .select(SELECT_TICKET)

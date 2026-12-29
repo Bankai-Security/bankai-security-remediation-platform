@@ -22,3 +22,8 @@ it("still imports manual Jira changes without an open PR", () => {
   expect(reconciledTicketStatus("To Do", "In Progress", false)).toBe("In Progress");
   expect(reconciledTicketStatus("In Review", null, false)).toBe("In Review");
 });
+
+it("keeps a merged fix In Review whatever Jira says", () => {
+  const merged = { githubPrNumber: 7, githubPrState: "merged" };
+  for (const jira of ["To Do", "In Progress", "Done", null] as const) expect(reconciledTicketStatus("In Review", jira, false, merged)).toBe("In Review");
+});

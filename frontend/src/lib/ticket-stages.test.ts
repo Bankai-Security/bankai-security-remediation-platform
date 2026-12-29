@@ -31,6 +31,14 @@ describe('ticketStages', () => {
     }
   });
 
+  it('does not call a merged fix done until a scan confirms it', () => {
+    const merged = (over: Partial<Ticket>) => ticketHeadline(t({ status: 'In Review', githubPrState: 'merged', ...over }));
+    expect(merged({ mergedFix: 'waiting' })).toMatchObject({ tone: 'active', text: 'Merged, waiting for a scan to confirm' });
+    expect(merged({ mergedFix: 'unconfirmed', githubPrError: 'Still there.' })).toEqual({ tone: 'review', text: 'Merged, but not confirmed', detail: 'Still there.' });
+    expect(merged({ status: 'Done', mergedFix: 'confirmed' })).toMatchObject({ tone: 'done', text: 'Fix confirmed after merge' });
+    expect(merged({ status: 'Done', mergedFix: 'closed' }).tone).toBe('idle');
+  });
+
   it('shows a reopened ticket as work again, not as already fixed', () => {
     const ticket = t({ status: 'In Progress', githubPrState: 'resolved_externally', githubPrNumber: null, ciStatus: null, cdStatus: 'not_configured', cdVerificationStatus: 'not_configured', pipeline: undefined });
     expect(ticketHeadline(ticket).text).toBe('Preparing the fix pull request');
