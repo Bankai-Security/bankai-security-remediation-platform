@@ -88,14 +88,9 @@ async function waitForJenkins(url, {fetchImpl = fetch, sleep = defaultSleep, att
  */
 async function ensureManagedController({docker, resourcesDir, contextDir, getPlugin, saved = null, fetchImpl = fetch, sleep = defaultSleep,
   isFree = portIsFree, progress = () => {}, password = () => randomBytes(24).toString('base64url')}) {
-  const adminPassword = saved?.managed && saved.adminPassword ? saved.adminPassword : password();
-  let current = await existingController(docker);
-  // A volume from an earlier controller keeps its admin password; without the saved password Bankai cannot sign in.
-  if (current && !(saved?.managed && saved.adminPassword)) {
-    await docker(['rm', '-f', CONTAINER]);
-    await docker(['volume', 'rm', VOLUME]).catch(() => undefined);
-    current = null;
-  }
+  const knowsPassword = Boolean(saved?.managed && saved.adminPassword);
+  const adminPassword = knowsPassword ? saved.adminPassword : password();
+  const current = await existingController(docker);
   const port = current?.port ?? await findFreePort({isFree});
   const url = `http://localhost:${port}`;
 
@@ -103,9 +98,11 @@ async function ensureManagedController({docker, resourcesDir, contextDir, getPlu
   const inputs = await writeBuildContext({resourcesDir, contextDir, getPlugin});
   await docker(['network', 'create', NETWORK]).catch(error => { if (!/already exists/i.test(error.message)) throw error; });
 
-  // Rebuild and recreate only when the container is missing or a Desktop update changed its inputs. The volume keeps
-  // jobs, agents and credentials across a recreate.
-  if (!current || current.inputs !== inputs) {
+  // Rebuild and recreate only when the container is missing, a Desktop update changed its inputs, or this Bankai does not
+  // know its admin password (another Bankai profile made it, or the user disconnected). Jenkins applies the password in
+  // casc.yaml on every start, so a new container signs in with the new one. Never delete the volume: it holds the user's
+  // jobs, build history, agents and credentials.
+  if (!current || current.inputs !== inputs || !knowsPassword) {
     await docker(['build', '-q', '-t', IMAGE, contextDir]);
     progress('Starting Bankai Jenkins…');
     await docker(['rm', '-f', CONTAINER]).catch(() => undefined);

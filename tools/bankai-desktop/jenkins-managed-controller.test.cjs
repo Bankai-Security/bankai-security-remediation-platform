@@ -87,12 +87,15 @@ test('a Desktop update that changes the controller inputs rebuilds and recreates
   assert.equal(second.url, first.url);
 });
 
-test('a controller Bankai has no password for is replaced, never left unusable', async () => {
+test('a controller Bankai has no password for gets a new password and keeps its data', async () => {
   const {calls, docker} = fakeDocker({existing: {port: 8090}});
   const {fetchImpl} = jenkins();
   await ensureManagedController({docker, fetchImpl, ...noWait, ...await resources(), password: () => 'new'});
-  assert.ok(calls.some(call => call.join(' ') === 'volume rm bankai-jenkins-home'));
-  assert.ok(calls.find(call => call[0] === 'run').includes('BANKAI_ADMIN_PASSWORD=new'));
+  assert.equal(calls.some(call => call[0] === 'volume'), false, 'jobs, history and credentials are never deleted');
+  const run = calls.find(call => call[0] === 'run');
+  assert.ok(run.includes('BANKAI_ADMIN_PASSWORD=new'));
+  assert.ok(run.includes('bankai-jenkins-home:/var/jenkins_home') && run.includes('127.0.0.1:8090:8080'), 'same volume and port');
+  assert.ok(calls.findIndex(call => call[0] === 'build') < calls.findIndex(call => call[0] === 'rm'), 'the old Jenkins runs until its replacement is built');
 });
 
 test('port search skips busy ports and gives up with a clear message', async () => {
