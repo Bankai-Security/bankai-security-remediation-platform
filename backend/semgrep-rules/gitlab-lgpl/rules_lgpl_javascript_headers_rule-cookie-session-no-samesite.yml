@@ -1,0 +1,106 @@
+# yamllint disable
+# License: GNU Lesser General Public License v3.0
+# source (original): https://github.com/ajinabraham/njsscan/blob/master/njsscan/rules/semantic_grep/headers/header_cookie.yaml
+# hash: e7a0a61
+# yamllint enable
+---
+rules:
+- id: "rules_lgpl_javascript_headers_rule-cookie-session-no-samesite"
+  patterns:
+  - pattern-either:
+    - pattern-inside: |
+        $SESSION = require('cookie-session')
+        ...
+    - pattern-inside: |
+        $SESSION = require('express-session')
+        ...
+  - pattern: "$SESSION(...)"
+  # cookie-session takes `sameSite` as a top-level option, not under `cookie`.
+  # express-session ignores a top-level `sameSite`, so these must stay scoped
+  # to cookie-session.
+  - pattern-not:
+      patterns:
+      - pattern-inside: |
+          $SESSION = require('cookie-session')
+          ...
+      - pattern-either:
+        - pattern: "$SESSION(<... {sameSite:true} ...>,...)"
+        # cookie-session validates `sameSite` case-insensitively and lowercases
+        # it in the header, so `'Strict'` and `'Lax'` are secure too.
+        - pattern: '$SESSION(<... {sameSite:"=~/^(?i)(lax|strict)$/"} ...>,...)'
+  - pattern-not-inside: |-
+      $SESSION(<... {cookie:{sameSite:true}} ...>,...)
+  - pattern-not-inside: |-
+      $SESSION(<... {cookie:{sameSite:'lax'}} ...>,...)
+  - pattern-not-inside: |-
+      $SESSION(<... {cookie:{sameSite:'strict'}} ...>,...)
+  - pattern-not-inside: |
+      $OPTS = <... {cookie:{sameSite:true}} ...>;
+      ...
+      $SESSION($OPTS,...)
+  - pattern-not-inside: |
+      $OPTS = ...;
+      ...
+      $COOKIE = <... {sameSite:true} ...>;
+      ...
+      $SESSION($OPTS,...)
+  - pattern-not-inside: |
+      $OPTS = ...;
+      ...
+      $OPTS.cookie = <... {sameSite:true} ...>;
+      ...
+      $SESSION($OPTS,...)
+  - pattern-not-inside: |
+      $OPTS = ...;
+      ...
+      $COOKIE.sameSite = true;
+      ...
+      $SESSION($OPTS,...)
+  - pattern-not-inside: |
+      $OPTS = ...;
+      ...
+      $OPTS.cookie.sameSite = true;
+      ...
+      $SESSION($OPTS,...)
+  - pattern-not-inside: |
+      $OPTS = <... {cookie:{sameSite:'strict'}} ...>;
+      ...
+      $SESSION($OPTS,...)
+  - pattern-not-inside: |
+      $OPTS = ...;
+      ...
+      $COOKIE = <... {sameSite:'strict'} ...>;
+      ...
+      $SESSION($OPTS,...)
+  - pattern-not-inside: |
+      $OPTS = ...;
+      ...
+      $OPTS.cookie = <... {sameSite:'strict'} ...>;
+      ...
+      $SESSION($OPTS,...)
+  - pattern-not-inside: |
+      $OPTS = ...;
+      ...
+      $COOKIE.sameSite = 'strict';
+      ...
+      $SESSION($OPTS,...)
+  - pattern-not-inside: |
+      $OPTS = ...;
+      ...
+      $OPTS.cookie.sameSite = 'strict';
+      ...
+      $SESSION($OPTS,...)
+  message: |
+    'Default session middleware settings: the session cookie has no `sameSite` attribute set to strict or lax. These configurations provide protection against Cross Site Request Forgery attacks. The two libraries read the option from different places and each ignores the other placement: `express-session` reads it from the nested `cookie` object, `cookie-session` from the top-level options. Secure usage: `app.use(session({secret: SECRET, cookie: {sameSite: "strict"}}))` for express-session, `app.use(cookieSession({keys: KEYS, sameSite: "strict"}))` for cookie-session.'
+  severity: "WARNING"
+  languages:
+  - "javascript"
+  metadata:
+    owasp: 
+    - "A5:2017-Broken Access Control"
+    - "A01:2021-Broken Access Control"
+    - "A01:2025-Broken Access Control"
+    cwe: "CWE-1275"
+    shortDescription: "Sensitive cookie with improper SameSite attribute"
+    security-severity: "MEDIUM"
+    category: "security"

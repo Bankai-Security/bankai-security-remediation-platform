@@ -44,6 +44,6 @@ describe("pull request repository scan evidence", () => {
       github: { creds: { repo: "owner/repo", token: "secret" } },
       headSha: "b".repeat(40),
     })).rejects.toThrow("Pull request scanner coverage was incomplete (semgrep).");
-    expect(update).toHaveBeenCalledWith({ scanner_runs: expect.any(Array), scan_complete: false });
+    expect(update).toHaveBeenCalledWith({ commit_sha: "b".repeat(40), scanner_runs: expect.any(Array), scan_complete: false });
   }, 15_000);
 });

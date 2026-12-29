@@ -15,10 +15,13 @@ import { manifestPath, readRequirements, removeEscapingLinks, resolveRequirement
 import { trivyArgs } from "../dependency/trivy.js";
 import { banditArgs } from "../static/bandit.js";
 import { gitleaksArgs } from "../static/gitleaks.js";
-import { semgrepArgs } from "../static/semgrep.js";
+import { SEMGREP_RULES, semgrepArgs } from "../static/semgrep.js";
 import { filesRead } from "./files-read.js";
+import { addLocations } from "./locations.js";
 import { normalizeScannerFindings } from "./normalize.js";
-import { run, version } from "./process.js";
+import { run } from "./process.js";
+import { readSilencers } from "./silencers.js";
+import { toolDetails } from "./tools.js";
 import type { RepositoryScan, ScannerRun } from "./types.js";
 
 const execFile = promisify(execFileCallback);
@@ -31,7 +34,13 @@ async function scanner<T>(name: string, command: string, args: string[], root: s
     const detail = error instanceof Error ? error.message : "Could not parse scanner output.";
     throw new Error(`${name} output could not be parsed: ${detail}`);
   }
-  return { value: data, run: { scanner: name, version: await version(command, ["--version"]).catch(() => "version unavailable"), findings: 0, status: "complete" } };
+  return { value: data, run: { scanner: name, ...await toolDetails(name, command), findings: 0, status: "complete" } };
+}
+
+/** Starts a clock; the returned function says when it started and how long it ran. */
+function timer(): () => { startedAt: string; durationMs: number } {
+  const start = Date.now();
+  return () => ({ startedAt: new Date(start).toISOString(), durationMs: Date.now() - start });
 }
 
 /** `workspace` is an empty folder outside the repository. Tools that load code or settings from the folder they run in run there. */
@@ -39,6 +48,7 @@ async function scanDirectory(root: string, workspace: string, repo: string, sha:
   const runs: ScannerRun[] = []; const findings: NormalizedFinding[] = []; const read: Record<string, string[]> = {};
   const noteFilesRead = (name: string, data: unknown) => { const files = filesRead(name, data, root); if (files) read[name] = files; };
   const invoke = async (name: string, command: string, args: string[], allowFindings = false, findingFilePath?: string, parse: (stdout: string, stderr?: string, exitCode?: number) => unknown = (stdout) => JSON.parse(stdout), cwd = root) => {
+    const time = timer();
     try {
       let result: Awaited<ReturnType<typeof scanner>>;
       try {
@@ -55,6 +65,7 @@ async function scanDirectory(root: string, workspace: string, repo: string, sha:
         try {
           result = await scanner(name, command, ["--vulnerability-service", "osv", ...args], cwd, parse, allowFindings);
           result.run.version = `${result.run.version} (OSV fallback)`;
+          result.run.advisories = "osv.dev, live";
         } catch (fallbackError) {
           const fallbackReason = fallbackError instanceof Error ? fallbackError.message : "Scanner failed.";
           throw new Error(`PyPI audit failed: ${primaryReason}; OSV fallback failed: ${fallbackReason}`);
@@ -74,18 +85,18 @@ async function scanDirectory(root: string, workspace: string, repo: string, sha:
           }
         }
       }
-      result.run.findings = rows.length; runs.push(result.run); findings.push(...rows);
+      result.run.findings = rows.length; runs.push({ ...result.run, ...time() }); findings.push(...rows);
     } catch (error) {
       const reason = error instanceof Error ? error.message : "Scanner failed.";
       logger.warn({ scanner: name, reason }, "Repository scanner failed");
-      runs.push({ scanner: name, version: "unknown", findings: 0, status: "failed", reason });
+      runs.push({ scanner: name, version: "unknown", findings: 0, status: "failed", reason, ...time() });
     }
   };
   const files = await readdir(root, { recursive: true });
   const names = files.map(String);
   const ignoreFile = await access(join(root, ".trivyignore")).then(() => join(root, ".trivyignore"), () => null);
   await invoke("trivy", "trivy", trivyArgs(root, ignoreFile), false, undefined, undefined, workspace);
-  await invoke("semgrep", "semgrep", semgrepArgs(root), true);
+  await invoke("semgrep", "semgrep", semgrepArgs(root), true, undefined, undefined, SEMGREP_RULES);
   await invoke("gitleaks", "gitleaks", gitleaksArgs(root));
   const addSkipped = (name: string, reason: string) => runs.push({ scanner: name, version: "not-run", findings: 0, status: "skipped", reason });
   if (names.some(n => n.endsWith(".py"))) await invoke("bandit", "bandit", banditArgs(root), true);
@@ -93,10 +104,11 @@ async function scanDirectory(root: string, workspace: string, repo: string, sha:
   const lockfiles = npmLockfiles(names);
   let unreadNpmLockfiles: string[] = [];
   if (lockfiles.length) {
+    const time = timer();
     try {
       const audit = await auditNpmLockfiles(root, lockfiles, run);
       const rows = audit.reports.flatMap(({ lockfile, report }) => normalizeScannerFindings("npm-audit", report, repo, sha, root, lockfile));
-      if (audit.reports.length) runs.push({ scanner: "npm-audit", version: await version("npm", ["--version"]), findings: rows.length, status: "complete" });
+      if (audit.reports.length) runs.push({ scanner: "npm-audit", ...await toolDetails("npm-audit", "npm"), findings: rows.length, status: "complete", ...time() });
       findings.push(...rows);
       read["npm-audit"] = audit.reports.map(({ lockfile }) => lockfile);
       unreadNpmLockfiles = audit.unread;
@@ -104,7 +116,7 @@ async function scanDirectory(root: string, workspace: string, repo: string, sha:
     } catch (error) {
       const reason = error instanceof Error ? error.message : "Scanner failed.";
       logger.warn({ scanner: "npm-audit", reason }, "Repository scanner failed");
-      runs.push({ scanner: "npm-audit", version: await version("npm", ["--version"]).catch(() => "unknown"), findings: 0, status: "failed", reason });
+      runs.push({ scanner: "npm-audit", ...await toolDetails("npm-audit", "npm"), findings: 0, status: "failed", reason, ...time() });
     }
   } else addSkipped("npm-audit", "No npm lockfile was found.");
   const reqFiles = names.filter(n => /(^|[\\/])requirements[^/\\]*\.txt$/i.test(n));
@@ -136,7 +148,14 @@ async function scanDirectory(root: string, workspace: string, repo: string, sha:
   const hasManifest = names.some(n => /(^|[\\/])(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|poetry\.lock|Pipfile\.lock|requirements[^/\\]*\.txt|Cargo\.lock|go\.sum|Gemfile\.lock|composer\.lock)$/.test(n));
   if (hasManifest) await invoke("osv", "osv-scanner", osvArgs(root), true);
   else addSkipped("osv", "No supported dependency manifest or lockfile was found.");
-  return { findings, scanners: runs, complete: runs.every(run => run.status !== "failed"), filesScanned: names.length, filesRead: read,
+  addLocations(findings);
+  const paths = names.map((name) => name.replaceAll("\\", "/"));
+  const silencers = await readSilencers(root, paths);
+  for (const item of runs) {
+    const settings = silencers.settings[item.scanner];
+    if (settings) item.settings = settings;
+  }
+  return { findings, files: paths, silencers, scanners: runs, complete: runs.every(run => run.status !== "failed"), filesScanned: names.length, filesRead: read,
     ...(Object.keys(partialPythonAudits).length ? { partialPythonAudits } : {}),
     ...(unreadNpmLockfiles.length ? { unreadNpmLockfiles } : {}) };
 }

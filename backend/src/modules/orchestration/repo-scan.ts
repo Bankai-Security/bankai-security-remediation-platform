@@ -2,15 +2,16 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   excludeAlreadyTicketedFindings,
   planIngest,
-  type ExistingFinding,
   type NormalizedFinding,
 } from "../findings/csv-ingest.js";
+import { isReplaced } from "../findings/replaced.js";
 import { getBranchHeadSha, type GithubCredentials } from "../integrations/github/github.js";
-import { absenceIsEvidence, npmLockfileWasRead, scanRepository, type RepositoryScan, type ScannerRun } from "../schrift/index.js";
+import { isScannerFinding, scanRepository, type RepositoryScan, type ScannerRun } from "../schrift/index.js";
 import { closeTicketsForResolvedFindings } from "../tickets/lifecycle.js";
 import type { SlaPolicyDays } from "../findings/sla.js";
 import { loadJiraCreds } from "../integrations/jira/credentials.js";
 import { fetchAlreadyTicketedFingerprints, updateTicketsForChangedFindings } from "../tickets/jira-sync.js";
+import { judgeAbsentFindings, noteUnverifiedFindings, STORED_FINDING_COLUMNS, toExisting, type StoredFinding } from "./absent-findings.js";
 
 // The repo-scan pipeline: scan a pinned repository revision -> diff against
 // existing findings -> upsert into `findings`, same as the CSV path.
@@ -39,20 +40,6 @@ export interface RepoScanResult {
   counts: { newDelta: number; changed: number; inProgress: number; notDetected: number };
 }
 
-interface ExistingFindingWithTicket {
-  id: string;
-  fingerprint: string;
-  severity: ExistingFinding["severity"];
-  cvss_score: number | null;
-  bucket: ExistingFinding["bucket"];
-  file_path: string | null;
-  external_id: string | null;
-  component: string | null;
-  finding_type: string | null;
-  cves: string | null;
-  last_seen_at: string | null;
-}
-
 // PR scans are pinned to the webhook's exact head revision. They are kept as
 // scan evidence and deliberately do not reconcile the project's baseline
 // findings: a remediation branch must never resolve or re-create tickets.
@@ -66,7 +53,7 @@ export async function runPullRequestRepoScan(input: {
   const scan = await scanRepository(input.github.creds, input.headSha);
   if (!scan.complete) {
     const failed = scan.scanners.filter((run) => run.status === "failed").map((run) => run.scanner).join(", ");
-    await input.supabase.from("scans").update({ scanner_runs: scan.scanners, scan_complete: false }).eq("id", input.scanId);
+    await input.supabase.from("scans").update({ commit_sha: input.headSha, scanner_runs: scan.scanners, scan_complete: false }).eq("id", input.scanId);
     throw new Error(`Pull request scanner coverage was incomplete (${failed}).`);
   }
   return { commitSha: input.headSha, filesScanned: scan.filesScanned, findingCount: scan.findings.length, scanners: scan.scanners, scan };
@@ -78,31 +65,19 @@ export async function runFullRepoScan(input: RunRepoScanInput): Promise<RepoScan
   const scan = await scanRepository(github.creds, commitSha);
   if (!scan.complete) {
     const failed = scan.scanners.filter((run) => run.status === "failed").map((run) => run.scanner).join(", ");
-    await supabase.from("scans").update({ scanner_runs: scan.scanners, scan_complete: false }).eq("id", scanId);
+    await supabase.from("scans").update({ commit_sha: commitSha, scanner_runs: scan.scanners, scan_complete: false }).eq("id", scanId);
     throw new Error(`Scanner coverage was incomplete (${failed}); findings were not reconciled.`);
   }
   const rows: NormalizedFinding[] = scan.findings;
 
   const { data: existingRaw, error: existingError } = await supabase
     .from("findings")
-    .select("id, fingerprint, severity, cvss_score, bucket, file_path, external_id, component, finding_type, cves, last_seen_at")
+    .select(STORED_FINDING_COLUMNS)
     .eq("project_id", projectId);
   if (existingError) throw new Error("Could not load this project's existing findings.");
 
-  const existing: ExistingFinding[] = ((existingRaw ?? []) as unknown as ExistingFindingWithTicket[]).map((f) => {
-    return {
-      fingerprint: f.fingerprint,
-      severity: f.severity,
-      cvssScore: f.cvss_score,
-      bucket: f.bucket,
-      filePath: f.file_path,
-      externalId: f.external_id,
-      component: f.component,
-      findingType: f.finding_type,
-      cves: f.cves,
-      lastSeenAt: f.last_seen_at,
-    };
-  });
+  const stored = (existingRaw ?? []) as unknown as StoredFinding[];
+  const existing = stored.map(toExisting);
 
   const rawPlan = planIngest(
     projectId,
@@ -138,25 +113,22 @@ export async function runFullRepoScan(input: RunRepoScanInput): Promise<RepoScan
     });
   }
 
-  // A complete baseline scan reconciles findings absent from the live default
-  // branch, including ones fixed outside Bankai.
-  // A complete scan of the current baseline is authoritative for whether a
-  // ticketed finding remains present. Include externally fixed findings even
-  // when they have no Bankai PR; closeTicketsForResolvedFindings preserves any
-  // open remediation PR and pushes completion to Jira when applicable.
-  // A package the scan could not check is not evidence that its finding is gone.
-  const unchecked = new Set(existing.filter((finding) => !absenceIsEvidence(scan.partialPythonAudits, finding) || !npmLockfileWasRead(scan.unreadNpmLockfiles, finding)).map((finding) => finding.fingerprint));
-  let resolvedFingerprints = plan.notDetectedFingerprints.filter((fingerprint) => !unchecked.has(fingerprint));
-  if (resolvedFingerprints.length > 0) {
+  // A finding missing from the current default branch is resolved, also when it was fixed outside Bankai, but only with
+  // proof. closeTicketsForResolvedFindings leaves an open remediation PR alone. Findings from a CSV or Jira import are not
+  // this scan's to judge.
+  const notDetected = new Set(plan.notDetectedFingerprints);
+  const absent = stored.filter((row) => notDetected.has(row.fingerprint) && row.source === "github_ai" && !isReplaced(row) && isScannerFinding({ findingType: row.finding_type }));
+  const verdicts = await judgeAbsentFindings({ supabase, creds: github.creds, scan, commitSha, absent, known: stored });
+  await noteUnverifiedFindings(supabase, projectId, absent, verdicts);
+  let gone = absent.filter((row) => verdicts.get(row.id)?.gone);
+  if (gone.length > 0) {
     // Jobs scan a pinned SHA. If the default branch moved during the scan, its
     // absence results are stale and must not complete tickets.
     const latestHeadSha = await getBranchHeadSha(github.creds, github.defaultBranch);
-    if (latestHeadSha !== commitSha) resolvedFingerprints = [];
+    if (latestHeadSha !== commitSha) gone = [];
   }
-  const resolvedSet = new Set(resolvedFingerprints);
-  const resolvedFindingIds = ((existingRaw ?? []) as unknown as ExistingFindingWithTicket[])
-    .filter((finding) => resolvedSet.has(finding.fingerprint))
-    .map((finding) => finding.id);
+  const resolvedFingerprints = gone.map((row) => row.fingerprint);
+  const resolvedFindingIds = gone.map((row) => row.id);
   if (resolvedFingerprints.length > 0) {
     const { error: resolveError } = await supabase
       .from("findings")

@@ -243,13 +243,16 @@ export interface ExistingFinding {
   cves?: string | null;
   lastSeenAt?: string | null;
   verifiedRemediation?: boolean;
+  /** A newer rule reports it instead, so its absence says nothing. */
+  replaced?: boolean;
 }
 
-function canonicalPath(path: string | null | undefined): string {
+export function canonicalPath(path: string | null | undefined): string {
   return (path ?? "").replaceAll("\\", "/").replace(/^\/?tmp\/bankai-scan-[^/]+\/repo\//i, "").replace(/^\.\//, "").toLowerCase();
 }
 
-function sameFindingIdentity(existing: ExistingFinding, row: NormalizedFinding): boolean {
+/** Whether a scan result is this stored finding, also when its fingerprint was made differently. */
+export function sameFindingIdentity(existing: Pick<ExistingFinding, "findingType" | "externalId" | "component" | "cves" | "filePath">, row: NormalizedFinding): boolean {
   const rowCves = new Set((row.cves ?? "").toLowerCase().match(/cve-\d{4}-\d+/g) ?? []);
   const existingCves = (existing.cves ?? "").toLowerCase().match(/cve-\d{4}-\d+/g) ?? [];
   const sameComponent = (existing.component ?? "").trim().toLowerCase() === (row.component ?? "").trim().toLowerCase();
@@ -442,6 +445,7 @@ export function planIngest(
     .filter((f) =>
       !seenFingerprints.has(f.fingerprint)
       && f.bucket !== "Resolved"
+      && !f.replaced
     )
     .map((f) => f.fingerprint);
   counts.notDetected = notDetectedFingerprints.length;

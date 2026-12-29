@@ -16,6 +16,7 @@ import {
 import { logger } from "../lib/logger.js";
 import { enqueueFixPrResume } from "../lib/queue.js";
 import { requireRole } from "../lib/roles.js";
+import { isReplaced } from "../modules/findings/replaced.js";
 import { computeSlaStatus, ttrStatusLabel } from "../modules/findings/sla.js";
 import { createUserScopedSupabaseClient, supabaseAdmin } from "../lib/supabase.js";
 import type { Severity, TicketStatus } from "../modules/findings/finding-types.js";
@@ -106,6 +107,10 @@ export async function createTickets(req: Request, res: Response): Promise<void> 
   for (const finding of loadedFindings) {
     const tickets = Array.isArray(finding.tickets) ? finding.tickets : finding.tickets ? [finding.tickets] : [];
     const alreadyTicketed = tickets.length > 0;
+    if (!alreadyTicketed && isReplaced(finding)) {
+      skipped.push(finding.id);
+      continue;
+    }
     logger.info(
       {
         projectId: project.id,

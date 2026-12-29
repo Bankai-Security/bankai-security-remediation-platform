@@ -38,7 +38,7 @@ const addedLines = (patch: string) => patch.split("\n").filter((line) => line.st
 /**
  * Whether a scan of the fixed commit shows the original finding is gone. "passed" needs proof that the scanner could
  * still have found it; anything less is "untested". `changes` is everything the pull request changes, or null when unknown.
- * `absenceIsEvidence` is the scanner's own answer to whether it looked at this finding's package.
+ * `absenceIsEvidence` is the scanner's own answer to whether it looked for this finding.
  */
 export function recheckFinding(input: {
   finding: FindingRevalidationIdentity;
@@ -56,7 +56,7 @@ export function recheckFinding(input: {
   if (!silencer) return untested("The finding did not come from a scanner Bankai runs.");
   const runs = scan.scanners.filter((run) => normalizeScanner(run.scanner) === scanner);
   if (runs.some((run) => run.status === "failed") || !runs.some((run) => run.status === "complete")) return untested(`${scanner} did not run on this commit.`);
-  if (!input.absenceIsEvidence) return untested(`${scanner} could not check this package.`);
+  if (!input.absenceIsEvidence) return untested(`${scanner} could not check for this finding.`);
   if (!changes) return untested("Bankai could not read what the pull request changes.");
 
   const changed = changes.map((file) => ({ ...file, path: normalizePath(file.path), previousPath: file.previousPath && normalizePath(file.previousPath) }));

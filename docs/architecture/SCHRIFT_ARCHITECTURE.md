@@ -4,8 +4,8 @@ Schrift scans one exact commit of a repository and returns findings. It lives in
 
 | Folder | Holds |
 |---|---|
-| `index.ts` | What the rest of Bankai may use: `scanRepository`, `absenceIsEvidence`, `npmLockfileWasRead` and their types |
-| `core/` | Fetching the commit, running the scanners, turning results into findings, fingerprints |
+| `index.ts` | What the rest of Bankai may use: `scanRepository`, the checks on whether a missing finding is gone, and their types |
+| `core/` | Fetching the commit, running the scanners, turning results into findings, fingerprints, and what a scan proves (`evidence.ts`) |
 | `static/` | Semgrep, Bandit, Gitleaks (and a reader for CodeQL results, which Bankai does not run) |
 | `dependency/` | Trivy, npm audit, pip-audit, OSV, and the safe reading of Python requirements |
 | `reporting/` | The scan comment on a pull request. The only part that uses the database and GitHub |
@@ -20,12 +20,32 @@ Schrift scans one exact commit of a repository and returns findings. It lives in
 
 Fingerprints are stored in customers' projects, so the way `core/finding.ts` makes them must not change.
 
+## When a missing finding is resolved
+
+A scanner also reports nothing when it did not look. `modules/orchestration/absent-findings.ts` resolves a finding only when all of this holds, both after a full scan and before a fix starts:
+
+1. The finding came from a scanner Bankai runs. Imported findings are never judged.
+2. The scanner finished and read the file, or the file no longer exists. Gitleaks, OSV and pip-audit do not list every file, so for them finishing is enough.
+3. The same rule did not start to match in another file.
+4. The scans are comparable. If the scanner, rules, advisories and ignore settings are exactly the same, they are. Otherwise Bankai scans the commit where the finding was last seen again, and today's scanner must report it there.
+5. No new comment or setting tells the scanner to ignore it.
+
+Anything else leaves the finding open, and its `rationale` says what is missing. Most advisory data has no version, so those findings always need the second scan. A Semgrep finding whose rule Bankai no longer runs stays open for the same reason, and the re-check of its fix is "untested". Trivy does not list files it only searched for secrets, so those findings usually stay open.
+
+`scans.scanner_runs` holds each scanner's version, rules, advisories, status, start, duration and error. `findings.scanner_provenance` holds every place a finding was seen (at most 100 per scanner), because a fingerprint leaves out the line.
+
+## Semgrep's rules
+
+Bankai scans with its own copy in [`backend/semgrep-rules/`](../../backend/semgrep-rules/README.md) and downloads none. That file lists where the rules come from and their licences. A rule's folder and name are part of its fingerprint, so rules must not be moved or renamed.
+
+When a rule goes away, its findings can never be proven fixed. If a rule of today reports the same weakness (CWE) on the same line of the commit where the finding was last seen, the finding is marked as replaced: `source_status` is `replaced-by-newer-rule` and its bucket stays. `modules/findings/replaced.ts` decides what counts as open. A replaced finding is neither open nor fixed, and it is not counted. A finding with a ticket is never marked. `static/retired-semgrep-rules.ts` holds the weakness of the old rules, so removing a rule means adding it there.
+
 ## Adding a scanner
 
 1. Add a file to `static/` or `dependency/` with the scanner's arguments and a function that reads its output.
 2. Register the function in `core/normalize.ts` and start the scanner in `core/scan.ts`.
 3. If it only mentions files it could not read, or says which it read, add it to `core/files-read.ts`. Otherwise a fix that breaks a file looks like a fix that works.
-4. Install a pinned version in `backend/Dockerfile`.
+4. Install a pinned version in `backend/Dockerfile`, and add the scanner to `core/evidence.ts`, `core/tools.ts` and, if a repository can silence it, `core/silencers.ts`.
 5. Add its output to `backend/src/regression/repo-scan.test.ts`.
 
 A scanner must never run the repository's code or read its settings as instructions.
@@ -35,4 +55,4 @@ A scanner must never run the repository's code or read its settings as instructi
 - A runner of their own for scans ([decision 4](ARCHITECTURE_DECISIONS.md)), which is a hosting change.
 - Dynamic scanning, interactive scanning and matching findings between them. [MODULE_DEPENDENCIES.md](MODULE_DEPENDENCIES.md) says where they go.
 
-Comparing a scan with earlier findings and updating tickets is not Schrift's work. That is `modules/orchestration/repo-scan.ts`.
+Comparing a scan with earlier findings and updating tickets is not Schrift's work. That is `modules/orchestration/`.

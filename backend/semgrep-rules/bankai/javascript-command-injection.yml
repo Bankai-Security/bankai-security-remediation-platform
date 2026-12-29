@@ -1,0 +1,63 @@
+rules:
+  - id: javascript-command-injection
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Data from an HTTP request reaches a shell command, so a caller can run commands of their own. Use `execFile` or
+      `spawn` with a list of arguments and without `shell: true`, and check the value first.
+    metadata:
+      cwe: CWE-78
+      shortDescription: Command injection from an HTTP request
+      security-severity: Critical
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query
+              - pattern: $REQ.body
+              - pattern: $REQ.params
+              - pattern: $REQ.headers
+              - pattern: $REQ.cookies
+          - metavariable-regex: { metavariable: $REQ, regex: "^(req|request|ctx\\.request|ctx)$" }
+    pattern-sanitizers:
+      - pattern: Number(...)
+      - pattern: parseInt(...)
+      - pattern: parseFloat(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          const {..., exec: $RUN, ...} = require("$MODULE")
+                          ...
+                      - pattern-inside: |
+                          const {..., execSync: $RUN, ...} = require("$MODULE")
+                          ...
+                  - pattern: $RUN($COMMAND, ...)
+              - patterns:
+                  - pattern-inside: |
+                      import {..., exec, ...} from "$MODULE"
+                      ...
+                  - pattern: exec($COMMAND, ...)
+              - patterns:
+                  - pattern-inside: |
+                      import {..., execSync, ...} from "$MODULE"
+                      ...
+                  - pattern: execSync($COMMAND, ...)
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          const $CP = require("$MODULE")
+                          ...
+                      - pattern-inside: |
+                          import $CP from "$MODULE"
+                          ...
+                      - pattern-inside: |
+                          import * as $CP from "$MODULE"
+                          ...
+                  - pattern-either:
+                      - pattern: $CP.exec($COMMAND, ...)
+                      - pattern: $CP.execSync($COMMAND, ...)
+          - metavariable-regex: { metavariable: $MODULE, regex: "^(node:)?child_process$" }
+          - focus-metavariable: $COMMAND

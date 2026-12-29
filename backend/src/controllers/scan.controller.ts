@@ -1,3 +1,4 @@
+import { isReplaced } from "../modules/findings/replaced.js";
 import type { Request, Response } from "express";
 import { recordActivity } from "../lib/activity.js";
 import {
@@ -67,7 +68,7 @@ export async function uploadScan(req: Request, res: Response): Promise<void> {
 
   const { data: existingRaw, error: existingError } = await supabase
     .from("findings")
-    .select("fingerprint, severity, cvss_score, bucket, file_path, external_id, component, finding_type, cves, last_seen_at")
+    .select("fingerprint, severity, cvss_score, bucket, file_path, external_id, component, finding_type, cves, last_seen_at, source, source_status")
     .eq("project_id", project.id);
 
   if (existingError) {
@@ -85,6 +86,7 @@ export async function uploadScan(req: Request, res: Response): Promise<void> {
     findingType: f.finding_type,
     cves: f.cves,
     lastSeenAt: f.last_seen_at,
+    replaced: isReplaced(f),
   }));
 
   const { data: projectServices, error: servicesError } = await supabase

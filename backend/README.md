@@ -89,4 +89,5 @@ In the Supabase dashboard, under Authentication → Providers → Email:
 
 Bankai supports OpenRouter and Gemini. Configure the selected provider key in `backend/.env`.
 Repository scans run Trivy, Semgrep, Bandit, Gitleaks, OSV Scanner, npm audit, and pip-audit.
-The scanner toolchain is installed in the backend container image.
+The scanner toolchain is installed in the backend container image. Semgrep uses the rules in
+[`semgrep-rules/`](semgrep-rules/README.md), which have licences of their own.
