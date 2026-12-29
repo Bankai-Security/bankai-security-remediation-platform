@@ -11,8 +11,6 @@ const READERS: Record<string, (root: Record<string, unknown>) => { read: string[
   // Trivy skips a file it cannot parse and still exits 0, but names each lockfile and configuration file it read. It does
   // not name a file it only searched for secrets.
   trivy: (root) => ({ read: paths(arr(root.Results).map((item) => object(item).Target)), unread: [] }),
-  // npm audit answers with an error object instead of a report when it cannot read the lockfile or reach the registry.
-  "npm-audit": (root) => ({ read: root.auditReportVersion ? ["package-lock.json"] : [], unread: [] }),
 };
 
 /** The files a scanner fully read, from its own output, or null for a scanner that does not say. */

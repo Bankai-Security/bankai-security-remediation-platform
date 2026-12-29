@@ -58,6 +58,18 @@ describe("a pull request scan of a fix", () => {
     expect(comment.mock.calls[0]![2]).toContain("re-check:** Untested.");
   });
 
+  it.each([
+    ["passed", { auditReportVersion: 2, vulnerabilities: {} }],
+    ["untested", { error: { code: "ENOLOCK", summary: "This command requires an existing lockfile." } }],
+  ])("is %s for a subfolder's lockfile, by whether npm could read it", async (status, output) => {
+    tools.files = { "web/package-lock.json": "{}" };
+    Object.assign(tools.output, { npm: output, "osv-scanner": { results: [] } });
+    Object.assign(table("tickets")[0]!.findings, { fingerprint: "npm-audit:stored", external_id: "GHSA-1", component: "axios", file_path: "web/package-lock.json", finding_type: "npm-audit" });
+    compareCommits.mockResolvedValue([{ path: "web/package-lock.json", previousPath: null, sha: "1", status: "modified", patch: "+x" }]);
+    await scan();
+    expect(run("r1").vulnerability_recheck).toMatchObject({ status });
+  });
+
   it("stays untested, and the scan still finishes, when GitHub cannot compare the commits", async () => {
     compareCommits.mockRejectedValue(new Error("GitHub is down"));
     await scan();

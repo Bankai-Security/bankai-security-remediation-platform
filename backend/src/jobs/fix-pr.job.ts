@@ -35,7 +35,7 @@ import { logger } from "../lib/logger.js";
 import { env } from "../env.js";
 import type { FixPrJobData } from "../lib/queue.js";
 import { findingStillPresent } from "../modules/quincy/index.js";
-import { absenceIsEvidence, scanRepository } from "../modules/schrift/index.js";
+import { absenceIsEvidence, npmLockfileWasRead, scanRepository } from "../modules/schrift/index.js";
 import { loadGithubCreds } from "../modules/integrations/github/credentials.js";
 import { loadJiraCreds } from "../modules/integrations/jira/credentials.js";
 import { attemptBranchCreation } from "../modules/tickets/start-remediation.js";
@@ -392,6 +392,10 @@ export async function processFixPrJob(job: Job<FixPrJobData>): Promise<void> {
     if (!findingStillPresent(storedFinding, rescannedFindings)) {
       if (!absenceIsEvidence(currentScan.partialPythonAudits, storedFinding)) {
         await setTicketError(ticketId, "Could not verify this finding: pip-audit could not check every Python package without running its code. No remediation changes were made; review the package manually.");
+        return;
+      }
+      if (!npmLockfileWasRead(currentScan.unreadNpmLockfiles, storedFinding)) {
+        await setTicketError(ticketId, `Could not verify this finding: npm could not read ${storedFinding.filePath ?? "a lockfile"}. No remediation changes were made; repair the lockfile and retry.`);
         return;
       }
       // A completed scanner run against the live default-branch head is

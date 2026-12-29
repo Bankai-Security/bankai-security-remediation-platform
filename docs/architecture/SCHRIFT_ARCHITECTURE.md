@@ -4,7 +4,7 @@ Schrift scans one exact commit of a repository and returns findings. It lives in
 
 | Folder | Holds |
 |---|---|
-| `index.ts` | What the rest of Bankai may use: `scanRepository`, `absenceIsEvidence` and their types |
+| `index.ts` | What the rest of Bankai may use: `scanRepository`, `absenceIsEvidence`, `npmLockfileWasRead` and their types |
 | `core/` | Fetching the commit, running the scanners, turning results into findings, fingerprints |
 | `static/` | Semgrep, Bandit, Gitleaks (and a reader for CodeQL results, which Bankai does not run) |
 | `dependency/` | Trivy, npm audit, pip-audit, OSV, and the safe reading of Python requirements |
