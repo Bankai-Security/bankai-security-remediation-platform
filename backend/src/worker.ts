@@ -1,6 +1,5 @@
 import { Worker } from "bullmq";
-import { deliverNextPipelineEvidence } from "./lib/jenkins-evidence-delivery.js";
-import { sweepPipelineDeadlines } from "./lib/pipeline-deadline-sweep.js";
+import { deliverNextPipelineEvidence, sweepPipelineDeadlines } from "./modules/quincy/index.js";
 import { processFixPrJob } from "./jobs/fix-pr.job.js";
 import { processRepoScanJob } from "./jobs/repo-scan.job.js";
 import { processJenkinsRetryJob } from "./jobs/jenkins-retry.job.js";

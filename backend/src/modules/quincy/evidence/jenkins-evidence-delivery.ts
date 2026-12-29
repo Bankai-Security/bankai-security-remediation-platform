@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { supabaseAdmin } from "./supabase.js";
-import { loadGithubCreds, loadJiraCreds } from "./ticketing.js";
-import { issueRepositoryAppCredentials, issueRepositoryAppToken } from "./github-app-token.js";
-import { getPullRequest, upsertJenkinsEvidenceComment } from "./github.js";
-import { upsertPipelineEvidenceComment } from "./jira.js";
-import { logger } from "./logger.js";
+import { supabaseAdmin } from "../../../lib/supabase.js";
+import { loadGithubCreds, loadJiraCreds } from "../../../lib/ticketing.js";
+import { issueRepositoryAppCredentials, issueRepositoryAppToken } from "../../../lib/github-app-token.js";
+import { getPullRequest, upsertJenkinsEvidenceComment } from "../../../lib/github.js";
+import { upsertPipelineEvidenceComment } from "../../../lib/jira.js";
+import { logger } from "../../../lib/logger.js";
 
 const payloadSchema = z.object({
   ticketId:z.string().uuid(), pr:z.number().int().positive(), sha:z.string().regex(/^[0-9a-f]{40}$/i),

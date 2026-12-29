@@ -5,7 +5,7 @@ import { requireRole } from "../lib/roles.js";
 import { createUserScopedSupabaseClient, supabaseAdmin } from "../lib/supabase.js";
 import { displayNameFromUser } from "../lib/user-display.js";
 
-import { ciResetForProviderChange, type VerificationProvider } from "../lib/verification-provider-reset.js";
+import { ciResetForProviderChange, type VerificationProvider } from "../modules/quincy/index.js";
 
 function userScopedClient(req: Request) {
   return createUserScopedSupabaseClient(req.accessToken as string);

@@ -6,7 +6,7 @@ import { commitFileToBranch, explainGithubError, getBlob, getBranchHeadSha, getP
 import { logger } from "../lib/logger.js";
 import { loadGithubCreds } from "../lib/ticketing.js";
 import { supabaseAdmin } from "../lib/supabase.js";
-import { publishJenkinsEvidence } from "../lib/jenkins-evidence.js";
+import { publishJenkinsEvidence } from "../modules/quincy/index.js";
 import type { JenkinsRetryJobData } from "../lib/queue.js";
 import { kidoEnabled, KidoError, runKido } from "../lib/kido.js";
 import { loadKidoLessons, saveKidoLesson } from "../lib/kido-lessons.js";

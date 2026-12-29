@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-vi.mock("./supabase.js", () => ({ supabaseAdmin: {} }));
-vi.mock("./logger.js", () => ({ logger: { warn: vi.fn() } }));
+vi.mock("../../../lib/supabase.js", () => ({ supabaseAdmin: {} }));
+vi.mock("../../../lib/logger.js", () => ({ logger: { warn: vi.fn() } }));
 import { buildEvidenceMarkdown } from "./jenkins-evidence.js";
 
 const sha = "a16ed331a6dc4e08229e81fb63573213b2f1b7e0";

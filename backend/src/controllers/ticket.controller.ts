@@ -1,6 +1,6 @@
 import type { Request, Response } from "express";
 import { AUTO_FIX_RESET } from "../lib/auto-fix.js";
-import { loadPipelineTicketStates } from "../lib/pipeline-ticket-state.js";
+import { loadPipelineTicketStates } from "../modules/quincy/index.js";
 import { recordActivity } from "../lib/activity.js";
 import { closePullRequest, deleteBranch, getPullRequest, GithubApiError } from "../lib/github.js";
 import { HttpError } from "../lib/http-error.js";

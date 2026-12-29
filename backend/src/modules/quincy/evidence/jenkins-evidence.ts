@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { logger } from "./logger.js";
-import { supabaseAdmin } from "./supabase.js";
-import { lacksDeployableImage } from "./remediation-verification-state.js";
+import { logger } from "../../../lib/logger.js";
+import { supabaseAdmin } from "../../../lib/supabase.js";
+import { lacksDeployableImage } from "../verification/remediation-verification-state.js";
 
 const safeText = (value: unknown): string => String(value ?? "—")
   .replace(/[\\`*_{}\[\]()#+.!|<>]/g, "\\$&")

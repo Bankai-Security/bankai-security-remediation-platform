@@ -34,7 +34,7 @@ import { transitionIssue, type JiraCredentials } from "../lib/jira.js";
 import { logger } from "../lib/logger.js";
 import { env } from "../env.js";
 import type { FixPrJobData } from "../lib/queue.js";
-import { findingStillPresent } from "../lib/finding-revalidation.js";
+import { findingStillPresent } from "../modules/quincy/index.js";
 import { absenceIsEvidence, scanRepository } from "../modules/schrift/index.js";
 import { attemptBranchCreation, loadGithubCreds, loadJiraCreds } from "../lib/ticketing.js";
 import { supabaseAdmin } from "../lib/supabase.js";

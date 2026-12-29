@@ -25,6 +25,17 @@ describe("module boundaries", () => {
       && to !== "modules/schrift/index.ts" && !inside(to, "modules/schrift/reporting"))).toEqual([]);
   });
 
+  it("the rest of Bankai uses Quincy through its index", () => {
+    expect(edges).toContainEqual({ from: "worker.ts", to: "modules/quincy/index.ts" });
+    expect(broken(({ from, to }) => inside(to, "modules/quincy") && !inside(from, "modules/quincy") && to !== "modules/quincy/index.ts")).toEqual([]);
+  });
+
+  it("Quincy's decisions depend on nothing outside themselves", () => {
+    for (const folder of ["modules/quincy/baseline", "modules/quincy/verification"]) {
+      expect(broken(({ from, to }) => inside(from, folder) && !inside(to, folder))).toEqual([]);
+    }
+  });
+
   it("scanning needs no database, settings or GitHub client", () => {
     const allowed = ["lib/csv-ingest.ts", "lib/finding-types.ts", "lib/github.ts", "lib/logger.ts"];
     expect(broken(({ from, to }) => inside(from, "modules/schrift") && !inside(from, "modules/schrift/reporting") && !inside(to, "modules/schrift") && !allowed.includes(to))).toEqual([]);

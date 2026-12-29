@@ -1,7 +1,7 @@
-import { supabaseAdmin } from "./supabase.js";
-import { getPullRequest } from "./github.js";
-import { loadGithubCreds } from "./ticketing.js";
-import { canRebuildWithoutImage, deriveVerificationState, vulnerabilityRecheck } from "./remediation-verification-state.js";
+import { supabaseAdmin } from "../../../lib/supabase.js";
+import { getPullRequest } from "../../../lib/github.js";
+import { loadGithubCreds } from "../../../lib/ticketing.js";
+import { canRebuildWithoutImage, deriveVerificationState, vulnerabilityRecheck } from "../verification/remediation-verification-state.js";
 
 export async function loadPipelineTicketStates(projectId: string) {
   const {data:project,error:projectError} = await supabaseAdmin.from("projects")

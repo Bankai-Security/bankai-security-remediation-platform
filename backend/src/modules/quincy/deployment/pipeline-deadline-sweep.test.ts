@@ -3,9 +3,9 @@ import { sweepPipelineDeadlines } from "./pipeline-deadline-sweep.js";
 
 const db = vi.hoisted(() => vi.fn());
 const derive = vi.hoisted(() => vi.fn());
-vi.mock("./supabase.js", () => ({ supabaseAdmin: { from: db } }));
+vi.mock("../../../lib/supabase.js", () => ({ supabaseAdmin: { from: db } }));
 vi.mock("./pipeline-ticket-state.js", () => ({ loadPipelineTicketStates: vi.fn(async () => derive) }));
-vi.mock("./logger.js", () => ({ logger: { warn: vi.fn() } }));
+vi.mock("../../../lib/logger.js", () => ({ logger: { warn: vi.fn() } }));
 
 const now = new Date("2026-12-10T12:00:00Z");
 let tables: Record<string, Record<string, unknown>[]>;

@@ -1,5 +1,5 @@
-import { supabaseAdmin } from "./supabase.js";
-import { logger } from "./logger.js";
+import { supabaseAdmin } from "../../../lib/supabase.js";
+import { logger } from "../../../lib/logger.js";
 import { loadPipelineTicketStates } from "./pipeline-ticket-state.js";
 
 /** States that can still change on their own, so their deadlines need checking even when no one opens Tickets. */
