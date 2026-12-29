@@ -60,7 +60,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download bankai-credentials --pattern bankai-credentials.hpi --dir ${{ matrix.context }}
-      - run: docker build -f "${{ matrix.file || format('{0}/Dockerfile', matrix.context) }}" "${{ matrix.context }}"
+      - env:
+          FILE: ${{ matrix.file || format('{0}/Dockerfile', matrix.context) }}
+          CONTEXT: ${{ matrix.context }}
+        # Once more after a pause: these images download from servers that sometimes do not answer.
+        run: docker build -f "$FILE" "$CONTEXT" || { sleep 30; docker build -f "$FILE" "$CONTEXT"; }
 
   database:
     runs-on: ubuntu-latest

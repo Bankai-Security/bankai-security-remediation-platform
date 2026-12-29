@@ -36,7 +36,7 @@ These ran on GitHub on this branch, not on the baseline commits. The branch does
 | All 70 migrations on an empty database | Apply |
 | Organisation rules in the database | Pass |
 
-The lockfile runner image test rebuilds real lockfiles from public registries; see the `image-lockfile-runner` check for its result.
+The lockfile runner's image test had only run on Windows and could not write its own files on Linux, which is fixed. It rebuilds real lockfiles from public registries; see the `image-lockfile-runner` check for its result.
 
 ## Problems that were already there
 
