@@ -43,11 +43,11 @@ function canRetryFix(t: Ticket): boolean {
   return !t.githubPrNumber && !!t.githubPrError;
 }
 
-// Once a PR exists (open or closed, never merged) the user can throw that fix
+// Once a PR exists (open, closed, or merged without fixing the problem) the user can throw that fix
 // away and have Bankai generate a fresh one: the old PR is closed, its branch
 // deleted, and the ticket runs through Fix → CI → Deploy → Verify again.
 function canRedoFix(t: Ticket): boolean {
-  return t.githubPrNumber != null && t.githubPrState !== 'merged' && t.status !== 'Done';
+  return t.githubPrNumber != null && t.status !== 'Done' && (t.githubPrState !== 'merged' || t.mergedFix === 'unconfirmed');
 }
 
 function prBadgeTitle(t: Ticket): string {
@@ -173,7 +173,7 @@ export default function Tickets() {
         removed > 0 && `${removed} removed (deleted in Jira)`,
         prMerged > 0 && `${prMerged} pull request(s) merged`,
         prClosed > 0 && `${prClosed} pull request(s) closed without merge`,
-        prFailed > 0 && `${prFailed} merged pull request(s) could not move its ticket to Done`,
+        prFailed > 0 && `${prFailed} merged pull request(s) could not be recorded`,
         failed > 0 && `${failed} failed`,
       ].filter(Boolean);
       setSyncMessage(parts.length > 0 ? parts.join(', ') : 'Everything is already up to date.');
@@ -484,7 +484,7 @@ export default function Tickets() {
 
   function redoFixButton(t: Ticket, quiet = false) {
     return <button type="button" className={`tcp-retry${quiet ? ' tcp-retry--quiet' : ''}`} onClick={(e) => { e.stopPropagation(); void handleRedoFix(t); }} disabled={retryingFixId === t.id}
-      title="Close the current pull request and have Bankai write a new fix">{retryingFixId === t.id ? 'Redoing…' : 'Redo fix'}</button>;
+      title={t.githubPrState === 'merged' ? 'Have Bankai write another fix' : 'Close the current pull request and have Bankai write a new fix'}>{retryingFixId === t.id ? 'Redoing…' : 'Redo fix'}</button>;
   }
 
   function detailActions(t: Ticket) {

@@ -845,7 +845,7 @@ export default function Settings() {
                 <div className="ws-card-hint" style={{ marginTop: 12 }}>
                   <span className="ws-dot" style={{ background: 'var(--color-green)', marginRight: 6 }} />
                   Repository automation is enabled — pushes to {github.defaultBranch} and pull request updates are scanned
-                  against their exact commit. Merging an AI fix's pull request automatically moves its ticket to Done.
+                  against their exact commit. After you merge an AI fix, its ticket moves to Done when a scan no longer finds the problem.
                 </div>
                 {!github.workflowRunReporting && (
                   <div className="settings-jira-error" style={{ marginTop: 10, background: 'var(--color-warning-bg)', borderColor: 'var(--color-warning-border)', color: 'var(--color-warning-text)' }}>

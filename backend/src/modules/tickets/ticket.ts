@@ -39,7 +39,18 @@ export interface TicketRow {
   source?: "csv" | "github_ai" | "jira_import";
   // Only present when selected via SELECT_TICKET's join — absent on rows
   // returned directly from the create_project_ticket* RPCs.
-  findings?: { external_id: string | null } | { external_id: string | null }[] | null;
+  findings?: TicketFinding | TicketFinding[] | null;
+}
+
+interface TicketFinding { external_id: string | null; bucket?: string | null }
+
+/** A merge is not proof. "confirmed": a scan of the default branch no longer finds it. "closed": a person closed it without that. */
+export type MergedFix = "waiting" | "unconfirmed" | "confirmed" | "closed";
+
+function mergedFix(row: TicketRow, finding: TicketFinding | null | undefined): MergedFix | null {
+  if (row.github_pr_state !== "merged") return null;
+  if (row.status === "Done") return finding?.bucket === "Resolved" ? "confirmed" : "closed";
+  return row.github_pr_error ? "unconfirmed" : "waiting";
 }
 
 export function toPublicTicket(row: TicketRow) {
@@ -66,6 +77,7 @@ export function toPublicTicket(row: TicketRow) {
     githubPrUrl: row.github_pr_url ?? null,
     githubPrState: row.github_pr_state ?? null,
     githubPrError: row.github_pr_error ?? null,
+    mergedFix: mergedFix(row, findingRel),
     githubPrLowConfidence: row.github_pr_low_confidence ?? false,
     ciStatus: row.ci_status ?? null,
     ciRunUrl: row.ci_run_url ?? null,
@@ -88,4 +100,4 @@ export function toPublicTicket(row: TicketRow) {
 }
 
 export const SELECT_TICKET =
-  "id, key, title, service, severity, status, due_date, finding_id, created_at, jira_issue_key, jira_issue_url, jira_sync_error, github_branch_name, github_branch_url, github_branch_error, github_pr_number, github_pr_url, github_pr_state, github_fix_commit_sha, github_pr_error, github_pr_low_confidence, ci_status, ci_run_url, ci_error, cd_status, cd_run_url, cd_error, cd_target_url, cd_verification_status, cd_verification_environment, cd_verification_error, auto_fix_status, auto_fix_stage, auto_fix_setup_pr_url, auto_fix_message, findings ( external_id )";
+  "id, key, title, service, severity, status, due_date, finding_id, created_at, jira_issue_key, jira_issue_url, jira_sync_error, github_branch_name, github_branch_url, github_branch_error, github_pr_number, github_pr_url, github_pr_state, github_fix_commit_sha, github_pr_error, github_pr_low_confidence, ci_status, ci_run_url, ci_error, cd_status, cd_run_url, cd_error, cd_target_url, cd_verification_status, cd_verification_environment, cd_verification_error, auto_fix_status, auto_fix_stage, auto_fix_setup_pr_url, auto_fix_message, findings ( external_id, bucket )";

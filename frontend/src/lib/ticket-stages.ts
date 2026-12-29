@@ -121,10 +121,18 @@ const DEPLOY_TEXT: Record<string, string> = {
   queued: 'Deployment queued', running: 'Deploying', failed: 'Deployment failed', needs_review: 'Deployment needs review', cancelled: 'Deployment cancelled',
 };
 
+const MERGED: Record<NonNullable<Ticket['mergedFix']>, Headline> = {
+  waiting: { tone: 'active', text: 'Merged, waiting for a scan to confirm', detail: 'Bankai closes this ticket when a complete scan of the default branch no longer finds the problem.' },
+  unconfirmed: { tone: 'review', text: 'Merged, but not confirmed' },
+  confirmed: { tone: 'done', text: 'Fix confirmed after merge', detail: 'A complete scan of the default branch no longer finds this problem.' },
+  closed: { tone: 'idle', text: 'Closed, not confirmed by a scan', detail: 'The pull request was merged, but no scan of the default branch shows that the problem is gone.' },
+};
+
 /** One sentence for the card: the first stage that is not done, or the pipeline's verdict when all are. */
 export function ticketHeadline(t: Ticket): Headline {
   if (isAlreadyFixed(t)) return { tone: 'done', text: 'Already fixed, no longer detected',
     detail: 'A complete scan of the default branch no longer finds this issue, so Bankai closed the ticket.' };
+  if (t.mergedFix) return { ...MERGED[t.mergedFix], ...(t.mergedFix === 'unconfirmed' && t.githubPrError ? { detail: t.githubPrError } : {}) };
   const [fix, ci, deploy, verify] = ticketStages(t);
   const env = t.cdVerificationEnvironment ? ` on ${t.cdVerificationEnvironment}` : '';
   if (fix.state === 'error') return { tone: 'error', text: 'Automatic fix needs attention', detail: (t.githubPrError ?? t.githubBranchError) || undefined };

@@ -283,8 +283,7 @@ export async function syncTickets(req: Request, res: Response): Promise<void> {
         // Done from Jira alone — a linked issue may be Done for another
         // Bankai project's resolution (or a manual close) while this
         // finding is still open. Only closeTicketsForResolvedFindings
-        // (finding Resolved) and markTicketPrMerged (fix PR merged) may
-        // mark a ticket Done.
+        // (finding Resolved) may mark a ticket Done.
         const nextStatus = reconciledTicketStatus(row.status as TicketStatus, snapshot.status, openPrTickets.has(row.id), {
           githubBranchName: row.github_branch_name,
           githubPrNumber: row.github_pr_number,
@@ -523,7 +522,7 @@ export async function reopenTicketHandler(req: Request, res: Response): Promise<
 // Manual "run Bankai's fix again" for a ticket. Two cases:
 //  - fix generation failed before a pull request existed: clear the error and
 //    re-queue the worker on the existing branch (the original escape hatch);
-//  - a pull request already exists (open or closed, never merged): close it,
+//  - a pull request already exists (open, closed, or merged without a confirmed fix): close it,
 //    delete its branch, reset every PR/CI/CD column so the ticket looks freshly
 //    created, then re-queue. The worker recreates the branch from the current
 //    default branch, generates a new fix, opens a new PR, and starts the
@@ -546,8 +545,12 @@ export async function retryTicketFix(req: Request, res: Response): Promise<void>
   if (!data) {
     throw new HttpError(404, "Ticket not found");
   }
-  if (data.github_pr_state === "merged" || data.status === "Done") {
-    throw new HttpError(422, "This ticket's fix is already merged. Reopen the ticket if the vulnerability came back.");
+  const merged = data.github_pr_state === "merged";
+  if (data.status === "Done") {
+    throw new HttpError(422, "This ticket is Done. Reopen the ticket if the vulnerability came back.");
+  }
+  if (merged && !data.github_pr_error) {
+    throw new HttpError(422, "This ticket's fix is merged. Bankai confirms it in the next complete scan of the default branch.");
   }
 
   if (data.github_pr_number == null) {
@@ -574,7 +577,7 @@ export async function retryTicketFix(req: Request, res: Response): Promise<void>
 
   // GitHub first: if this fails nothing in Bankai has changed yet.
   try {
-    if (data.github_pr_state !== "closed") {
+    if (data.github_pr_state !== "closed" && !merged) {
       await closePullRequest(
         github.creds,
         prNumber,
@@ -587,7 +590,7 @@ export async function retryTicketFix(req: Request, res: Response): Promise<void>
   }
   if (data.github_branch_name && !(await deleteBranch(github.creds, data.github_branch_name))) {
     // The worker would otherwise reuse a branch that still carries the old fix.
-    throw new HttpError(502, `Closed PR #${prNumber}, but could not delete branch ${data.github_branch_name}. Delete it in GitHub, then redo the fix.`);
+    throw new HttpError(502, `${merged ? "Left merged" : "Closed"} PR #${prNumber}, but could not delete branch ${data.github_branch_name}. Delete it in GitHub, then redo the fix.`);
   }
 
   // Guarded on the PR number so a concurrent redo or webhook can't be clobbered.
@@ -657,7 +660,7 @@ export async function retryTicketFix(req: Request, res: Response): Promise<void>
     summary: "asked Bankai to redo the fix for",
     linkLabel: data.key as string,
     linkTo: "tickets",
-    meta: `Closed PR #${prNumber}; a new fix and pull request are on the way.`,
+    meta: `${merged ? "The scan did not confirm merged" : "Closed"} PR #${prNumber}; a new fix and pull request are on the way.`,
   });
 
   res.status(202).json({ queued: true });
