@@ -459,18 +459,27 @@ export async function addBranchComment(
   }
 }
 
+const TICKET_STATUSES: Record<string, TicketStatus> = {
+  "to do": "To Do", open: "To Do", backlog: "To Do", "in progress": "In Progress",
+  "in development": "In Progress", "in review": "In Review", review: "In Review",
+  done: "Done", closed: "Done", resolved: "Done",
+};
+const ticketStatus = (name: string | undefined): TicketStatus | null => TICKET_STATUSES[name?.toLowerCase() ?? ""] ?? null;
+
+/**
+ * Moves an issue with a step that leads to the target status. A step with the right name is used only when Bankai does
+ * not know the status it leads to. Returns whether the issue is in the target status, as far as Jira says.
+ */
 export async function transitionIssue(creds: JiraCredentials, issueKey: string, targetStatus: TicketStatus): Promise<boolean> {
   try {
     const path = `/rest/api/3/issue/${encodeURIComponent(issueKey)}/transitions`;
     const available = await jiraFetch(creds, path);
     if (!available.ok) return false;
-    const body = await available.json() as { transitions?: { id: string; name: string }[] };
-    const aliases: Record<TicketStatus, string[]> = {
-      "To Do": ["To Do", "Open", "Backlog"], "In Progress": ["In Progress", "In Development"],
-      "In Review": ["In Review", "Review"], Done: ["Done", "Closed", "Resolved"],
-    };
-    const transition = body.transitions?.find((item) => aliases[targetStatus].includes(item.name));
-    if (!transition) return false;
+    const body = await available.json() as { transitions?: { id: string; name: string; to?: { name?: string } }[] };
+    const transition = body.transitions?.find((item) => ticketStatus(item.to?.name) === targetStatus)
+      ?? body.transitions?.find((item) => ticketStatus(item.name) === targetStatus && !ticketStatus(item.to?.name));
+    // Jira may offer no step to the status the issue is already in.
+    if (!transition) return (await getIssueSnapshot(creds, issueKey)).status === targetStatus;
     return (await jiraFetch(creds, path, { method: "POST", body: JSON.stringify({ transition: { id: transition.id } }) })).ok;
   } catch { return false; }
 }
@@ -481,13 +490,7 @@ export async function getIssueSnapshot(creds: JiraCredentials, issueKey: string)
     if (response.status === 404) return { exists: false, status: null };
     if (!response.ok) return { exists: true, status: null };
     const body = await response.json() as { fields?: { status?: { name?: string } } };
-    const statuses: Record<string, TicketStatus> = {
-      "to do": "To Do", open: "To Do", backlog: "To Do", "in progress": "In Progress",
-      "in development": "In Progress", "in review": "In Review", review: "In Review",
-      done: "Done", closed: "Done", resolved: "Done",
-    };
-    const name = body.fields?.status?.name?.toLowerCase();
-    return { exists: true, status: name ? statuses[name] ?? null : null };
+    return { exists: true, status: ticketStatus(body.fields?.status?.name) };
   } catch { return { exists: true, status: null }; }
 }
 

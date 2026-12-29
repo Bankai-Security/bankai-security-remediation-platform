@@ -30,7 +30,7 @@ import {
   kidoReviewNote,
   openKidoSetupPullRequest,
 } from "../modules/remediation/kido-remediation.js";
-import { transitionIssue, type JiraCredentials } from "../modules/integrations/jira/jira.js";
+import { transitionIssue } from "../modules/integrations/jira/jira.js";
 import { logger } from "../lib/logger.js";
 import { env } from "../env.js";
 import type { FixPrJobData } from "../lib/queue.js";
@@ -39,6 +39,7 @@ import { absenceIsEvidence, npmLockfileWasRead, scanRepository } from "../module
 import { judgeAbsentFindings, STORED_FINDING_COLUMNS, type StoredFinding } from "../modules/orchestration/absent-findings.js";
 import { loadGithubCreds } from "../modules/integrations/github/credentials.js";
 import { loadJiraCreds } from "../modules/integrations/jira/credentials.js";
+import { moveJiraIssue } from "../modules/tickets/move-jira-issue.js";
 import { attemptBranchCreation } from "../modules/tickets/start-remediation.js";
 import { supabaseAdmin } from "../lib/supabase.js";
 
@@ -166,12 +167,6 @@ const SELECT_FIX_PR_TICKET =
 
 async function setTicketError(ticketId: string, message: string): Promise<void> {
   await supabaseAdmin.from("tickets").update({ status: "In Progress", github_pr_error: message }).eq("id", ticketId);
-}
-
-async function maybeTransitionJira(jira: { creds: JiraCredentials } | null, issueKey: string | null, status: "In Progress" | "In Review"): Promise<void> {
-  if (jira && issueKey) {
-    void transitionIssue(jira.creds, issueKey, status);
-  }
 }
 
 function buildFindingEvidence(finding: FixPrFindingRow): string {
@@ -423,7 +418,7 @@ export async function processFixPrJob(job: Job<FixPrJobData>): Promise<void> {
             .eq("project_id", projectId);
           if (ticketError) throw ticketError;
           const jira = await loadJiraCreds(supabaseAdmin, projectId);
-          if (jira && ticket.jira_issue_key) await transitionIssue(jira.creds, ticket.jira_issue_key, "Done");
+          if (jira && ticket.jira_issue_key) await moveJiraIssue(supabaseAdmin, jira.creds, ticketId, ticket.jira_issue_key, "Done");
           logger.info({ ticketId, findingId, scanner: scannerRun.scanner, commitSha: currentBranchSha }, "Resolved stale ticket from current default-branch scan evidence");
           return;
         }
@@ -670,7 +665,7 @@ export async function processFixPrJob(job: Job<FixPrJobData>): Promise<void> {
         .from("tickets")
         .update({ status: "In Progress", github_fix_commit_sha: commitSha, github_pr_low_confidence: lowConfidence, github_pr_error: null })
         .eq("id", ticketId);
-      await maybeTransitionJira(jira, ticket.jira_issue_key, "In Progress");
+      if (jira && ticket.jira_issue_key) void transitionIssue(jira.creds, ticket.jira_issue_key, "In Progress");
 
       headSha = commitSha;
     }
@@ -758,7 +753,7 @@ export async function processFixPrJob(job: Job<FixPrJobData>): Promise<void> {
         await supabase.from("tickets").update({ ci_status: "pending_setup", ci_error: ciError }).eq("id", ticketId).eq("project_id", projectId);
       }
     }
-    await maybeTransitionJira(jira, ticket.jira_issue_key, "In Review");
+    if (jira && ticket.jira_issue_key) await moveJiraIssue(supabaseAdmin, jira.creds, ticketId, ticket.jira_issue_key, "In Review");
 
     await recordActivity(supabase, {
       projectId,

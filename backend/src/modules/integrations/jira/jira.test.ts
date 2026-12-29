@@ -5,6 +5,7 @@ import {
   createIssue,
   getTargetSprintId,
   searchIssuesInProject,
+  transitionIssue,
   type FindingSummary,
   type JiraCredentials,
 } from "./jira.js";
@@ -237,5 +238,38 @@ describe("formatted Jira descriptions", () => {
       fixedVersions: "2.25.4",
       description: "The XmlLayout fails to escape characters.",
     }));
+  });
+});
+
+describe("transitionIssue", () => {
+  /** Jira offers `steps`, each a name and the status it leads to. Returns which one Bankai took. */
+  async function move(steps: [name: string, to?: string][], current = "In Progress") {
+    let taken: string | null = null;
+    mockJiraFetch((path, init) => {
+      if (!path.endsWith("/transitions")) return jsonResponse({ fields: { status: { name: current } } });
+      if (init?.method === "POST") {
+        taken = JSON.parse(String(init.body)).transition.id;
+        return new Response(null, { status: 204 });
+      }
+      return jsonResponse({ transitions: steps.map(([name, to]) => ({ id: name, name, ...(to ? { to: { name: to } } : {}) })) });
+    });
+    return { moved: await transitionIssue(CREDS, "SEC-1", "In Review"), taken };
+  }
+
+  it("does not take a step that has the right name but leads to another status", async () => {
+    expect(await move([["In Review", "In Progress"], ["Done", "Done"]])).toEqual({ moved: false, taken: null });
+  });
+
+  it("takes the step that leads to the status, whatever its name is", async () => {
+    expect(await move([["In Review", "In Progress"], ["Send for review", "In Review"]])).toEqual({ moved: true, taken: "Send for review" });
+  });
+
+  it("goes by the name when Bankai does not know where the step leads", async () => {
+    expect(await move([["In Review", "Waiting for QA"]])).toEqual({ moved: true, taken: "In Review" });
+    expect(await move([["In Review"]])).toEqual({ moved: true, taken: "In Review" });
+  });
+
+  it("counts an issue that is already there as moved", async () => {
+    expect(await move([["Done", "Done"]], "In Review")).toEqual({ moved: true, taken: null });
   });
 });
