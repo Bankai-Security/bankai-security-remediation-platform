@@ -1,6 +1,6 @@
 import type { Request, Response } from "express";
 import { HttpError } from "../lib/http-error.js";
-import { createJiraAccountOAuthAuthorizationUrl, getAtlassianAccessibleSites, getAtlassianProjects, jiraOAuthConfigured, loadJiraAccountOAuthCredentials } from "../lib/atlassian-oauth.js";
+import { createJiraAccountOAuthAuthorizationUrl, getAtlassianAccessibleSites, getAtlassianProjects, jiraOAuthConfigured, loadJiraAccountOAuthCredentials } from "../modules/integrations/jira/atlassian-oauth.js";
 import { createUserScopedSupabaseClient } from "../lib/supabase.js";
 
 function userClient(req: Request) { return createUserScopedSupabaseClient(req.accessToken as string); }

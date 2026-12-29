@@ -18,7 +18,7 @@ export const GITHUB_SSO_SCOPES = "repo";
 
 // "Log in with Google/GitHub", handled entirely by Supabase's own OAuth
 // integration (Authentication -> Providers in the Supabase dashboard).
-// Deliberately separate from lib/github-oauth.ts, which links a GitHub
+// Deliberately separate from modules/integrations/github/github-oauth.ts, which links a GitHub
 // account to an *already logged-in* Bankai session for repo scanning via
 // its own hand-rolled OAuth App (GITHUB_OAUTH_CLIENT_ID) — that flow is
 // never a way to log into Bankai, and this one is never a way to grant

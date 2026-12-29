@@ -1,10 +1,11 @@
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
 const mocks=vi.hoisted(()=>({rpc:vi.fn(),from:vi.fn(),github:vi.fn(),jira:vi.fn(),issue:vi.fn(),comment:vi.fn(),pr:vi.fn(),token:vi.fn(),appCreds:vi.fn()}));
 vi.mock('../../../lib/supabase.js',()=>({supabaseAdmin:{rpc:mocks.rpc,from:mocks.from}}));
-vi.mock('../../../lib/ticketing.js',()=>({loadGithubCreds:mocks.github,loadJiraCreds:mocks.jira}));
-vi.mock('../../../lib/jira.js',()=>({upsertPipelineEvidenceComment:mocks.issue}));
-vi.mock('../../../lib/github.js',()=>({getPullRequest:mocks.pr,upsertJenkinsEvidenceComment:mocks.comment}));
-vi.mock('../../../lib/github-app-token.js',()=>({issueRepositoryAppToken:mocks.token,issueRepositoryAppCredentials:mocks.appCreds}));
+vi.mock('../../integrations/github/credentials.js',()=>({loadGithubCreds:mocks.github}));
+vi.mock('../../integrations/jira/credentials.js',()=>({loadJiraCreds:mocks.jira}));
+vi.mock('../../integrations/jira/jira.js',()=>({upsertPipelineEvidenceComment:mocks.issue}));
+vi.mock('../../integrations/github/github.js',()=>({getPullRequest:mocks.pr,upsertJenkinsEvidenceComment:mocks.comment}));
+vi.mock('../../integrations/github/github-app-token.js',()=>({issueRepositoryAppToken:mocks.token,issueRepositoryAppCredentials:mocks.appCreds}));
 vi.mock('../../../lib/logger.js',()=>({logger:{warn:vi.fn()}}));
 import { deliverNextPipelineEvidence } from './jenkins-evidence-delivery.js';
 const payload={ticketId:'11111111-1111-4111-8111-111111111111',pr:1,sha:'a'.repeat(40),markdown:'Evidence',conclusion:'success',issueKey:'TEST-1'};

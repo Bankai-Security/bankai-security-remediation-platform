@@ -1,4 +1,4 @@
-import type { NormalizedFinding } from "../../../lib/csv-ingest.js";
+import type { NormalizedFinding } from "../../findings/csv-ingest.js";
 import { normalizeNpmAudit } from "../dependency/npm-audit.js";
 import { normalizeOsv } from "../dependency/osv.js";
 import { normalizePipAudit } from "../dependency/pip-audit.js";

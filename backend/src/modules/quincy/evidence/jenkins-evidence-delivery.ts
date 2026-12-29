@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { supabaseAdmin } from "../../../lib/supabase.js";
-import { loadGithubCreds, loadJiraCreds } from "../../../lib/ticketing.js";
-import { issueRepositoryAppCredentials, issueRepositoryAppToken } from "../../../lib/github-app-token.js";
-import { getPullRequest, upsertJenkinsEvidenceComment } from "../../../lib/github.js";
-import { upsertPipelineEvidenceComment } from "../../../lib/jira.js";
+import { loadGithubCreds } from "../../integrations/github/credentials.js";
+import { loadJiraCreds } from "../../integrations/jira/credentials.js";
+import { issueRepositoryAppCredentials, issueRepositoryAppToken } from "../../integrations/github/github-app-token.js";
+import { getPullRequest, upsertJenkinsEvidenceComment } from "../../integrations/github/github.js";
+import { upsertPipelineEvidenceComment } from "../../integrations/jira/jira.js";
 import { logger } from "../../../lib/logger.js";
 
 const payloadSchema = z.object({

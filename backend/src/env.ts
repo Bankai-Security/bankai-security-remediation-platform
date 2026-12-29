@@ -75,7 +75,7 @@ const envSchema = z.object({
   MAX_FIX_TEST_FILES: z.coerce.number().int().positive().default(5),
   MAX_FIX_TREE_DEPTH: z.coerce.number().int().positive().default(3),
 
-  // Powers "Connect your GitHub account" (backend/src/lib/github-oauth.ts) —
+  // Powers "Connect your GitHub account" (modules/integrations/github/github-oauth.ts) —
   // a per-user OAuth grant covering all the user's repos, as an alternative
   // to pasting a PAT per project. Register a GitHub OAuth App at
   // https://github.com/settings/developers with callback URL

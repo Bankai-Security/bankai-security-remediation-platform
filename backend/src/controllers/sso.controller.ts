@@ -6,7 +6,7 @@ import { ssoArcjet } from "../lib/arcjet.js";
 import { baseCookieOptions, setAuthCookies } from "../lib/auth-cookies.js";
 import { encrypt } from "../lib/crypto.js";
 import { assertArcjetAllowed } from "../lib/enforce-arcjet.js";
-import { getAuthenticatedGithubUser } from "../lib/github-oauth.js";
+import { getAuthenticatedGithubUser } from "../modules/integrations/github/github-oauth.js";
 import { logger } from "../lib/logger.js";
 import { GITHUB_SSO_SCOPES, isSsoProvider, ssoCallbackUrl } from "../lib/sso.js";
 import { createUserScopedSupabaseClient, supabaseAdmin } from "../lib/supabase.js";

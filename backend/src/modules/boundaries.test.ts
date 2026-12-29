@@ -20,6 +20,35 @@ describe("module boundaries", () => {
     expect(broken(({ from, to }) => inside(from, "modules") && /^(controllers|routes|middleware|jobs)\/|^(app|server|worker)\.ts$/.test(to))).toEqual([]);
   });
 
+  it("each module uses only the ones it may, so there are no loops", () => {
+    // docs/architecture/MODULE_DEPENDENCIES.md explains the order.
+    const allowed: Record<string, string[]> = {
+      findings: [],
+      integrations: ["findings"],
+      schrift: ["findings", "integrations"],
+      quincy: ["integrations"],
+      remediation: ["findings", "integrations"],
+      tickets: ["findings", "integrations", "remediation"],
+      orchestration: ["findings", "integrations", "schrift", "tickets"],
+    };
+    const moduleOf = (path: string) => /^modules\/([^/]+)\//.exec(path)?.[1];
+    expect([...new Set(files.map(moduleOf).filter(Boolean))].sort()).toEqual(Object.keys(allowed).sort());
+    expect(broken(({ from, to }) => {
+      const [user, used] = [moduleOf(from), moduleOf(to)];
+      return Boolean(user && used && user !== used && !allowed[user]!.includes(used));
+    })).toEqual([]);
+  });
+
+  it("shared code and contracts know nothing about the modules", () => {
+    expect(broken(({ from, to }) => /^(lib|contracts)\//.test(from) && !/^(lib|contracts)\/|^env\.ts$/.test(to))).toEqual([]);
+  });
+
+  it("the integrations do not know each other, except that a Jenkinsfile is fetched from GitHub", () => {
+    const service = (path: string) => /^modules\/integrations\/([^/]+)\//.exec(path)?.[1];
+    expect(broken(({ from, to }) => Boolean(service(from) && service(to) && service(from) !== service(to))
+      && !(from === "modules/integrations/jenkins/jenkins-checkout.ts" && to === "modules/integrations/github/github.ts"))).toEqual([]);
+  });
+
   it("the rest of Bankai uses Schrift through its index and its reports", () => {
     expect(broken(({ from, to }) => inside(to, "modules/schrift") && !inside(from, "modules/schrift")
       && to !== "modules/schrift/index.ts" && !inside(to, "modules/schrift/reporting"))).toEqual([]);
@@ -37,11 +66,11 @@ describe("module boundaries", () => {
   });
 
   it("scanning needs no database, settings or GitHub client", () => {
-    const allowed = ["lib/csv-ingest.ts", "lib/finding-types.ts", "lib/github.ts", "lib/logger.ts"];
+    const allowed = ["modules/findings/csv-ingest.ts", "modules/findings/finding-types.ts", "modules/integrations/github/github.ts", "lib/logger.ts"];
     expect(broken(({ from, to }) => inside(from, "modules/schrift") && !inside(from, "modules/schrift/reporting") && !inside(to, "modules/schrift") && !allowed.includes(to))).toEqual([]);
-    // From these two it takes types only.
+    // From findings and integrations it takes types only.
     for (const file of files.filter((name) => inside(name, "modules/schrift") && !inside(name, "modules/schrift/reporting"))) {
-      expect(readFileSync(resolve(src, file), "utf8"), file).not.toMatch(/^import (?!type )[^;]*lib\/(github|csv-ingest)\.js/m);
+      expect(readFileSync(resolve(src, file), "utf8"), file).not.toMatch(/^import (?!type )[^;]*(integrations|findings)\/[^;]*\.js/m);
     }
   });
 

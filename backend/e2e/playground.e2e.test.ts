@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { KidoRunOutcome } from "../src/lib/kido.js";
+import type { KidoRunOutcome } from "../src/modules/integrations/kido/kido.js";
 import { kidoResultProblems } from "../src/contracts/kido.js";
 
 const TOKEN = "e2e-service-token-0123456789";
@@ -35,7 +35,7 @@ let repo = "";
 let sha = "";
 let tree: Array<{ path: string; type: "blob"; sha: string; mode: string }> = [];
 let outcome: KidoRunOutcome;
-let lib: typeof import("../src/lib/kido.js") & typeof import("../src/lib/kido-remediation.js");
+let lib: typeof import("../src/modules/integrations/kido/kido.js") & typeof import("../src/modules/remediation/kido-remediation.js");
 
 function syntheticRepository(): string {
   const dir = join(temp, "synthetic");
@@ -80,7 +80,7 @@ beforeAll(async () => {
   }
   if (!up) throw new Error(`Kido did not start. Install its server in KIDO_PYTHON.\n${log.slice(-2000)}`);
 
-  lib = { ...await import("../src/lib/kido.js"), ...await import("../src/lib/kido-remediation.js") };
+  lib = { ...await import("../src/modules/integrations/kido/kido.js"), ...await import("../src/modules/remediation/kido-remediation.js") };
   outcome = await lib.runKido({ cloneUrl: repo, sha, token: "unused", goal: "Upgrade lodash", taskType: "remediation", lessons: [{ note: "earlier run" }] }, { pollMs: 200 });
 });
 

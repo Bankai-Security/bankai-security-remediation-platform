@@ -21,7 +21,7 @@ let port = 0;
 let sha = "";
 let kido: ChildProcess;
 let log = "";
-let lib: typeof import("../src/lib/kido.js") & typeof import("../src/lib/kido-remediation.js");
+let lib: typeof import("../src/modules/integrations/kido/kido.js") & typeof import("../src/modules/remediation/kido-remediation.js");
 
 async function start(hold: boolean) {
   const edits = [{ path: "package.json", old_text: "4.17.15", new_text: "4.17.21" }];
@@ -74,7 +74,7 @@ beforeAll(async () => {
   vi.stubEnv("KIDO_URL", `http://127.0.0.1:${port}`);
   vi.stubEnv("KIDO_SERVICE_TOKEN", TOKEN);
   await start(true);
-  lib = { ...await import("../src/lib/kido.js"), ...await import("../src/lib/kido-remediation.js") };
+  lib = { ...await import("../src/modules/integrations/kido/kido.js"), ...await import("../src/modules/remediation/kido-remediation.js") };
 });
 
 afterAll(async () => {
@@ -87,7 +87,7 @@ it("explains a service token Kido does not accept", async () => {
   await ask("/v1/capabilities", 401, kidoErrorSchema, { headers: {} });
   vi.stubEnv("KIDO_SERVICE_TOKEN", "another-service-token-0123456789");
   vi.resetModules();
-  const wrong = await import("../src/lib/kido.js");
+  const wrong = await import("../src/modules/integrations/kido/kido.js");
   await expect(wrong.runKido(request("Upgrade lodash"))).rejects.toThrow(/rejected Bankai's service token/);
   vi.stubEnv("KIDO_SERVICE_TOKEN", TOKEN);
 });

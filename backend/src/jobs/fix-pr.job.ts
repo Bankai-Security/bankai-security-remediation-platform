@@ -1,9 +1,9 @@
 import type { Job } from "bullmq";
 import { recordActivity } from "../lib/activity.js";
-import { loadPythonDependencyContext, tryApplyDependencyVersionFix } from "../lib/dependency-fix.js";
-import { generateFixWithDiagnostics, generatedFixPathsAreInScope, isSafePatchPath, normalizeRepositoryFilePath, type FixFindingInput } from "../lib/gemini-fix.js";
-import { gatherRepoContext } from "../lib/repo-context.js";
-import { syncLockfiles } from "../lib/lockfile-sync.js";
+import { loadPythonDependencyContext, tryApplyDependencyVersionFix } from "../modules/remediation/dependency-fix.js";
+import { generateFixWithDiagnostics, generatedFixPathsAreInScope, isSafePatchPath, normalizeRepositoryFilePath, type FixFindingInput } from "../modules/remediation/gemini-fix.js";
+import { gatherRepoContext } from "../modules/remediation/repo-context.js";
+import { syncLockfiles } from "../modules/remediation/lockfile-sync.js";
 import {
   commitFileToBranch,
   compareCommits,
@@ -15,9 +15,9 @@ import {
   explainGithubError,
   type GitTreeEntry,
   type TreeContentEntry,
-} from "../lib/github.js";
-import { kidoEnabled, KidoError, runKido, type KidoRunOutcome } from "../lib/kido.js";
-import { loadKidoLessons, saveKidoLesson } from "../lib/kido-lessons.js";
+} from "../modules/integrations/github/github.js";
+import { kidoEnabled, KidoError, runKido, type KidoRunOutcome } from "../modules/integrations/kido/kido.js";
+import { loadKidoLessons, saveKidoLesson } from "../modules/remediation/kido-lessons.js";
 import {
   buildKidoFixGoal,
   kidoTaskTypeFor,
@@ -29,14 +29,16 @@ import {
   kidoLowConfidence,
   kidoReviewNote,
   openKidoSetupPullRequest,
-} from "../lib/kido-remediation.js";
-import { transitionIssue, type JiraCredentials } from "../lib/jira.js";
+} from "../modules/remediation/kido-remediation.js";
+import { transitionIssue, type JiraCredentials } from "../modules/integrations/jira/jira.js";
 import { logger } from "../lib/logger.js";
 import { env } from "../env.js";
 import type { FixPrJobData } from "../lib/queue.js";
 import { findingStillPresent } from "../modules/quincy/index.js";
 import { absenceIsEvidence, scanRepository } from "../modules/schrift/index.js";
-import { attemptBranchCreation, loadGithubCreds, loadJiraCreds } from "../lib/ticketing.js";
+import { loadGithubCreds } from "../modules/integrations/github/credentials.js";
+import { loadJiraCreds } from "../modules/integrations/jira/credentials.js";
+import { attemptBranchCreation } from "../modules/tickets/start-remediation.js";
 import { supabaseAdmin } from "../lib/supabase.js";
 
 interface FixPrTicketRow {

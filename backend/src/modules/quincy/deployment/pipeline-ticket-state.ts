@@ -1,6 +1,6 @@
 import { supabaseAdmin } from "../../../lib/supabase.js";
-import { getPullRequest } from "../../../lib/github.js";
-import { loadGithubCreds } from "../../../lib/ticketing.js";
+import { getPullRequest } from "../../integrations/github/github.js";
+import { loadGithubCreds } from "../../integrations/github/credentials.js";
 import { canRebuildWithoutImage, deriveVerificationState, vulnerabilityRecheck } from "../verification/remediation-verification-state.js";
 
 export async function loadPipelineTicketStates(projectId: string) {

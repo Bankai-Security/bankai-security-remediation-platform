@@ -1,19 +1,19 @@
-import { getImageBuildReadiness, getJenkinsfileReadiness, prepareCheckout } from "../lib/jenkins-checkout.js";
+import { getImageBuildReadiness, getJenkinsfileReadiness, prepareCheckout } from "../modules/integrations/jenkins/jenkins-checkout.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Request, Response } from "express";
 import { env } from "../env.js";
 import { recordActivity } from "../lib/activity.js";
 import { decrypt, encrypt } from "../lib/crypto.js";
-import { commitFileToBranch, createBranch, createPullRequest, deleteBranch, deleteWebhook, getBlob, getBlobs, getBranchHeadSha, getTree, GithubApiError, registerWebhook, subscribeWebhookEvents, updatePullRequestBranchFile, verifyConnection, type GithubCredentials, type GitTreeEntry, findOpenPullRequestByBranchPrefix } from "../lib/github.js";
+import { commitFileToBranch, createBranch, createPullRequest, deleteBranch, deleteWebhook, getBlob, getBlobs, getBranchHeadSha, getTree, GithubApiError, registerWebhook, subscribeWebhookEvents, updatePullRequestBranchFile, verifyConnection, type GithubCredentials, type GitTreeEntry, findOpenPullRequestByBranchPrefix } from "../modules/integrations/github/github.js";
 import { HttpError } from "../lib/http-error.js";
-import { buildJenkinsfile, DOCKERFILE_PATH, generatePipelinePlan, planDockerfile, validateDockerfile, validateJenkinsfile, type DockerfilePlan, type PipelineCommand, type PipelineStage } from "../lib/jenkinsfile-generator.js";
+import { buildJenkinsfile, DOCKERFILE_PATH, generatePipelinePlan, planDockerfile, validateDockerfile, validateJenkinsfile, type DockerfilePlan, type PipelineCommand, type PipelineStage } from "../modules/integrations/jenkins/jenkinsfile-generator.js";
 import { logger } from "../lib/logger.js";
 import { enqueueRepoScan } from "../lib/queue.js";
 import { requireRole } from "../lib/roles.js";
 import { SCAN_SELECT, toPublicScan, type ScanRow } from "../lib/scans.js";
 import { createUserScopedSupabaseClient, supabaseAdmin } from "../lib/supabase.js";
-import { loadGithubCreds } from "../lib/ticketing.js";
+import { loadGithubCreds } from "../modules/integrations/github/credentials.js";
 import { displayNameFromUser } from "../lib/user-display.js";
 import type { ConnectGithubFromAccountInput, ConnectGithubInput } from "../schemas/github.schema.js";
 import type { AcceptJenkinsfileProposalInput, UpdateJenkinsfilePullRequestInput } from "../schemas/jenkinsfile.schema.js";
@@ -294,7 +294,7 @@ async function persistGithubConnection(input: {
 
   // Best-effort: many fine-grained PATs don't grant "Webhooks: write", so
   // failure to auto-register is the expected common case, not a connect
-  // failure — see lib/github.ts's registerWebhook. The secret is generated
+  // failure — see integrations/github/github.ts's registerWebhook. The secret is generated
   // and stored either way so a webhook the user adds manually (using this
   // same secret, shown once below) verifies correctly from the start.
   let webhookId: string | null = null;

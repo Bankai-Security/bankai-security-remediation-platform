@@ -7,8 +7,8 @@ import {
   exchangeCodeForToken,
   getAuthenticatedGithubUser,
   listAuthenticatedUserRepos,
-} from "../lib/github-oauth.js";
-import { GithubApiError } from "../lib/github.js";
+} from "../modules/integrations/github/github-oauth.js";
+import { GithubApiError } from "../modules/integrations/github/github.js";
 import { HttpError } from "../lib/http-error.js";
 import { logger } from "../lib/logger.js";
 import { createUserScopedSupabaseClient, supabaseAdmin } from "../lib/supabase.js";

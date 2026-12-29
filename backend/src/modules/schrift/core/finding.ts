@@ -1,8 +1,8 @@
 // Turns a scanner's result into Bankai's finding. Fingerprints are stored in customers' projects: changing how one is
 // made turns every known finding into a new one.
 import { createHash } from "node:crypto";
-import type { NormalizedFinding } from "../../../lib/csv-ingest.js";
-import type { Severity } from "../../../lib/finding-types.js";
+import type { NormalizedFinding } from "../../findings/csv-ingest.js";
+import type { Severity } from "../../findings/finding-types.js";
 
 function severity(value: unknown): Severity {
   const s = String(value ?? "medium").toLowerCase();

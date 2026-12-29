@@ -1,8 +1,8 @@
 import type { Request, Response } from "express";
-import { AUTO_FIX_RESET } from "../lib/auto-fix.js";
+import { AUTO_FIX_RESET } from "../modules/remediation/auto-fix.js";
 import { loadPipelineTicketStates } from "../modules/quincy/index.js";
 import { recordActivity } from "../lib/activity.js";
-import { closePullRequest, deleteBranch, getPullRequest, GithubApiError } from "../lib/github.js";
+import { closePullRequest, deleteBranch, getPullRequest, GithubApiError } from "../modules/integrations/github/github.js";
 import { HttpError } from "../lib/http-error.js";
 import {
   addIssueToSprint,
@@ -12,34 +12,22 @@ import {
   getIssueSnapshot,
   JiraApiError,
   transitionIssue,
-} from "../lib/jira.js";
+} from "../modules/integrations/jira/jira.js";
 import { logger } from "../lib/logger.js";
 import { enqueueFixPrResume } from "../lib/queue.js";
 import { requireRole } from "../lib/roles.js";
-import { computeSlaStatus, ttrStatusLabel } from "../lib/sla.js";
+import { computeSlaStatus, ttrStatusLabel } from "../modules/findings/sla.js";
 import { createUserScopedSupabaseClient, supabaseAdmin } from "../lib/supabase.js";
-import type { Severity } from "../lib/finding-types.js";
-import type { TicketStatus } from "../lib/ticket-status-sync.js";
-import { reconciledTicketStatus } from "../lib/ticket-status-sync.js";
-import {
-  closeTicketsForResolvedFindings,
-  countOpenFindingsForService,
-  createTicketForFinding,
-  loadGithubCreds,
-  loadJiraCreds,
-  loadTicketFormatContext,
-  markTicketPrClosedWithoutMerge,
-  markTicketPrMerged,
-  maybeEnqueueFixPrJob,
-  repairPrematureDoneTickets,
-  reconcileJiraTickets,
-  reopenTicket,
-  resolveRecommendations,
-  SELECT_TICKET,
-  toPublicTicket,
-  type FindingForTicket,
-  type TicketRow,
-} from "../lib/ticketing.js";
+import type { Severity, TicketStatus } from "../modules/findings/finding-types.js";
+import { reconciledTicketStatus } from "../modules/tickets/ticket-status-sync.js";
+import { loadGithubCreds } from "../modules/integrations/github/credentials.js";
+import { loadJiraCreds } from "../modules/integrations/jira/credentials.js";
+import { createTicketForFinding, type FindingForTicket } from "../modules/tickets/create-ticket.js";
+import { reconcileJiraTickets } from "../modules/tickets/jira-sync.js";
+import { closeTicketsForResolvedFindings, markTicketPrClosedWithoutMerge, markTicketPrMerged, repairPrematureDoneTickets, reopenTicket } from "../modules/tickets/lifecycle.js";
+import { maybeEnqueueFixPrJob } from "../modules/tickets/start-remediation.js";
+import { countOpenFindingsForService, loadTicketFormatContext, resolveRecommendations } from "../modules/tickets/ticket-format.js";
+import { SELECT_TICKET, toPublicTicket, type TicketRow } from "../modules/tickets/ticket.js";
 import { displayNameFromUser } from "../lib/user-display.js";
 import type { CreateTicketsInput, UpdateTicketInput } from "../schemas/ticket.schema.js";
 

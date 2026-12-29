@@ -4,8 +4,8 @@ import { loadPipelineTicketStates } from "./pipeline-ticket-state.js";
 const db = vi.hoisted(() => vi.fn());
 const readPr = vi.hoisted(() => vi.fn());
 vi.mock("../../../lib/supabase.js", () => ({supabaseAdmin:{from:db}}));
-vi.mock("../../../lib/github.js", () => ({getPullRequest:readPr}));
-vi.mock("../../../lib/ticketing.js", () => ({loadGithubCreds:async () => ({creds:{}})}));
+vi.mock("../../integrations/github/github.js", () => ({getPullRequest:readPr}));
+vi.mock("../../integrations/github/credentials.js", () => ({loadGithubCreds:async () => ({creds:{}})}));
 
 const sha = "a".repeat(40);
 const digest = "sha256:" + "b".repeat(64);

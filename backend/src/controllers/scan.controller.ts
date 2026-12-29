@@ -6,16 +6,13 @@ import {
   parseFindingsCsv,
   planIngest,
   type ExistingFinding,
-} from "../lib/csv-ingest.js";
+} from "../modules/findings/csv-ingest.js";
 import { HttpError } from "../lib/http-error.js";
 import { requireRole } from "../lib/roles.js";
 import { SCAN_SELECT, toPublicScan, type ScanRow } from "../lib/scans.js";
 import { createUserScopedSupabaseClient } from "../lib/supabase.js";
-import {
-  fetchAlreadyTicketedFingerprints,
-  loadJiraCreds,
-  updateTicketsForChangedFindings,
-} from "../lib/ticketing.js";
+import { loadJiraCreds } from "../modules/integrations/jira/credentials.js";
+import { fetchAlreadyTicketedFingerprints, updateTicketsForChangedFindings } from "../modules/tickets/jira-sync.js";
 import { displayNameFromUser } from "../lib/user-display.js";
 
 function userScopedClient(req: Request) {

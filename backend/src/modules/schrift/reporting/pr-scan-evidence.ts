@@ -1,7 +1,7 @@
-import { upsertPullRequestScanEvidenceComment } from "../../../lib/github.js";
-import { issueRepositoryAppCredentials } from "../../../lib/github-app-token.js";
+import { upsertPullRequestScanEvidenceComment } from "../../integrations/github/github.js";
+import { issueRepositoryAppCredentials } from "../../integrations/github/github-app-token.js";
 import { logger } from "../../../lib/logger.js";
-import { loadGithubCreds } from "../../../lib/ticketing.js";
+import { loadGithubCreds } from "../../integrations/github/credentials.js";
 import { supabaseAdmin } from "../../../lib/supabase.js";
 
 /** Keep one short, secret-free scan evidence comment current for a PR. */
