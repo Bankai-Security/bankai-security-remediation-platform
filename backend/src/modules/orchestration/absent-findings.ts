@@ -2,10 +2,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { logger } from "../../lib/logger.js";
 import { canonicalPath, sameFindingIdentity, type ExistingFinding, type NormalizedFinding } from "../findings/csv-ingest.js";
+import { isReplaced, REPLACED } from "../findings/replaced.js";
 import type { GithubCredentials } from "../integrations/github/github.js";
-import { fileEvidence, sameTools, scannerName, scanRepository, toolsUsed, whyNotChecked, whyNotFixed, type FileEvidence, type RepositoryScan, type ScannerRun } from "../schrift/index.js";
+import { fileEvidence, newerSemgrepRules, sameTools, scannerName, scanRepository, semgrepRuleExists, toolsUsed, whyNotChecked, whyNotFixed, type FileEvidence, type RepositoryScan, type ScannerRun } from "../schrift/index.js";
 
-export const STORED_FINDING_COLUMNS = "id, fingerprint, severity, cvss_score, bucket, file_path, external_id, component, finding_type, cves, first_seen_at, last_seen_at, source, commit_sha, scan_id, rationale, scanner_provenance";
+export const STORED_FINDING_COLUMNS = "id, fingerprint, severity, cvss_score, bucket, file_path, external_id, component, finding_type, cves, first_seen_at, last_seen_at, source, source_status, line_start, commit_sha, scan_id, rationale, scanner_provenance";
 
 export interface StoredFinding {
   id: string;
@@ -21,13 +22,15 @@ export interface StoredFinding {
   first_seen_at?: string | null;
   last_seen_at: string | null;
   source: string | null;
+  source_status?: string | null;
+  line_start?: number | null;
   commit_sha: string | null;
   scan_id: string | null;
   rationale: string | null;
   scanner_provenance: unknown[] | null;
 }
 
-export type AbsenceVerdict = { gone: true } | { gone: false; reason: string; lastSeen?: LastSeenCheck };
+export type AbsenceVerdict = { gone: true } | { gone: false; reason: string; lastSeen?: LastSeenCheck; replacedBy?: string[] };
 
 /** Kept in `scanner_provenance` until the finding is seen again, so that its old commit is not scanned after every push. */
 interface LastSeenCheck extends FileEvidence { kind: "last-seen-check"; commitSha: string }
@@ -38,12 +41,20 @@ const MAX_OLD_COMMITS = 3;
 export function toExisting(row: StoredFinding): ExistingFinding {
   return {
     fingerprint: row.fingerprint, severity: row.severity, cvssScore: row.cvss_score, bucket: row.bucket, filePath: row.file_path,
-    externalId: row.external_id, component: row.component, findingType: row.finding_type, cves: row.cves, lastSeenAt: row.last_seen_at,
+    externalId: row.external_id, component: row.component, findingType: row.finding_type, cves: row.cves, lastSeenAt: row.last_seen_at, replaced: isReplaced(row),
   };
 }
 
 const reports = (scan: RepositoryScan, row: StoredFinding) => scan.findings.some((found) => found.fingerprint === row.fingerprint || sameFindingIdentity(toExisting(row), found));
 const lower = (value: string | null | undefined) => value?.trim().toLowerCase() ?? "";
+
+/** Every line the finding was seen on, or none when Bankai did not keep them all. */
+function knownLines(row: StoredFinding): number[] {
+  const seen = (row.scanner_provenance ?? []).map((item) => item as { scanner?: string; locations?: Array<{ line?: number | null }>; locationCount?: number } | null).find((item) => item?.scanner === "semgrep" && item.locations);
+  if (!seen?.locations) return row.line_start ? [row.line_start] : [];
+  const lines = seen.locations.flatMap(({ line }) => line ? [line] : []);
+  return lines.length === (seen.locationCount ?? seen.locations.length) ? lines : [];
+}
 
 /** Another file where the same rule started to match after this finding was last seen: the problem may have moved there. */
 function movedTo(row: StoredFinding, found: NormalizedFinding[], known: StoredFinding[]): string | null {
@@ -94,6 +105,13 @@ export async function judgeAbsentFindings(input: {
     const scanner = scannerName(finding);
     const notChecked = whyNotChecked(scan, finding);
     if (notChecked) return no(notChecked);
+    const stored = row.scanner_provenance?.find((item): item is LastSeenCheck => (item as LastSeenCheck | null)?.kind === "last-seen-check");
+    if (row.commit_sha && !semgrepRuleExists({ findingType: row.finding_type, externalId: row.external_id })
+      && !(stored?.commitSha === row.commit_sha && stored.tools === toolsUsed(scan, scanner))) {
+      const lastSeenIn = row.commit_sha === commitSha ? scan : oldScans.has(row.commit_sha) || oldScans.size < MAX_OLD_COMMITS ? await scanAgain(row.commit_sha) : null;
+      const replacedBy = lastSeenIn ? newerSemgrepRules(lastSeenIn, { externalId: row.external_id, filePath: finding.filePath, lines: knownLines(row) }) : [];
+      if (replacedBy.length) return { gone: false, reason: `A newer rule now checks for the same problem: ${replacedBy.join(", ")}.`, replacedBy };
+    }
     if (reports(scan, row)) return no("The scan still reports it under another record.");
     const moved = movedTo(row, scan.findings, known);
     if (moved) return no(`The same problem now appears in ${moved}, so it may have moved there.`);
@@ -104,7 +122,6 @@ export async function judgeAbsentFindings(input: {
     const now = fileEvidence(scan, finding, false);
     if (now.comments === 0 && sameTools(earlierRuns.get(row.scan_id ?? "") ?? [], scan.scanners, scanner)) return { gone: true };
 
-    const stored = row.scanner_provenance?.find((item): item is LastSeenCheck => (item as LastSeenCheck | null)?.kind === "last-seen-check");
     if (stored && stored.commitSha === lastCommit && stored.tools === now.tools) {
       const reason = whyNotFixed(stored, now, scanner);
       if (reason) return no(reason, stored);
@@ -138,12 +155,35 @@ async function loadScannerRuns(supabase: SupabaseClient, rows: StoredFinding[]):
 }
 
 const UPDATES_AT_ONCE = 10;
+const IDS_AT_ONCE = 100;
 
-/** Says on each finding why it stays open. Its bucket does not change. */
+/** Null when it cannot be read; then nothing is marked. */
+async function findingsWithTickets(supabase: SupabaseClient, projectId: string, ids: string[]): Promise<Set<string> | null> {
+  const ticketed = new Set<string>();
+  for (let start = 0; start < ids.length; start += IDS_AT_ONCE) {
+    const { data, error } = await supabase.from("tickets").select("finding_id").eq("project_id", projectId).in("finding_id", ids.slice(start, start + IDS_AT_ONCE));
+    if (error) {
+      logger.error({ err: error, projectId }, "Could not check which findings have tickets");
+      return null;
+    }
+    for (const ticket of data ?? []) ticketed.add(ticket.finding_id as string);
+  }
+  return ticketed;
+}
+
+/**
+ * Says on each finding why it was not resolved. Its bucket does not change. One that a newer rule replaces is marked, which
+ * takes it off the open list, unless it has a ticket: a ticket never closes because the rules changed.
+ */
 export async function noteUnverifiedFindings(supabase: SupabaseClient, projectId: string, rows: StoredFinding[], verdicts: Map<string, AbsenceVerdict>): Promise<void> {
-  const updates = rows.flatMap((row) => {
+  const replaced = rows.filter((row) => { const verdict = verdicts.get(row.id); return verdict && !verdict.gone && verdict.replacedBy; }).map((row) => row.id);
+  const ticketed = await findingsWithTickets(supabase, projectId, replaced);
+  const updates = rows.flatMap((row): Array<{ id: string; change: Record<string, unknown> }> => {
     const verdict = verdicts.get(row.id);
     if (!verdict || verdict.gone) return [];
+    if (verdict.replacedBy && ticketed && !ticketed.has(row.id)) {
+      return [{ id: row.id, change: { source_status: REPLACED, rationale: `Replaced, not fixed. ${verdict.reason} Bankai no longer runs the rule that made this finding.` } }];
+    }
     const rationale = `Not reported by the latest scan, but Bankai couldn't verify that it is fixed. ${verdict.reason}`;
     if (rationale === row.rationale) return [];
     const kept = (row.scanner_provenance ?? []).filter((item) => (item as { kind?: string } | null)?.kind !== "last-seen-check");

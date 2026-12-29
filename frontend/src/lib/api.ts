@@ -520,6 +520,8 @@ export interface Finding {
   slaDueDate: string | null;
   bucket: Bucket;
   notDetectedInLatestScan: boolean;
+  /** A newer rule reports the same problem, so this finding is neither open nor fixed. */
+  replaced: boolean;
   confidence: number;
   firstSeen: string;
   dateFound: string | null;

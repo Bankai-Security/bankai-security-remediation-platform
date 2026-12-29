@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { normalizeScannerFindings } from "../core/normalize.js";
+import { RETIRED_RULE_CWE } from "./retired-semgrep-rules.js";
 import { SEMGREP_RULES, semgrepRuleExists, semgrepRules } from "./semgrep.js";
 
 const LICENCES: Record<string, RegExp | null> = {
@@ -43,4 +44,14 @@ describe("Bankai's copy of the Semgrep rules", () => {
     expect(read({})).toMatchObject({ title: "A long text.", severity: "Critical" });
     expect(read({}).fingerprint).toBe(read({ shortDescription: "Open redirect", "security-severity": "Medium" }).fingerprint);
   });
+});
+
+it("knows the weakness of every rule, and lists as retired only rules that are gone", () => {
+  for (const folder of Object.keys(LICENCES)) {
+    for (const file of readdirSync(join(SEMGREP_RULES, folder)).filter((name) => name.endsWith(".yml"))) {
+      expect(readFileSync(join(SEMGREP_RULES, folder, file), "utf8"), file).toMatch(/^\s*cwe:\s*["']?CWE-\d+/m);
+    }
+  }
+  expect(RETIRED_RULE_CWE.size).toBe(124);
+  for (const name of RETIRED_RULE_CWE.keys()) expect(semgrepRuleExists({ findingType: "semgrep", externalId: name }), name).toBe(false);
 });

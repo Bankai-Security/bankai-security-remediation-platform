@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import { HttpError } from "../lib/http-error.js";
 import { requireRole } from "../lib/roles.js";
+import { isReplaced } from "../modules/findings/replaced.js";
 import { computeSlaStatus, type SlaPolicyDays } from "../modules/findings/sla.js";
 import { createUserScopedSupabaseClient } from "../lib/supabase.js";
 import type { Bucket, Severity, TicketStatus } from "../modules/findings/finding-types.js";
@@ -38,6 +39,7 @@ interface FindingRow {
   line_start: number | null;
   line_end: number | null;
   commit_sha: string | null;
+  source_status: string | null;
   tickets: { id: string; key: string; status: TicketStatus }[] | { id: string; key: string; status: TicketStatus } | null;
 }
 
@@ -62,6 +64,7 @@ function toPublicFinding(row: FindingRow, policyDays: SlaPolicyDays) {
     sla: computeSlaStatus(row.severity, row.sla_due_date, policyDays),
     slaDueDate: row.sla_due_date,
     bucket: row.bucket,
+    replaced: isReplaced(row),
     notDetectedInLatestScan: false,
     confidence: row.confidence,
     firstSeen: row.first_seen_at,
@@ -85,7 +88,7 @@ function toPublicFinding(row: FindingRow, policyDays: SlaPolicyDays) {
 }
 
 const SELECT_FINDING =
-  "id, external_id, title, service, severity, cvss_score, cwe, component, file_path, finding_type, bucket, confidence, rationale, description, fix_available, source_url, date_found, sla_due_date, first_seen_at, created_at, last_seen_at, source, remediation_guidance, line_start, line_end, commit_sha, tickets ( id, key, status )";
+  "id, external_id, title, service, severity, cvss_score, cwe, component, file_path, finding_type, bucket, confidence, rationale, description, fix_available, source_url, date_found, sla_due_date, first_seen_at, created_at, last_seen_at, source, source_status, remediation_guidance, line_start, line_end, commit_sha, tickets ( id, key, status )";
 
 export async function listFindings(req: Request, res: Response): Promise<void> {
   const supabase = userScopedClient(req);
@@ -121,7 +124,7 @@ export async function listFindings(req: Request, res: Response): Promise<void> {
   const latestScanAt = latestScan?.created_at ? new Date(latestScan.created_at).getTime() : null;
   let findings = (data as unknown as FindingRow[]).map((row) => ({
     ...toPublicFinding(row, req.project!.slaPolicyDays),
-    notDetectedInLatestScan: latestScanAt !== null && new Date(row.last_seen_at).getTime() < latestScanAt,
+    notDetectedInLatestScan: !isReplaced(row) && latestScanAt !== null && new Date(row.last_seen_at).getTime() < latestScanAt,
   }));
 
   const { sla } = req.query;

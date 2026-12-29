@@ -4,6 +4,7 @@ import {
   planIngest,
   type NormalizedFinding,
 } from "../findings/csv-ingest.js";
+import { isReplaced } from "../findings/replaced.js";
 import { getBranchHeadSha, type GithubCredentials } from "../integrations/github/github.js";
 import { isScannerFinding, scanRepository, type RepositoryScan, type ScannerRun } from "../schrift/index.js";
 import { closeTicketsForResolvedFindings } from "../tickets/lifecycle.js";
@@ -116,7 +117,7 @@ export async function runFullRepoScan(input: RunRepoScanInput): Promise<RepoScan
   // proof. closeTicketsForResolvedFindings leaves an open remediation PR alone. Findings from a CSV or Jira import are not
   // this scan's to judge.
   const notDetected = new Set(plan.notDetectedFingerprints);
-  const absent = stored.filter((row) => notDetected.has(row.fingerprint) && row.source === "github_ai" && isScannerFinding({ findingType: row.finding_type }));
+  const absent = stored.filter((row) => notDetected.has(row.fingerprint) && row.source === "github_ai" && !isReplaced(row) && isScannerFinding({ findingType: row.finding_type }));
   const verdicts = await judgeAbsentFindings({ supabase, creds: github.creds, scan, commitSha, absent, known: stored });
   await noteUnverifiedFindings(supabase, projectId, absent, verdicts);
   let gone = absent.filter((row) => verdicts.get(row.id)?.gone);
