@@ -82,6 +82,11 @@ it('does not call an app safe when nothing was found, and says what was not reac
   expect(screen.getByText(/4 of 5 known routes answered. 1 asked for a login/)).toBeTruthy();
 });
 
+it('says when routes returned only server errors', async () => {
+  await show({ lastResult: done(tested({ routes: { known: 5, answered: 3, behindLogin: 0, failing: 2 } })) });
+  expect(screen.getByText(/3 of 5 known routes answered. 2 returned only server errors, so they were probably not really tested/)).toBeTruthy();
+});
+
 it('shows a problem with its place in the code, and the app\'s own text only as text', async () => {
   const { container } = await show({ scannedCommit: 'b'.repeat(40), lastResult: done(tested({ problems: [problem] })) });
   expect(screen.getByText('SQL Injection')).toBeTruthy();

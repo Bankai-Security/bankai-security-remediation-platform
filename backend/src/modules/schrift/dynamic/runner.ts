@@ -247,7 +247,7 @@ const MAX_REPORT_BYTES = 32 * 1024 * 1024;
 /** Lets ZAP attack the running app. A test that does not finish says so, and keeps what it found until then. */
 async function testApp(machine: Machine, app: AppToRun, limit: number): Promise<TestRun> {
   const requests = requestsFor(app.routes);
-  const result = (status: TestRun["status"], reason: string | null, more: Partial<TestRun> = {}): TestRun => ({ tool: "zap", version: ZAP_VERSION, status, reason, routes: { known: app.routes.length, answered: 0, behindLogin: 0 }, problems: [], ...more });
+  const result = (status: TestRun["status"], reason: string | null, more: Partial<TestRun> = {}): TestRun => ({ tool: "zap", version: ZAP_VERSION, status, reason, routes: { known: app.routes.length, answered: 0, behindLogin: 0, failing: 0 }, problems: [], ...more });
   // ZAP needs a while to start and to write its report.
   const scanMinutes = Math.floor((limit - 120) / 60);
   if (scanMinutes < 1) return result("failed", OUT_OF_TIME);
@@ -260,11 +260,13 @@ async function testApp(machine: Machine, app: AppToRun, limit: number): Promise<
   const visit = await machine.run(`docker run --rm ${HELPERS} -v /job/app/zap:/zap:ro --network bankai-app ${HELPER} node /bankai/visit.js /zap/requests.json app ${app.port} 60`, 100);
   const statuses = json(visit.output);
   const statusOf = (route: number) => requests.flatMap((request, index) => (request.route === route && Array.isArray(statuses) && typeof statuses[index] === "number" ? [statuses[index] as number] : []));
-  const seen = app.routes.map((_route, index) => statusOf(index));
+  // 404 and 405 mean that the route is not at this address.
+  const seen = app.routes.map((_route, index) => statusOf(index).filter((code) => code !== 404 && code !== 405));
   const routes = {
     known: app.routes.length,
-    answered: seen.filter((codes) => codes.some((code) => code !== 404 && code !== 405)).length,
+    answered: seen.filter((codes) => codes.some((code) => code < 500)).length,
     behindLogin: seen.filter((codes) => codes.length > 0 && codes.every((code) => code === 401 || code === 403)).length,
+    failing: seen.filter((codes) => codes.length > 0 && codes.every((code) => code >= 500)).length,
   };
 
   await machine.run(`timeout -s KILL ${limit} docker run --name bankai-zap ${SCANNER} --network bankai-app -v /job/app/zap:/zap/wrk ${ZAP_IMAGE} zap.sh -Xmx1400m -silent -cmd -autorun /zap/wrk/plan.yaml >/job/app/zap.log 2>&1; docker rm -f bankai-zap >/dev/null 2>&1`, limit + 60);
@@ -275,10 +277,15 @@ async function testApp(machine: Machine, app: AppToRun, limit: number): Promise<
     return result("failed", error instanceof Error ? error.message : "ZAP's report could not be read.", { routes });
   }
   const alive = (await machine.run("docker inspect -f '{{.State.Running}}' bankai-start", 20)).output.trim() === "true";
-  const reason = !alive ? "The app stopped during the test."
-    : !scanEnded(log, scanMinutes) ? "ZAP ran out of time before it had tried everything."
-    : report.cut ? "ZAP reported more problems than Bankai keeps."
-    : null;
+  const names = app.notAllowed.join(" and ");
+  const reasons = [
+    !alive ? "The app stopped during the test."
+      : !scanEnded(log, scanMinutes) ? "ZAP ran out of time before it had tried everything."
+      : report.cut ? "ZAP reported more problems than Bankai keeps." : null,
+    names && `The code uses ${names}, but the approval does not allow ${app.notAllowed.length > 1 ? "them" : "it"}. What needs ${app.notAllowed.length > 1 ? "them" : "it"} was not really tested.`,
+    routes.known > 0 && routes.answered === 0 && "None of the known routes answered properly.",
+  ].filter(Boolean);
+  const reason = reasons.join(" ") || null;
   return result(reason ? "partial" : "complete", reason, { routes, problems: report.problems });
 }
 

@@ -121,6 +121,7 @@ function AppResult({ app }: { app: LiveAppRun }) {
         <p className="live-test-reach">
           {test.routes.known === 0 ? 'No routes were known from the code, so ZAP followed links only.' : `${test.routes.answered} of ${test.routes.known} known routes answered.`}
           {test.routes.behindLogin > 0 && ` ${test.routes.behindLogin} asked for a login, so what is behind it was not tested.`}
+          {(test.routes.failing ?? 0) > 0 && ` ${test.routes.failing} returned only server errors, so ${test.routes.failing === 1 ? 'it was' : 'they were'} probably not really tested.`}
         </p>
       )}
       {test && test.status !== 'failed' && (test.problems.length === 0
