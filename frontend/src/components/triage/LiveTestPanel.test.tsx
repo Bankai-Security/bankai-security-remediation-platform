@@ -82,6 +82,15 @@ it('does not call an app safe when nothing was found, and says what was not reac
   expect(screen.getByText(/4 of 5 known routes answered. 1 asked for a login/)).toBeTruthy();
 });
 
+it('shows what unexpected values did, and is only as good as the weaker test', async () => {
+  const api = { version: '4', status: 'partial' as const, reason: 'The app stopped during the test.', routes: { known: 5, tested: 3 }, problems: [{ ...problem, fingerprint: 'g', title: 'Server error on an unexpected value', attack: 'POST /orders' }] };
+  await show({ lastResult: done({ ...tested({ problems: [problem] }), api }) });
+  expect(screen.getByText('Partly tested')).toBeTruthy();
+  expect(screen.getByText(/tried 3 of 5 known routes. 1 gave a server error/)).toBeTruthy();
+  expect(screen.getByText('Server error on an unexpected value')).toBeTruthy();
+  expect(onProblems).toHaveBeenLastCalledWith(2);
+});
+
 it('says what a login opened, and offers one when it is missing', async () => {
   await show({ lastResult: done(tested()) });
   expect(screen.getByText(/You can add a test account/)).toBeTruthy();

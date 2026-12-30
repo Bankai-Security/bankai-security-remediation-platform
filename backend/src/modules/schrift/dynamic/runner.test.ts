@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LIMITS, runApps } from "./runner.js";
 import { connectionSettings } from "./services.js";
 import type { AppToRun } from "./types.js";
+import { SCHEMATHESIS_IMAGE } from "./schemathesis.js";
 import { ZAP_IMAGE } from "./zap.js";
 
 const app = (extra: Partial<AppToRun> = {}): AppToRun => ({ root: ".", ecosystem: "node", version: "22", install: "npm ci", build: null, start: "npm start", port: 3000, services: [], notAllowed: [], settings: [], reads: [], routes: [], login: null, ...extra });
@@ -10,6 +11,8 @@ const CLOSED = JSON.stringify({ networks: 1, reached: [] });
 let commands: string[];
 let files: Record<string, string>;
 let report: string;
+let summary: string;
+let unexpected: string;
 let answers: Array<[RegExp, { code?: number; output?: string }]>;
 const machine = {
   run: vi.fn(async (command: string) => {
@@ -22,10 +25,10 @@ const machine = {
     return { code: 0, output: "" };
   }),
   write: async (path: string, text: string) => { files[path] = text; },
-  read: async () => report,
+  read: async (path: string) => (path.endsWith("summary.json") ? summary : path.endsWith("problems.json") ? unexpected : report),
   upload: async (path: string, file: string) => { files[path] = file; },
 };
-beforeEach(() => { report = "{}"; commands = []; files = {}; answers = []; });
+beforeEach(() => { report = "{}"; unexpected = '{"vulnerabilities":[]}'; summary = JSON.stringify({ stop_reason: "completed", operations: { selected: 1, tested: 1 }, errors: [] }); commands = []; files = {}; answers = []; });
 const run = (...apps: AppToRun[]) => runApps(machine, { archive: "code.tar.gz", commitSha: "a".repeat(40), apps, test: false });
 const test = async (extra: Partial<AppToRun> = {}, limits = LIMITS) => (await runApps(machine, { archive: "code.tar.gz", commitSha: "a".repeat(40), apps: [app(extra)], test: true }, limits)).apps[0]!;
 const ran = (text: string) => commands.findIndex((command) => command.includes(text));
@@ -186,6 +189,37 @@ describe("testing an app with ZAP", () => {
       answers = [finished, alive, signedIn];
       visits("[200,200,401,302]", "[200,200,200]", "[401]");
       expect((await test({ routes, login: setup })).test).toMatchObject({ status: "partial", reason: expect.stringContaining("login ended") });
+    });
+  });
+
+  describe("with unexpected values", () => {
+    const visit: [RegExp, { output: string }] = [/visit\.js/, { output: "[200,200,500,401,200]" }];
+    const routes = [route("/works"), route("/broken"), route("/admin"), route("/logout")];
+
+    it("sends them only to routes that work, after ZAP and on the closed network", async () => {
+      answers = [finished, alive, visit];
+      unexpected = JSON.stringify({ vulnerabilities: [{ location: { method: "GET", path: "/works" }, evidence: { request: { url: "http://app:3000/works" }, response: { status_code: 500, body: "x" } } }] });
+      expect((await test({ routes })).api).toMatchObject({ status: "complete", reason: null, routes: { known: 4, tested: 1 }, problems: [{ path: "/works" }] });
+      expect(Object.keys(JSON.parse(files["/job/app/api/openapi.json"]!).paths)).toEqual(["/works"]);
+      const command = commands.find((item) => item.includes("--name bankai-api"))!;
+      expect(command).toContain("--network bankai-app");
+      expect(command).toContain("@sha256:");
+      expect(command).toContain("docker kill -s INT bankai-api");
+      expect(ran("--name bankai-api")).toBeGreaterThan(ran("--name bankai-zap"));
+      expect(ran("--name bankai-api")).toBeLessThan(ran("docker rm -fv"));
+    });
+
+    it.each<[string, () => void, Partial<AppToRun>, string, string]>([
+      ["no route is known", () => {}, { routes: [] }, "failed", "No routes were known"],
+      ["no route works", () => { answers.unshift([/visit\.js/, { output: "[200,500]" }]); }, { routes: [route("/broken")] }, "failed", "No known route worked"],
+      ["it cannot be downloaded", () => { answers.unshift([new RegExp(`inspect '${SCHEMATHESIS_IMAGE}`), { code: 1 }]); }, {}, "failed", "could not download"],
+      ["it leaves no report", () => { answers.unshift([/problems\.json &&/, { code: 1 }]); }, {}, "failed", "without a report"],
+      ["the app had stopped", () => { answers.unshift([alive[0], { output: "false" }]); }, {}, "failed", "already stopped"],
+      ["it was cut off", () => { summary = summary.replace("completed", "interrupted"); }, {}, "partial", "ran out of time"],
+    ])("never calls it complete when %s", async (_name, arrange, extra, status, reason) => {
+      answers = [finished, alive, visit];
+      arrange();
+      expect((await test({ routes, ...extra })).api).toMatchObject({ status, reason: expect.stringContaining(reason) });
     });
   });
 

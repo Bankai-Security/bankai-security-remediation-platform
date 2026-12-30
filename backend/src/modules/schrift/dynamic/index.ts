@@ -1,4 +1,4 @@
-// Runs the approved apps of one commit on a machine of their own, and tests them with ZAP.
+// Runs the approved apps of one commit on a machine of their own, and tests them with ZAP and Schemathesis.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +16,7 @@ export async function runCommit(creds: GithubCredentials, commitSha: string, app
     // The token stays here. The machine gets the archive.
     await fetchArchive(creds, commitSha, archive);
     const run = await withMachine((machine) => runApps(machine, { archive, commitSha, apps, test: true }));
-    logger.info({ repo: creds.repo, commitSha, seconds: run.seconds, apps: run.apps.map(({ root, outcome, step, test }) => ({ root, outcome, step, test: test?.status, problems: test?.problems.length })) }, "Live run finished");
+    logger.info({ repo: creds.repo, commitSha, seconds: run.seconds, apps: run.apps.map(({ root, outcome, step, test, api }) => ({ root, outcome, step, test: test?.status, api: api?.status, problems: (test?.problems.length ?? 0) + (api?.problems.length ?? 0) })) }, "Live run finished");
     return run;
   } finally { await rm(base, { recursive: true, force: true }); }
 }
