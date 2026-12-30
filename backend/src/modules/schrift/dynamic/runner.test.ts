@@ -288,7 +288,7 @@ describe("testing an app with ZAP", () => {
       expect(result.test!.routes.known).toBe(2);
       expect(files["/job/app/zap/plan.yaml"]).toContain("http://app:3000/hidden?q=1");
       expect(files["/job/app/zap/plan.yaml"]).toContain("http://app:3000/known?more=1");
-      expect(JSON.parse(files["/job/app/browser/setup.json"]!)).toEqual({ origin: "http://app:3000", paths: ["/", "/known"], session: {}, seconds: 90 });
+      expect(JSON.parse(files["/job/app/browser/setup.json"]!)).toEqual({ origin: "http://bankai-start:3000", paths: ["/", "/known"], session: {}, seconds: 90 });
       const command = commands.find((item) => item.includes("--name bankai-browser"))!;
       expect(command).toMatch(/--cap-drop ALL.*--network bankai-app.*@sha256:/);
       expect(ran("--name bankai-browser")).toBeLessThan(ran("--name bankai-zap"));

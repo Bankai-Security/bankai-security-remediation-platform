@@ -360,7 +360,8 @@ async function browse(machine: Machine, app: AppToRun, limit: number): Promise<{
   const first = app.login ? await signIn(machine, app, app.login) : null;
   const session = first && "session" in first ? first.session : {};
   const paths = requestsFor(app.routes).filter((request) => request.method === "GET" && !LOGOUT.test(request.path)).map((request) => request.path);
-  await machine.write("/job/app/browser/setup.json", JSON.stringify({ origin: `http://app:${app.port}`, paths, session, seconds: limit - 30 }));
+  // The container's name, because browsers open the name "app" only over HTTPS: the ending .app is on their list for that.
+  await machine.write("/job/app/browser/setup.json", JSON.stringify({ origin: `http://bankai-start:${app.port}`, paths, session, seconds: limit - 30 }));
   await must(machine, "chown -R 1000:1000 /job/app/browser", 20, "The browser's folder could not be made.");
   await machine.run(`timeout -s KILL ${limit} docker run --rm --name bankai-browser ${BROWSER} --network bankai-app -v /job/bankai:/bankai:ro -v /job/app/browser:/work --entrypoint node ${BROWSER_IMAGE} /bankai/browse.js /work/setup.json >/job/app/browser.log 2>&1; docker rm -f bankai-browser >/dev/null 2>&1`, limit + 60);
   let seen: BrowserResult;
