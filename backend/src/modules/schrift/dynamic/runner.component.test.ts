@@ -1,7 +1,7 @@
 // The runner with real Docker, on a computer that is thrown away afterwards: it needs root, changes the firewall and runs
 // hostile code. Only the "app-runner" job on GitHub starts it. All apps here are made up.
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -21,6 +21,7 @@ const root = (command: string, seconds: number, input?: string) => new Promise<{
 const machine: Machine = {
   run: (command, seconds) => root(command, seconds),
   write: async (path, text) => { expect((await root(`cat > ${path}`, 20, text)).code).toBe(0); },
+  read: async (path) => { expect((await root(`cp ${path} ${folder}/read && chmod a+r ${folder}/read`, 20)).code).toBe(0); return await readFile(join(folder, "read"), "utf8"); },
   upload: async (path, file) => { expect((await root(`cp ${file} ${path}`, 20)).code).toBe(0); },
 };
 
@@ -37,6 +38,24 @@ app.get("/", async (request, response) => {
 app.listen(process.env.PORT, "0.0.0.0");`,
   "reports/requirements.txt": "Flask==3.0.3\n",
   "reports/app.py": "import sqlite3\nfrom flask import Flask\napp = Flask(__name__)\n@app.get('/')\ndef home():\n    db = sqlite3.connect('local.db')\n    db.execute('create table if not exists t (a)')\n    db.commit()\n    return 'ok'\n",
+  // Weak on purpose. "/safe" does the same as "/hello", but correctly.
+  "weak/server.js": `
+const http = require("http"), fs = require("fs"), { execSync } = require("child_process");
+const escape = (text) => text.replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
+http.createServer((request, response) => {
+  const url = new URL(request.url, "http://x"), name = url.searchParams.get("name") || "";
+  const page = (text) => { response.setHeader("Content-Type", "text/html"); response.end("<html><body>" + text + "</body></html>"); };
+  if (url.pathname === "/hello") return page("Hello " + name);
+  if (url.pathname === "/safe") return page("Hello " + escape(name));
+  if (url.pathname === "/admin") { response.statusCode = 401; return response.end(); }
+  if (url.pathname === "/ping" && request.method === "POST") {
+    let body = ""; request.on("data", (part) => { body += part; });
+    request.on("end", () => { try { page(execSync("echo " + (new URLSearchParams(body).get("host") || ""), { timeout: 20000 }).toString()); } catch { response.statusCode = 500; response.end(); } });
+    return;
+  }
+  if (url.pathname === "/") return page("Home");
+  response.statusCode = 404; response.end();
+}).listen(3000);`,
   "bad/package.json": JSON.stringify({ name: "bad", private: true, scripts: { postinstall: "node escape.js" } }),
   "bad/escape.js": ESCAPE.replace("process.exit(0)", `const fs = require("fs"), child = require("child_process");
   const tries = ["touch /outside", "mount -t tmpfs none /mnt", "ls /job", "ls /var/run/docker.sock", "cat /etc/shadow"];
@@ -47,10 +66,10 @@ app.listen(process.env.PORT, "0.0.0.0");`,
   "bad/local.js": "require('http').createServer((q, r) => r.end('x')).listen(3000, '127.0.0.1');",
 };
 
-const app = (extra: Partial<AppToRun>): AppToRun => ({ root: "bad", ecosystem: "node", version: "22", install: null, build: null, start: "node escape.js serve", port: 3000, services: [], settings: [], reads: [], ...extra });
+const app = (extra: Partial<AppToRun>): AppToRun => ({ root: "bad", ecosystem: "node", version: "22", install: null, build: null, start: "node escape.js serve", port: 3000, services: [], settings: [], reads: [], routes: [], ...extra });
 let folder: string;
 let archive: string;
-const run = (apps: AppToRun[], limits: Partial<Limits> = {}): Promise<LiveRun> => runApps(machine, { archive, commitSha: "a".repeat(40), apps }, { ...LIMITS, ...limits });
+const run = (apps: AppToRun[], limits: Partial<Limits> = {}, test = false): Promise<LiveRun> => runApps(machine, { archive, commitSha: "a".repeat(40), apps, test }, { ...LIMITS, ...limits });
 const clean = async () => { await root("docker ps -aq --filter label=bankai | xargs -r docker rm -fv; docker network rm bankai-out; nft delete table inet bankai; rm -rf /job", 60); };
 
 beforeAll(async () => {
@@ -105,5 +124,22 @@ describe("the runner with real Docker", () => {
       ["could_not_test", "start", "The app listens on port 3000 only for itself. It has to listen on 0.0.0.0."],
       ["could_not_test", "start", "The app stopped by itself (exit 1)."],
     ]);
+  });
+
+  it("finds the planted weaknesses with ZAP, the same ones twice, and nothing where the code is right", async () => {
+    await clean();
+    const route = (method: string, path: string, line: number, name?: string, place: "query" | "body" = "query") => ({ method, path, file: "weak/server.js", line, inputs: name ? [{ name, in: place }] : [] });
+    const weak = app({ root: "weak", start: "node server.js", routes: [route("GET", "/hello", 7, "name"), route("GET", "/safe", 8, "name"), route("GET", "/admin", 9), route("POST", "/ping", 10, "host", "body"), route("GET", "/gone", 11)] });
+    const { apps } = await run([weak, weak], {}, true);
+    const all = JSON.stringify(apps, null, 1).slice(0, 12_000);
+    for (const { test } of apps) {
+      expect(test, all).toMatchObject({ status: "complete", reason: null, routes: { known: 5, answered: 4, behindLogin: 1 } });
+      expect(test!.problems, all).toContainEqual(expect.objectContaining({ rule: "40012", severity: "High", method: "GET", path: "/hello", input: "name", file: "weak/server.js", line: 7 }));
+      expect(test!.problems, all).toContainEqual(expect.objectContaining({ rule: "90020", severity: "High", method: "POST", path: "/ping", input: "host", line: 10 }));
+      expect(test!.problems.filter((problem) => problem.path === "/safe" && problem.severity === "High"), all).toEqual([]);
+    }
+    const serious = apps.map(({ test }) => test!.problems.filter((problem) => problem.severity === "High").map((problem) => problem.fingerprint).sort());
+    expect(serious[0], all).toEqual(serious[1]);
+    console.log("ZAP found", apps[0]!.test!.problems.map(({ title, severity, path }) => `${severity} ${title} ${path}`), "in", apps.map((item) => item.seconds), "seconds");
   });
 });

@@ -67,6 +67,13 @@ export async function currentProfile(supabase: SupabaseClient, projectId: string
   return { repository, scannedCommit, current: data?.[0] ? stored(data[0] as Row) : null };
 }
 
+/** One profile of this project, with its approval. */
+export async function profileById(supabase: SupabaseClient, projectId: string, id: string): Promise<StoredProfile | null> {
+  const { data, error } = await supabase.from("repository_profiles").select(COLUMNS).eq("project_id", projectId).eq("id", id).limit(1);
+  if (error) throw new Error("Could not load the repository profile.");
+  return data?.[0] ? stored(data[0] as Row) : null;
+}
+
 /** What was approved last for an earlier commit, or for an earlier profile of this one. Only a starting point for the form: it approves nothing. */
 export async function earlierApproval(supabase: SupabaseClient, projectId: string, repository: string, currentId: string): Promise<ApprovedApp[]> {
   const { data } = await supabase.from("repository_profiles").select(COLUMNS).eq("project_id", projectId).eq("repository", repository).neq("id", currentId)

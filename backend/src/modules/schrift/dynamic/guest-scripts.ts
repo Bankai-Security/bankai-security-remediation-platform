@@ -34,6 +34,25 @@ const lookup = new Promise((done) => { dns.resolve4("example.com", (error) => do
 Promise.all([...targets.map(connect), lookup]).then((all) => { console.log(JSON.stringify({ networks: own.length, reached: all.filter(Boolean) })); process.exit(0); });
 `;
 
+/** Sends each request once and prints the status codes, null where none came. Usage: visit.js FILE HOST PORT SECONDS */
+export const VISIT = `
+const http = require("http"), requests = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+const [host, port, seconds] = process.argv.slice(3), statuses = requests.map(() => null);
+const finish = () => { console.log(JSON.stringify(statuses)); process.exit(0); };
+setTimeout(finish, Number(seconds) * 1000);
+let next = 0;
+const worker = async () => {
+  while (next < requests.length) {
+    const index = next++, { method, path, headers, body } = requests[index];
+    statuses[index] = await new Promise((done) => {
+      const request = http.request({ host, port: Number(port), method, path, headers: { ...headers, ...(body ? { "Content-Length": Buffer.byteLength(body) } : {}) }, timeout: 5000 }, (response) => { response.resume(); done(response.statusCode); });
+      request.on("error", () => done(null)); request.on("timeout", () => request.destroy()); request.end(body);
+    });
+  }
+};
+Promise.all([worker(), worker(), worker()]).then(finish);
+`;
+
 /** Waits until a port answers. Usage: probe.js http|tcp HOST PORT SECONDS */
 export const PROBE = `
 const http = require("http"), net = require("net");
