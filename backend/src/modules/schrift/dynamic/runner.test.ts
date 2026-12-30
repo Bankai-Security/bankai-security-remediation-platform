@@ -25,10 +25,10 @@ const machine = {
     return { code: 0, output: "" };
   }),
   write: async (path: string, text: string) => { files[path] = text; },
-  read: async (path: string) => (path.endsWith("summary.json") ? summary : path.endsWith("problems.json") ? unexpected : report),
+  read: async (path: string) => (path.endsWith("summary.json") ? summary : path.endsWith("failures.json") ? unexpected : report),
   upload: async (path: string, file: string) => { files[path] = file; },
 };
-beforeEach(() => { report = "{}"; unexpected = '{"vulnerabilities":[]}'; summary = JSON.stringify({ stop_reason: "completed", operations: { selected: 1, tested: 1 }, errors: [] }); commands = []; files = {}; answers = []; });
+beforeEach(() => { report = "{}"; unexpected = '{"cut":false,"failures":[]}'; summary = JSON.stringify({ stop_reason: "completed", operations: { selected: 1, tested: 1 }, errors: [] }); commands = []; files = {}; answers = []; });
 const run = (...apps: AppToRun[]) => runApps(machine, { archive: "code.tar.gz", commitSha: "a".repeat(40), apps, test: false });
 const test = async (extra: Partial<AppToRun> = {}, limits = LIMITS) => (await runApps(machine, { archive: "code.tar.gz", commitSha: "a".repeat(40), apps: [app(extra)], test: true }, limits)).apps[0]!;
 const ran = (text: string) => commands.findIndex((command) => command.includes(text));
@@ -182,6 +182,17 @@ describe("testing an app with ZAP", () => {
       expect(result!.problems).toMatchObject([{ evidence: "id [session]" }]);
     });
 
+    it("counts a route that fell over without a login, but not one that works by chance", async () => {
+      const failing = [route("/open"), route("/me"), route("/shaky")];
+      answers = [finished, alive, signedIn];
+      // Without a login, with one, once more without one, and at the end with one.
+      visits("[200,200,500,500]", "[200,200,200,200]", "[500,200]", "[200]");
+      expect((await test({ routes: failing, login: setup })).test).toMatchObject({ status: "complete", login: { ok: true, opened: 1 }, routes: { answered: 3, failing: 0 } });
+      answers = [finished, alive, signedIn];
+      visits("[200,200,500,500]", "[200,200,200,200]", "[500,200]", "[500]");
+      expect((await test({ routes: failing, login: setup })).test).toMatchObject({ status: "partial", reason: expect.stringContaining("login ended") });
+    });
+
     it("is not complete when the login failed or ended", async () => {
       answers = [finished, alive, [/login\.js/, { output: JSON.stringify({ ok: false, why: "refused", signup: 400, login: 401 }) }]];
       visits("[200,200,401,302]");
@@ -198,7 +209,7 @@ describe("testing an app with ZAP", () => {
 
     it("sends them only to routes that work, after ZAP and on the closed network", async () => {
       answers = [finished, alive, visit];
-      unexpected = JSON.stringify({ vulnerabilities: [{ location: { method: "GET", path: "/works" }, evidence: { request: { url: "http://app:3000/works" }, response: { status_code: 500, body: "x" } } }] });
+      unexpected = JSON.stringify({ cut: false, failures: [{ method: "GET", path: "/works", url: "http://app:3000/works", contentType: null, body: "", status: 500, answer: "x" }] });
       expect((await test({ routes })).api).toMatchObject({ status: "complete", reason: null, routes: { known: 4, tested: 1 }, problems: [{ path: "/works" }] });
       expect(Object.keys(JSON.parse(files["/job/app/api/openapi.json"]!).paths)).toEqual(["/works"]);
       const command = commands.find((item) => item.includes("--name bankai-api"))!;
@@ -209,11 +220,25 @@ describe("testing an app with ZAP", () => {
       expect(ran("--name bankai-api")).toBeLessThan(ran("docker rm -fv"));
     });
 
+    it.each([
+      ["any address", "the same body fails where no route is", "[404,500]"],
+      ["/works", "only the route fails", "[404,404]"],
+      ["/works", "every body fails where no route is, which proves nothing", "[500,500]"],
+      ["/works", "the second look got no answer", ""],
+    ])("blames %s when %s", async (path, _why, second) => {
+      let visits = 0;
+      answers = [finished, alive, [/visit\.js/, { get output() { return visits++ ? second : "[200,200]"; } }]];
+      unexpected = JSON.stringify({ cut: false, failures: [{ method: "POST", path: "/works", url: "http://app:3000/works", contentType: "application/json", body: "#", status: 500, answer: "x" }] });
+      expect((await test({ routes: [{ ...route("/works"), method: "POST" }] })).api).toMatchObject({ status: "complete", problems: [{ path }] });
+      expect(JSON.parse(files["/job/app/zap/requests.json"]!)).toMatchObject([{ method: "POST", body: "{}" }, { method: "POST", body: "#" }]);
+    });
+
     it.each<[string, () => void, Partial<AppToRun>, string, string]>([
       ["no route is known", () => {}, { routes: [] }, "failed", "No routes were known"],
       ["no route works", () => { answers.unshift([/visit\.js/, { output: "[200,500]" }]); }, { routes: [route("/broken")] }, "failed", "No known route worked"],
       ["it cannot be downloaded", () => { answers.unshift([new RegExp(`inspect '${SCHEMATHESIS_IMAGE}`), { code: 1 }]); }, {}, "failed", "could not download"],
-      ["it leaves no report", () => { answers.unshift([/problems\.json &&/, { code: 1 }]); }, {}, "failed", "without a report"],
+      ["it leaves no report", () => { answers.unshift([/record\.ndjson &&/, { code: 1 }]); }, {}, "failed", "without a report"],
+      ["its record cannot be read", () => { answers.unshift([/failures\.js /, { code: 137 }]); }, {}, "failed", "could not be read"],
       ["the app had stopped", () => { answers.unshift([alive[0], { output: "false" }]); }, {}, "failed", "already stopped"],
       ["it was cut off", () => { summary = summary.replace("completed", "interrupted"); }, {}, "partial", "ran out of time"],
     ])("never calls it complete when %s", async (_name, arrange, extra, status, reason) => {

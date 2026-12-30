@@ -70,7 +70,8 @@ export interface TestRun {
    *  (also after logging in, when there is one), and those that
    *  gave nothing but server errors. The last kind does not count as answered. */
   routes: { known: number; answered: number; behindLogin: number; failing: number };
-  /** Null when no login was set up. `opened`: routes that asked for a login, and answered once Bankai had logged in. */
+  /** Null when no login was set up. `opened`: routes that asked for a login or gave a
+   *  server error without one, and answered once Bankai had logged in. */
   login: { ok: boolean; opened: number } | null;
   problems: Problem[];
 }

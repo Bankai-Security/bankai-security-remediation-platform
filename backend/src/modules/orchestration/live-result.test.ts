@@ -74,7 +74,7 @@ describe("what changed since the test before", () => {
     await earlier(["zap:1"], {}, approved(["MySQL"]));
     expect((await link()).apps[0]!.since).toMatchObject({ test: { comparable: false, reason: expect.stringContaining("databases") } });
     tables.live_tests!.at(-1)!.result = run();
-    expect((await link()).apps[0]!.since).toMatchObject({ test: { comparable: false } });
+    expect((await link()).apps[0]!.since).toMatchObject({ test: { comparable: false, reason: "At least one of the two tests did not record the allowed databases and the login." } });
   });
 
   it("does not use the test of another project or repository", async () => {

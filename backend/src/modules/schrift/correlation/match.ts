@@ -1,6 +1,7 @@
 // Says which findings from the code may be the cause of a problem seen in the running app. It follows fixed rules, changes
 // neither side, and joins nothing: a link points at a finding and says how sure it is. A problem without a link says why.
 import { posix } from "node:path";
+import { ANY_ADDRESS } from "../dynamic/schemathesis.js";
 import type { Problem } from "../dynamic/types.js";
 import type { ProfiledApp } from "../profiling/types.js";
 
@@ -93,7 +94,7 @@ export function matchProblems(input: { commitSha: string; app: { root: string; e
         .map(({ finding }) => link(finding, finding.places[0]!, "Medium", "The same package, which may be another version."));
       return links.length ? { links, reason: null } : none("No finding is about this library.");
     }
-    if (!problem.attack) return none("This is about how the whole app answers, not about one place in the code.");
+    if (!problem.attack || problem.path === ANY_ADDRESS) return none("This is about how the whole app answers, not about one place in the code.");
     if (!problem.file || !problem.line) return none("Bankai does not know which code answers this address.");
 
     const range = rangeOf(app, problem.file, problem.line);

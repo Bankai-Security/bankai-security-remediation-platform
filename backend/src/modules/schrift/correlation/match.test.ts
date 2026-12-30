@@ -60,6 +60,11 @@ describe("matching a problem of the running app with findings in the code", () =
     expect(match(problem(about), [finding("a", "command-injection", "routes.js", 11, found)])).toEqual({ links: [], reason: expect.stringContaining(reason) });
   });
 
+  it("does not look for one place when a server error happens at any address", () => {
+    const anywhere = problem({ fingerprint: "schemathesis:1", path: "any address", file: null, line: null });
+    expect(match(anywhere, [finding("a", "command-injection", "routes.js", 11)])).toEqual({ links: [], reason: expect.stringContaining("whole app") });
+  });
+
   it("matches a library in a page with the finding for that package", () => {
     const library = problem({ rule: "10003", title: "Vulnerable JS Library", attack: null, description: "The identified library jquery, version 1.12.4 is vulnerable." });
     expect(ids(library, [finding("lodash", "GHSA-1", "package-lock.json", null, { component: "lodash" }), finding("jquery", "GHSA-2", "package-lock.json", null, { component: "jquery" })])).toEqual([["jquery", "Medium"]]);
@@ -79,6 +84,7 @@ describe("comparing two tests", () => {
   });
 
   it("refuses to compare tests of different things", () => {
-    expect(compare(seen([]), seen([], { scope: { tool: "2", login: "no", extra: "x" } }))).toEqual({ comparable: false, reason: "The two tests differ in extra, tool." });
+    expect(compare(seen([]), seen([], { scope: { tool: "2", login: "no", extra: "x" } }))).toEqual({ comparable: false, reason: "The two tests differ in tool. At least one of the two tests did not record extra." });
+    expect(compare(seen([], { scope: { tool: "1", login: null } }), seen([]))).toEqual({ comparable: false, reason: "At least one of the two tests did not record login." });
   });
 });
