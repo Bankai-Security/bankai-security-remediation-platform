@@ -164,3 +164,16 @@ it("says what the app's own description added, and what it could not find or rea
   const line = screen.getByText(/The app describes its routes/);
   expect(line.textContent).toBe('The app describes its routes in docs/openapi.yaml. It added 2 routes that the code did not show. 1 route in it could not be found in the running app, and was not tested. Bankai could not read swagger.json.');
 });
+
+it('shows what a browser saw, and is only as good as the weakest test', async () => {
+  const browser = { version: 'x', status: 'partial' as const, reason: '1 address did not open.', pages: 3, added: 1, problems: [{ ...problem, title: 'In the page' }] };
+  const { unmount } = await show({ lastResult: done({ ...tested(), browser }) });
+  expect(screen.getByText('Partly tested')).toBeTruthy();
+  expect(screen.getByText('1 address did not open.')).toBeTruthy();
+  expect(screen.getByText(/Bankai opened 3 pages/).textContent).toContain('1 ran as code. It clicked nothing. The pages use 1 route that Bankai did not know.');
+  expect(screen.getByText('In the page')).toBeTruthy();
+  expect(liveProblems(done({ ...tested(), browser }))).toHaveLength(1);
+  unmount();
+  await show({ lastResult: done({ ...tested(), browser: { ...browser, status: 'complete', reason: null, pages: 0, added: 0, problems: [] } }) });
+  expect(screen.getByText(/nothing to test in a browser/)).toBeTruthy();
+});

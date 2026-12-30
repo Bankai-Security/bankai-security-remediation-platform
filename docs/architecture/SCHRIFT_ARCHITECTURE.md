@@ -9,7 +9,7 @@ Schrift scans one exact commit of a repository and returns findings. It lives in
 | `static/` | Semgrep, Bandit, Gitleaks (and a reader for CodeQL results, which Bankai does not run) |
 | `dependency/` | Trivy, npm audit, pip-audit, OSV, and the safe reading of Python requirements |
 | `profiling/` | How the repository is built and run (`profile.ts`). Reads files only |
-| `dynamic/` | Installs, starts, tests with ZAP and Schemathesis, and stops approved apps in a sandbox |
+| `dynamic/` | Installs, starts, tests with a browser, ZAP and Schemathesis, and stops approved apps in a sandbox |
 | `correlation/` | Which findings in the code may cause a problem of the running app (`match.ts`), and what changed between two live tests (`compare.ts`). Pure functions |
 | `reporting/` | The scan comment on a pull request, and the SARIF export. The only part that may use the database and GitHub |
 
@@ -95,6 +95,16 @@ Before any code of the app runs, the runner itself tries to leave both networks.
 
 **Limits:** 20 minutes per run. Apps of one repository cannot reach each other, databases start empty, and Kafka and Elasticsearch are not supported. Packages from other places than npm and PyPI, such as a Git address, cannot be installed.
 
+### Pages in a real browser
+
+Before ZAP, Chromium opens the start page, every known address and the links on them (`browse.js`, with the library Playwright). The image is one exact version of Playwright's own, on the app's closed network.
+
+- Requests that a page's code sends, and its forms, become routes for the other tests, when the running app has them. A single-page app often shows its routes only there.
+- Then each known input of a page's address, and the part after `#`, gets a harmless marker. It is reported only when the browser ran it as code, so it is not a guess. ZAP cannot see this when the page's own code is at fault.
+- It clicks nothing and sends no form. What appears only after a click is not tested.
+- The test is `partial` when time ran out, an address did not open, the login failed, or pages load code from another site, because the network is closed.
+- For a problem in the page's own code no route is to blame, so it is matched only with low confidence.
+
 ### Testing with ZAP
 
 ZAP is pinned to one exact image and runs on the app's closed network, so it can reach the app and nothing else. It gets the routes the profile found, with a harmless value for every input; it follows links only when no route is known. Rules that send attacks are a fixed list in `zap.ts`.
@@ -126,7 +136,7 @@ After ZAP, Schemathesis (also one exact image, on the same closed network) sends
 - Its own report says `complete` even after the app crashed. Bankai therefore looks at why it ended, at the routes it tried and at requests without an answer, and names their routes. An answer with a very long header, such as a cookie that repeats a long value, is read like any other. Anything missing makes it `partial`.
 - A body that causes a server error is sent again to an address no route has. When it fails there too, and an ordinary body does not, the cause is code every request passes. Bankai then reports it once for the app and blames no route.
 - Bankai reads the tool's record of all requests, because its short report has only the first error of each route.
-- An app counts as tested only when both tests are complete.
+- An app counts as tested only when all its tests are complete.
 
 ### Matching with findings in the code
 

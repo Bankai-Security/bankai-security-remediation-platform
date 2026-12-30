@@ -13,6 +13,7 @@ let files: Record<string, string>;
 let report: string;
 let summary: string;
 let unexpected: string;
+let browser: string;
 let answers: Array<[RegExp, { code?: number; output?: string }]>;
 const machine = {
   run: vi.fn(async (command: string) => {
@@ -25,10 +26,11 @@ const machine = {
     return { code: 0, output: "" };
   }),
   write: async (path: string, text: string) => { files[path] = text; },
-  read: async (path: string) => (path.endsWith("summary.json") ? summary : path.endsWith("failures.json") ? unexpected : report),
+  read: async (path: string) => (path.endsWith("summary.json") ? summary : path.endsWith("failures.json") ? unexpected : path.endsWith("result.json") ? browser : report),
   upload: async (path: string, file: string) => { files[path] = file; },
 };
-beforeEach(() => { report = "{}"; unexpected = '{"cut":false,"errors":[],"failures":[]}'; summary = JSON.stringify({ stop_reason: "completed", operations: { selected: 1, tested: 1 }, errors: [] }); commands = []; files = {}; answers = []; });
+const SEEN = { finished: true, cut: false, silent: 0, pages: 2, scripts: [] as string[], requests: [] as object[], found: [] as object[] };
+beforeEach(() => { report = "{}"; browser = JSON.stringify(SEEN); unexpected = '{"cut":false,"errors":[],"failures":[]}'; summary = JSON.stringify({ stop_reason: "completed", operations: { selected: 1, tested: 1 }, errors: [] }); commands = []; files = {}; answers = []; });
 const run = (...apps: AppToRun[]) => runApps(machine, { archive: "code.tar.gz", commitSha: "a".repeat(40), apps, test: false });
 const test = async (extra: Partial<AppToRun> = {}, limits = LIMITS) => (await runApps(machine, { archive: "code.tar.gz", commitSha: "a".repeat(40), apps: [app(extra)], test: true }, limits)).apps[0]!;
 const ran = (text: string) => commands.findIndex((command) => command.includes(text));
@@ -245,6 +247,35 @@ describe("testing an app with ZAP", () => {
       answers = [finished, alive, visit];
       arrange();
       expect((await test({ routes, ...extra })).api).toMatchObject({ status, reason: expect.stringContaining(reason) });
+    });
+  });
+
+  describe("in a browser", () => {
+    it("opens only the running app, before the attacks, and hands them the requests of its pages", async () => {
+      answers = [finished, alive, [/visit\.js/, { output: "[404,200]" }]];
+      browser = JSON.stringify({ ...SEEN, requests: [{ method: "GET", path: "/hidden", query: ["q"], body: [] }, { method: "GET", path: "/known", query: ["more"], body: [] }], found: [{ path: "/known", input: null, sent: "/known#x", fromServer: false }] });
+      const result = await test({ routes: [route("/known")] });
+      expect(result.browser).toMatchObject({ status: "complete", reason: null, pages: 2, added: 1, problems: [{ path: "/known", severity: "High" }] });
+      expect(result.test!.routes.known).toBe(2);
+      expect(files["/job/app/zap/plan.yaml"]).toContain("http://app:3000/hidden?q=1");
+      expect(files["/job/app/zap/plan.yaml"]).toContain("http://app:3000/known?more=1");
+      expect(JSON.parse(files["/job/app/browser/setup.json"]!)).toEqual({ origin: "http://bankai-start:3000", paths: ["/", "/known"], session: {}, seconds: 90 });
+      const command = commands.find((item) => item.includes("--name bankai-browser"))!;
+      expect(command).toMatch(/--cap-drop ALL.*--network bankai-app.*@sha256:/);
+      expect(ran("--name bankai-browser")).toBeLessThan(ran("--name bankai-zap"));
+    });
+
+    it.each<[string, () => void, string, string]>([
+      ["it was cut off", () => { browser = JSON.stringify({ ...SEEN, finished: false }); }, "partial", "ran out of time"],
+      ["an address did not open", () => { browser = JSON.stringify({ ...SEEN, silent: 1 }); }, "partial", "1 address did not open"],
+      ["pages need another site's code", () => { browser = JSON.stringify({ ...SEEN, scripts: ["cdn.example.com"] }); }, "partial", "cdn.example.com"],
+      ["it left no report", () => { answers.unshift([/browser\/result\.json/, { code: 1 }]); }, "failed", "without a report"],
+      ["its report is broken", () => { browser = "{"; }, "failed", "could not be read"],
+      ["it cannot be downloaded", () => { answers.unshift([/inspect 'mcr/, { code: 1 }]); }, "failed", "could not download"],
+    ])("is never complete when %s, and the other tests go on", async (_name, arrange, status, reason) => {
+      answers = [finished, alive];
+      arrange();
+      expect(await test()).toMatchObject({ browser: { status, reason: expect.stringContaining(reason) }, test: { status: "complete" } });
     });
   });
 

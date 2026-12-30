@@ -592,8 +592,10 @@ export interface LiveAppRun {
   api?: { version: string; status: "complete" | "partial" | "failed"; reason: string | null; routes: { known: number; tested: number }; problems: LiveProblem[] } | null;
   /** What the app's own OpenAPI description added. Null or missing when it has none. */
   described?: { from: string[]; unreadable: string[]; added: number; unconfirmed: number; cut: boolean } | null;
+  /** What a real browser saw. Missing in results from before it was tested. */
+  browser?: { version: string; status: "complete" | "partial" | "failed"; reason: string | null; pages: number; added: number; problems: LiveProblem[] } | null;
   /** Missing when there was no earlier test. */
-  since?: { test?: LiveSince; api?: LiveSince };
+  since?: { test?: LiveSince; api?: LiveSince; browser?: LiveSince };
 }
 
 export interface LiveTest {

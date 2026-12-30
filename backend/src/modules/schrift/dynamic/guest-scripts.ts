@@ -292,3 +292,136 @@ for folder, folders, files in os.walk(FOLDER):
             unreadable.append(short)
 finish()
 `;
+
+/** Opens the app's pages in a real browser, follows their links, and notes the requests their code sends. Then it puts a harmless
+ *  marker into every input it knows, and reports the ones whose marker ran as code. It clicks nothing.
+ *  Usage: browse.js FILE, with { origin, paths, session, seconds }. Writes result.json beside FILE. */
+export const BROWSE = String.raw`
+const fs = require("fs"), path = require("path");
+const { chromium } = require(process.env.PLAYWRIGHT_CORE || "/app/node_modules/playwright-core");
+const file = process.argv[2], setup = JSON.parse(fs.readFileSync(file, "utf8"));
+const MAX_PAGES = 40, MAX_REQUESTS = 300, MAX_INPUTS = 60, LOGOUT = /(log|sign)[-_]?(out|off)\b/i;
+const origin = new URL(setup.origin).origin, end = Date.now() + setup.seconds * 1000;
+const result = { finished: false, pages: 0, silent: 0, scripts: [], requests: [], found: [], cut: false };
+const save = () => fs.writeFileSync(path.join(path.dirname(file), "result.json"), JSON.stringify(result));
+const finish = () => { save(); process.exit(0); };
+setTimeout(finish, setup.seconds * 1000 + 5000);
+const left = () => end - Date.now();
+const text = (value, length) => String(value).slice(0, length);
+const local = (address, base) => { try { const url = new URL(address, base || origin); return url.origin === origin ? url : null; } catch { return null; } };
+
+const seen = new Set();
+const note = (method, url, body) => {
+  const key = JSON.stringify([method, url.pathname, [...url.searchParams.keys()].sort(), [...body].sort()]);
+  if (seen.has(key)) return;
+  if (result.requests.length >= MAX_REQUESTS) { result.cut = true; return; }
+  seen.add(key);
+  result.requests.push({ method, path: text(url.pathname, 300), query: [...new Set(url.searchParams.keys())].slice(0, 50).map((name) => text(name, 100)), body: [...new Set(body)].slice(0, 50).map((name) => text(name, 100)) });
+};
+const namesOf = (request) => {
+  const body = request.postData(); if (!body) return [];
+  try { const value = JSON.parse(body); return value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value) : []; } catch {}
+  return /urlencoded/.test(request.headers()["content-type"] || "") ? [...new URLSearchParams(body).keys()] : [];
+};
+
+(async () => {
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || "chromium", headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage", "--no-proxy-server"] });
+  const { Authorization, Cookie } = setup.session;
+  const context = await browser.newContext({ serviceWorkers: "block", acceptDownloads: false, ...(Authorization ? { extraHTTPHeaders: { Authorization } } : {}) });
+  if (Cookie) await context.addCookies(Cookie.split("; ").map((part) => ({ name: part.slice(0, part.indexOf("=")), value: part.slice(part.indexOf("=") + 1), url: origin })));
+  let marker = null, ran = false, exploring = true;
+  await context.exposeBinding("bankaiMarker", (_source, value) => { if (marker !== null && value === marker) ran = true; });
+  const scripts = new Set();
+  await context.route("**/*", (route) => {
+    const request = route.request(), url = local(request.url());
+    if (!url) {
+      if (/^https?:/.test(request.url())) { if (request.resourceType() === "script" && scripts.size < 20) scripts.add(text(new URL(request.url()).host, 100)); return route.abort(); }
+      return route.continue();
+    }
+    if (LOGOUT.test(url.pathname)) return route.abort();
+    if (exploring && /^(xhr|fetch)$/.test(request.resourceType())) note(request.method(), url, namesOf(request));
+    return route.continue();
+  });
+
+  // Every address gets its own tab, so that nothing of the last page is left.
+  const open = async (address, look) => {
+    const page = await context.newPage();
+    page.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
+    try {
+      let response = null;
+      try { response = await page.goto(origin + address, { waitUntil: "load", timeout: Math.max(1, Math.min(8000, left())) }); } catch (error) {
+        // A download or an empty answer is an answer, but no page.
+        if (/Download is starting|ERR_ABORTED/.test(String(error))) return true;
+        if (!/Timeout/i.test(String(error))) return false;
+      }
+      if (!response && !(await page.content().catch(() => ""))) return false;
+      await page.waitForLoadState("networkidle", { timeout: Math.max(1, Math.min(2500, left())) }).catch(() => {});
+      await look(page, response);
+      return true;
+    } catch { return false; } finally { await page.close({ runBeforeUnload: false }).catch(() => {}); }
+  };
+
+  const queue = [...new Set(["/", ...setup.paths])], known = new Set(queue), pages = [], shapes = new Map();
+  const add = (url) => {
+    const address = url.pathname + url.search + (/^#!?\//.test(url.hash) ? url.hash : "");
+    // A list links to many pages of the same kind.
+    const shape = (url.pathname + (/^#!?\//.test(url.hash) ? url.hash : "")).replace(/\/(\d+|[0-9a-f-]{16,})(?=\/|$)/gi, "/1");
+    if (known.has(address) || LOGOUT.test(address) || (shapes.get(shape) || 0) >= 2) return;
+    known.add(address); shapes.set(shape, (shapes.get(shape) || 0) + 1); queue.push(address);
+  };
+  while (queue.length && left() > 0) {
+    if (pages.length >= MAX_PAGES) { result.cut = true; break; }
+    const address = queue.shift();
+    const answered = await open(address, async (page, response) => {
+      if (response && !/html/.test(response.headers()["content-type"] || "")) return;
+      const url = local(page.url()); if (!url) return;
+      const seenHere = await page.evaluate(() => ({
+        links: [...document.querySelectorAll("a[href]")].slice(0, 300).map((item) => item.href),
+        forms: [...document.forms].slice(0, 30).map((form) => ({ action: form.getAttribute("action") || location.href, method: (form.getAttribute("method") || "get").toUpperCase(), names: [...form.elements].map((item) => item.name).filter(Boolean).slice(0, 50) })),
+      }));
+      pages.push({ address, status: response ? response.status() : null, names: [...new URL(origin + address).searchParams.keys(), ...url.searchParams.keys()] });
+      for (const link of seenHere.links) { const to = local(link); if (to) add(to); }
+      for (const form of seenHere.forms) {
+        const to = local(form.action, page.url()); if (!to || LOGOUT.test(to.pathname)) continue;
+        if (form.method === "POST") note("POST", to, form.names);
+        else { for (const name of form.names) to.searchParams.set(name, "1"); note("GET", to, []); add(to); }
+      }
+    });
+    if (!answered) result.silent++;
+    result.pages = pages.filter((page) => page.status !== null && page.status < 400).length;
+  }
+  exploring = false;
+  result.scripts = [...scripts];
+  save();
+
+  // The same page with other values is one page.
+  const targets = new Map();
+  for (const { address, status, names } of pages) {
+    if (status === null || status >= 400) continue;
+    const url = new URL(origin + address), key = url.pathname + (url.hash || "");
+    const inputs = targets.get(key) || { url, names: new Set() };
+    for (const name of names) inputs.names.add(name);
+    targets.set(key, inputs);
+  }
+  const tries = [...targets.values()].flatMap(({ url, names }) => [...[...names].map((name) => ({ url, name })), ...(url.hash ? [] : [{ url, name: null }])]);
+  if (tries.length > MAX_INPUTS) result.cut = true;
+  let done = 0;
+  for (const { url, name } of tries.slice(0, MAX_INPUTS)) {
+    if (left() <= 0) break;
+    marker = "m" + ++done; ran = false;
+    const code = "\"'><img src=x onerror=bankaiMarker('" + marker + "')>", target = new URL(url);
+    if (name === null) target.hash = code; else target.searchParams.set(name, code);
+    // The browser writes a fragment with %3C. Pages that use it as text decode it first.
+    const address = target.pathname + target.search + target.hash;
+    let fromServer = false;
+    await open(address, async (page, response) => {
+      if (!ran) await page.waitForTimeout(250);
+      if (ran && response && name !== null) fromServer = (await response.text().catch(() => "")).includes("<img src=x onerror=bankaiMarker");
+    });
+    if (ran) result.found.push({ path: text(url.pathname, 300), input: name === null ? null : text(name, 100), sent: text(address, 500), fromServer });
+  }
+  result.finished = !queue.length && done >= Math.min(tries.length, MAX_INPUTS) || (result.cut && left() > 0);
+  await browser.close().catch(() => {});
+  finish();
+})().catch((error) => { console.error(String(error).slice(0, 500)); process.exit(1); });
+`;

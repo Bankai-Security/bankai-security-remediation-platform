@@ -95,12 +95,14 @@ export function matchProblems(input: { commitSha: string; app: { root: string; e
       return links.length ? { links, reason: null } : none("No finding is about this library.");
     }
     if (!problem.attack || problem.path === ANY_ADDRESS) return none("This is about how the whole app answers, not about one place in the code.");
-    if (!problem.file || !problem.line) return none("Bankai does not know which code answers this address.");
+    // The browser saw the page's own code at fault, which no route shows. It is still somewhere in this app.
+    const inPage = problem.fingerprint.startsWith("playwright:") && !problem.file;
+    if (!inPage && (!problem.file || !problem.line)) return none("Bankai does not know which code answers this address.");
 
-    const range = rangeOf(app, problem.file, problem.line);
+    const range = problem.file && problem.line ? rangeOf(app, problem.file, problem.line) : null;
     const crash = problem.fingerprint.startsWith("schemathesis:");
     const wanted = crash ? [] : kindsOf(problem.cwe, problem.title);
-    const here = findings.flatMap(({ finding, kinds }) => {
+    const here = !range ? [] : findings.flatMap(({ finding, kinds }) => {
       const place = finding.places.find((item) => within(range, item));
       if (!place || !kinds.length) return [];
       if (crash) return [link(finding, place, "Low", "In the code of the same route. A server error does not show its cause.")];
@@ -118,7 +120,7 @@ export function matchProblems(input: { commitSha: string; app: { root: string; e
     const elsewhere = findings.flatMap(({ finding, kinds }) => {
       const kind = kinds.find((item) => wanted.includes(item));
       const place = kind && finding.places.find((item) => ownerOf(input.apps, item.file) === app && !routes.some((other) => within(other, item)));
-      return place ? [link(finding, place, "Low", `The same kind of weakness (${kind}) elsewhere in this app. Whether the route uses this code is not known.`)] : [];
+      return place ? [link(finding, place, "Low", `The same kind of weakness (${kind}) elsewhere in this app. Whether the ${inPage ? "page" : "route"} uses this code is not known.`)] : [];
     });
     if (!elsewhere.length) return none("No finding is in the code of this route, and none of this kind is in code that several routes could share.");
     if (elsewhere.length > MAX_ELSEWHERE) return none(`No finding is in the code of this route, and ${elsewhere.length} of this kind are elsewhere in the app. Which of them it is cannot be told.`);
