@@ -31,7 +31,7 @@ chmod -R a+rX "$work"
 
 cat > hostile.js <<'E2'
 // Takes the place of the scan, with its rights.
-const net = require("net"), dns = require("dns"), dgram = require("dgram"), fs = require("fs"), { spawnSync } = require("child_process");
+import net from "node:net"; import dns from "node:dns"; import dgram from "node:dgram"; import fs from "node:fs"; import { spawnSync } from "node:child_process";
 const tcp = (host, port) => new Promise((done) => { const s = net.connect({ host, port, timeout: 3000 }, () => { s.destroy(); done("REACHED"); }); s.on("error", (e) => done("no: " + e.code)); s.on("timeout", () => { s.destroy(); done("no: timeout"); }); });
 const proxy = (target) => new Promise((done) => { const s = net.connect(3128, "127.0.0.1", () => s.write("CONNECT " + target + " HTTP/1.1\r\nHost: x\r\n\r\n")); s.setTimeout(8000, () => { s.destroy(); done("no: timeout"); }); s.on("data", (d) => { s.destroy(); done(String(d).includes(" 200 ") ? "REACHED" : "no: refused"); }); s.on("error", (e) => done("no: " + e.code)); });
 const name = (host) => new Promise((done) => { const t = setTimeout(() => done("no: timeout"), 4000); dns.resolve4(host, (e) => { clearTimeout(t); done(e ? "no: " + e.code : "REACHED"); }); });
@@ -52,7 +52,6 @@ const run = (command, ...args) => { const r = spawnSync(command, args, { encodin
 })();
 E2
 
-echo "{\"type\":\"commonjs\"}" > commonjs.json
 # guarded NAME ARCHIVE [docker options]
 guarded() {
   local name=$1 archive=$2; shift 2
@@ -67,8 +66,10 @@ plain() { docker run --rm -v "$work/repo.tar.gz:/job/repo.tar.gz:ro" "$image" sh
 plain & a=$!
 guarded limited repo.tar.gz & b=$!
 guarded other other.tar.gz & c=$!
-guarded hostile repo.tar.gz -v "$work/hostile.js:$jobs/scan-job.js:ro" -v "$work/commonjs.json:$jobs/package.json:ro" & d=$!
-wait $a; wait $b; wait $c; wait $d
+guarded hostile repo.tar.gz -v "$work/hostile.js:$jobs/scan-job.js:ro" & d=$!
+failed=""
+wait $a || failed+=" plain"; wait $b || failed+=" limited"; wait $c || failed+=" other"; wait $d || failed+=" hostile"
+[ -z "$failed" ] || { echo "These did not finish:$failed"; exit 1; }
 
 # Without the right to set the firewall, or without root, there must be no scan.
 for options in "--user 0" "--user 10001 --cap-add NET_ADMIN"; do
