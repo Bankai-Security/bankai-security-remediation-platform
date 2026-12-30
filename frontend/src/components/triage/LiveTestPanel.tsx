@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ApiError, getLiveTests, startLiveTest, type LiveAppRun, type LiveProblem, type LiveTest, type LiveTestsResponse, type ProjectRole } from '../../lib/api';
+import { ApiError, getLiveTests, startLiveTest, type LiveAppRun, type LiveProblem, type LiveSince, type LiveTest, type LiveTestsResponse, type ProjectRole } from '../../lib/api';
 import { canManageProject } from '../../lib/roles';
-import { sevBadgeClass } from './finding-rules';
+import { displayFindingTitle, LINK_LABEL, sevBadgeClass } from './finding-rules';
 import './LiveTestPanel.css';
 
 const POLL_MS = 10_000;
 const active = (test: LiveTest | null | undefined) => test?.status === 'queued' || test?.status === 'running';
-const problemsOf = (test: LiveTest | null) => test?.result?.apps.reduce((sum, app) => sum + (app.test?.problems.length ?? 0) + (app.api?.problems.length ?? 0), 0) ?? 0;
 const time = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const messageOf = (reason: unknown, fallback: string) => (reason instanceof ApiError ? reason.message : fallback);
 
+/** Opens a finding of the code. It gives nothing for a finding that is not there any more. */
+type OpenFinding = (id: string) => (() => void) | null;
+
 /** Starts a live test and shows what the last one found. Its results are not findings: they make no tickets. */
-export default function LiveTestPanel({ projectId, role, onProblems }: { projectId: string; role: ProjectRole | undefined; onProblems: (count: number) => void }) {
+export default function LiveTestPanel({ projectId, role, onResult, openFinding }: { projectId: string; role: ProjectRole | undefined; onResult: (test: LiveTest | null) => void; openFinding: OpenFinding }) {
   const [data, setData] = useState<LiveTestsResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
@@ -34,8 +36,7 @@ export default function LiveTestPanel({ projectId, role, onProblems }: { project
   }, [running, load]);
 
   const result = data?.lastResult ?? null;
-  const problems = problemsOf(result);
-  useEffect(() => { onProblems(problems); return () => onProblems(0); }, [onProblems, problems]);
+  useEffect(() => { onResult(result); return () => onResult(null); }, [onResult, result]);
 
   const start = async () => {
     if (!data?.approved) return;
@@ -79,7 +80,7 @@ export default function LiveTestPanel({ projectId, role, onProblems }: { project
         {data?.latest?.status === 'failed' && <p className="live-test-note is-warning"><strong>The last test could not be done.</strong> {data.latest.error}</p>}
       </div>
 
-      {data && (result ? <Result test={result} outdated={data.scannedCommit !== result.commitSha} /> : !running && (
+      {data && (result ? <Result test={result} openFinding={openFinding} outdated={data.scannedCommit !== result.commitSha} /> : !running && (
         <div className="ws-empty">
           <div className="ws-empty-title">Not tested yet</div>
           <div className="ws-empty-body">Bankai does not know whether the running app has problems.</div>
@@ -89,13 +90,13 @@ export default function LiveTestPanel({ projectId, role, onProblems }: { project
   );
 }
 
-function Result({ test, outdated }: { test: LiveTest; outdated: boolean }) {
+function Result({ test, outdated, openFinding }: { test: LiveTest; outdated: boolean; openFinding: OpenFinding }) {
   return (
     <div className="ws-card live-test-result">
       <p className="live-test-meta">
         Tested {time(test.finishedAt ?? test.createdAt)} · commit <code>{test.commitSha.slice(0, 7)}</code>{outdated && ' · a newer commit was scanned since then'}
       </p>
-      {test.result!.apps.map((app, index) => <AppResult key={`${app.ecosystem}:${app.root}:${index}`} app={app} />)}
+      {test.result!.apps.map((app, index) => <AppResult key={`${app.ecosystem}:${app.root}:${index}`} app={app} openFinding={openFinding} />)}
     </div>
   );
 }
@@ -112,7 +113,21 @@ function statusOf({ test, api }: LiveAppRun): keyof typeof STATUS {
   return !api || api.status === test.status ? test.status : 'partial';
 }
 
-function AppResult({ app }: { app: LiveAppRun }) {
+/** A problem that is missing now is not called fixed: a test cannot show that. */
+function Since({ since }: { since: LiveSince | undefined }) {
+  if (!since) return null;
+  const before = <code>{since.commitSha.slice(0, 7)}</code>;
+  if (!since.comparable) return <p className="live-test-reach">Not compared with the test of {before}. {since.reason}</p>;
+  return (
+    <p className="live-test-reach">
+      Since the test of {before}: {since.added ? `${since.added.length} new` : 'what is new cannot be told, because that test was not complete'}
+      {', '}{since.missing ? `${since.missing.length} not seen again` : 'what is gone cannot be told, because this test was not complete'}.
+      {(since.missing?.length ?? 0) > 0 && ' Not seen again does not mean fixed.'}
+    </p>
+  );
+}
+
+function AppResult({ app, openFinding }: { app: LiveAppRun; openFinding: OpenFinding }) {
   const { test, api } = app;
   const [label, badge] = STATUS[statusOf(app)];
   const reason = test ? test.reason : app.reason ?? 'It was not tested.';
@@ -134,12 +149,13 @@ function AppResult({ app }: { app: LiveAppRun }) {
           {(test.routes.failing ?? 0) > 0 && ` ${test.routes.failing} returned only server errors, so ${test.routes.failing === 1 ? 'it was' : 'they were'} probably not really tested.`}
         </p>
       )}
+      {test && test.status !== 'failed' && <Since since={app.since?.test} />}
       {test && test.status !== 'failed' && (test.problems.length === 0
         ? <p className="live-test-reach">ZAP reported no problems. This does not mean the running app is safe.</p>
         : (
           <>
             <p className="live-test-reach">ZAP can be wrong. Check a problem before you change code for it.</p>
-            <Problems of={test.problems} />
+            <Problems of={test.problems} since={app.since?.test} openFinding={openFinding} />
           </>
         ))}
       {api && (
@@ -151,7 +167,8 @@ function AppResult({ app }: { app: LiveAppRun }) {
               Schemathesis tried {api.routes.tested} of {api.routes.known} known routes. {api.problems.length === 0 ? 'It reported no server errors.' : `${api.problems.length} gave a server error.`}
             </p>
           )}
-          {api.problems.length > 0 && <Problems of={api.problems} />}
+          {api.status !== 'failed' && <Since since={app.since?.api} />}
+          {api.problems.length > 0 && <Problems of={api.problems} since={app.since?.api} openFinding={openFinding} />}
         </div>
       )}
       {app.outcome === 'could_not_test' && app.log && (
@@ -161,11 +178,12 @@ function AppResult({ app }: { app: LiveAppRun }) {
   );
 }
 
-function Problems({ of: problems }: { of: LiveProblem[] }) {
-  return <ul className="live-test-problems">{problems.map((problem) => <li key={problem.fingerprint}><Problem problem={problem} /></li>)}</ul>;
+function Problems({ of: problems, since, openFinding }: { of: LiveProblem[]; since: LiveSince | undefined; openFinding: OpenFinding }) {
+  const added = new Set(since?.comparable ? since.added : []);
+  return <ul className="live-test-problems">{problems.map((problem) => <li key={problem.fingerprint}><Problem problem={problem} isNew={added.has(problem.fingerprint)} openFinding={openFinding} /></li>)}</ul>;
 }
 
-function Problem({ problem }: { problem: LiveProblem }) {
+function Problem({ problem, isNew, openFinding }: { problem: LiveProblem; isNew: boolean; openFinding: OpenFinding }) {
   const facts: [string, string | null][] = [
     ['Input', problem.input], ['Sent', problem.attack], ['Seen', problem.evidence],
     ['Code', problem.file && `${problem.file}${problem.line ? `:${problem.line}` : ''}`],
@@ -175,12 +193,31 @@ function Problem({ problem }: { problem: LiveProblem }) {
     <details className="live-test-problem">
       <summary>
         <span className={sevBadgeClass(problem.severity)}>{problem.severity}</span>
-        <span className="live-test-problem-title">{problem.title}</span>
+        <span className="live-test-problem-title">{problem.title}{isNew && <span className="ws-badge ws-badge--pill-blue live-test-new">New</span>}</span>
         <code>{problem.attack ? `${problem.method} ${problem.path}` : `${problem.places} ${problem.places === 1 ? 'page' : 'pages'}`}</code>
       </summary>
       <div className="live-test-problem-body">
         {problem.description && <p>{problem.description}</p>}
         <dl>{facts.map(([name, value]) => value && <div key={name}><dt>{name}</dt><dd>{name === 'Confidence' ? value : <code>{value}</code>}</dd></div>)}</dl>
+        {problem.match && (
+          <div className="live-test-links">
+            <strong>Findings in the code</strong>
+            {problem.match.links.length === 0 ? <p>Not matched. {problem.match.reason}</p> : (
+              <ul>
+                {problem.match.links.map((link) => {
+                  const open = openFinding(link.findingId);
+                  return (
+                    <li key={link.findingId}>
+                      {open ? <button type="button" className="live-test-link" onClick={open}>{displayFindingTitle(link.title)}</button> : <span>{displayFindingTitle(link.title)}</span>}
+                      <span>{LINK_LABEL[link.confidence]} · <code>{link.file}{link.line ? `:${link.line}` : ''}</code></span>
+                      <span className="live-test-why">{link.why}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        )}
         {problem.solution && <p><strong>What helps:</strong> {problem.solution}</p>}
       </div>
     </details>

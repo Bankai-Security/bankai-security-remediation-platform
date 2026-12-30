@@ -4,7 +4,7 @@ import MarkdownText from '../../components/MarkdownText';
 import StaticFindings from '../../components/triage/StaticFindings';
 import DynamicFindings from '../../components/triage/DynamicFindings';
 import {
-  BUCKETS, canReopenTicket, displayFindingTitle, findingIsResolved, findingKind, hiddenFromActiveTriage, isReplaced, sevBadgeClass, slaColor, type FindingKind,
+  BUCKETS, canReopenTicket, displayFindingTitle, findingIsResolved, findingKind, hiddenFromActiveTriage, isReplaced, LINK_LABEL, liveProblems, sevBadgeClass, slaColor, type FindingKind,
 } from '../../components/triage/finding-rules';
 import {
   ApiError,
@@ -15,6 +15,7 @@ import {
   reopenTicket,
   type Bucket,
   type Finding,
+  type LiveTest,
   type Severity,
 } from '../../lib/api';
 import { canEdit } from '../../lib/roles';
@@ -49,7 +50,7 @@ export default function AITriage() {
   const [params, setParams] = useSearchParams();
   const kind: FindingKind = params.get('type') === 'dynamic' ? 'dynamic' : 'static';
   const [openId, setOpenId] = useState<string | null>(null);
-  const [liveProblems, setLiveProblems] = useState(0);
+  const [liveResult, setLiveResult] = useState<LiveTest | null>(null);
   const [reassigning, setReassigning] = useState(false);
   const [reassigningService, setReassigningService] = useState(false);
   const [customServiceMode, setCustomServiceMode] = useState(false);
@@ -82,6 +83,8 @@ export default function AITriage() {
   const projectServices = project?.services ?? [];
 
   const openRow = (findings ?? []).find((r) => r.id === openId) ?? null;
+  const openLinked = (id: string) => ((findings ?? []).some((row) => row.id === id) ? () => openFinding(id) : null);
+  const seenLive = openRow ? liveProblems(liveResult).flatMap((problem) => (problem.match?.links ?? []).filter((link) => link.findingId === openRow.id).map((link) => ({ problem, link }))) : [];
 
   const showKind = (next: FindingKind) => {
     setOpenId(null);
@@ -232,7 +235,7 @@ export default function AITriage() {
               onKeyDown={handleTabKey}
             >
               {label}{' '}
-              {findings && <span className="triage-tab-count">{byKind[key].filter((row) => !hiddenFromActiveTriage(row)).length + (key === 'dynamic' ? liveProblems : 0)}</span>}
+              {findings && <span className="triage-tab-count">{byKind[key].filter((row) => !hiddenFromActiveTriage(row)).length + (key === 'dynamic' ? liveProblems(liveResult).length : 0)}</span>}
             </button>
           ))}
         </div>
@@ -267,7 +270,7 @@ export default function AITriage() {
           const props = { findings: byKind[key], openId, editable: canEdit(project?.myRole), busy, onOpen: openFinding, onAssign: handleMarkForJira };
           return (
             <section key={key} role="tabpanel" id={`triage-panel-${key}`} aria-labelledby={`triage-tab-${key}`} hidden={kind !== key}>
-              {key === 'static' ? <StaticFindings {...props} /> : <DynamicFindings {...props} projectId={project?.id} role={project?.myRole} onLiveProblems={setLiveProblems} />}
+              {key === 'static' ? <StaticFindings {...props} /> : <DynamicFindings {...props} projectId={project?.id} role={project?.myRole} onLiveResult={setLiveResult} openFinding={openLinked} />}
             </section>
           );
         })
@@ -307,6 +310,20 @@ export default function AITriage() {
                 <div>
                   <div className="triage-drawer-label">EVIDENCE</div>
                   <div className="triage-drawer-evidence">{openRow.evidence}</div>
+                </div>
+              )}
+              {seenLive.length > 0 && (
+                <div>
+                  <div className="triage-drawer-label">SEEN IN THE RUNNING APP</div>
+                  <ul className="triage-drawer-live">
+                    {seenLive.map(({ problem, link }) => (
+                      <li key={problem.fingerprint}>
+                        <strong>{problem.title}</strong> <code>{problem.method} {problem.path}</code>
+                        <span>{LINK_LABEL[link.confidence]}. {link.why}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="triage-drawer-live-note">From the live test of commit {liveResult!.commitSha.slice(0, 7)}. The link is Bankai’s estimate and changes nothing about this finding.</p>
                 </div>
               )}
               {openRow.notDetectedInLatestScan && (

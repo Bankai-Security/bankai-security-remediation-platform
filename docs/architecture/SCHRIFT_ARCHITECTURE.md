@@ -10,6 +10,7 @@ Schrift scans one exact commit of a repository and returns findings. It lives in
 | `dependency/` | Trivy, npm audit, pip-audit, OSV, and the safe reading of Python requirements |
 | `profiling/` | How the repository is built and run (`profile.ts`). Reads files only |
 | `dynamic/` | Installs, starts, tests with ZAP and Schemathesis, and stops approved apps in a sandbox |
+| `correlation/` | Which findings in the code may cause a problem of the running app (`match.ts`), and what changed between two live tests (`compare.ts`). Pure functions |
 | `reporting/` | The scan comment on a pull request. The only part that uses the database and GitHub |
 
 ## Rules
@@ -112,3 +113,20 @@ After ZAP, Schemathesis (also one exact image, on the same closed network) sends
 - The values are the same in every test of a commit, and a problem keeps its fingerprint as long as its route does.
 - Its own report says `complete` even after the app crashed. Bankai therefore looks at why it ended, at the routes it tried and at requests without an answer. Anything missing makes it `partial`.
 - An app counts as tested only when both tests are complete.
+
+### Matching with findings in the code
+
+When a live test ends, `correlation/match.ts` looks for findings of the same commit that may be the cause of each problem. It follows fixed rules and uses no AI.
+
+| Confidence | When |
+|---|---|
+| High | The same kind of weakness, in the code of the route that answered |
+| Medium | Another kind of weakness in that code, or the same package as a library in a page |
+| Low | Any known kind of weakness in the code of a route that crashed; or the same kind elsewhere in the app, in code that belongs to no other route, when there are at most three |
+
+- Several candidates stay several links. A problem without a link says why. That does not make it less real.
+- A route's code is taken to run from the line that registers it to the next route in the file, at most 60 lines. A handler in another file is therefore only matched with low confidence.
+- A link holds the finding's fingerprint, so it still points at the finding when later commits move the code.
+- Links are saved in the live test's result. They change no finding, ticket or fingerprint, and never close anything.
+- `correlation/compare.ts` compares a test with the one before. It refuses when the tool's version, the allowed databases or the login differ, and draws no conclusion from a test that was not complete.
+- Traces from inside the running app are not collected.
