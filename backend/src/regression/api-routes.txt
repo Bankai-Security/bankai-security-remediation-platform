@@ -43,6 +43,7 @@ GET /api/projects/:projectId/history < originCheck requireAuth baselineProtect l
 GET /api/projects/:projectId/jira < originCheck requireAuth baselineProtect loadProject getJiraStatus
 GET /api/projects/:projectId/jira/oauth/projects < originCheck requireAuth baselineProtect loadProject listJiraOAuthProjects
 GET /api/projects/:projectId/jira/oauth/sites < originCheck requireAuth baselineProtect loadProject listJiraOAuthSites
+GET /api/projects/:projectId/live-tests < originCheck requireAuth baselineProtect loadProject getLiveTests
 GET /api/projects/:projectId/members < originCheck requireAuth baselineProtect loadProject listMembers
 GET /api/projects/:projectId/overview < originCheck requireAuth baselineProtect loadProject getOverview
 GET /api/projects/:projectId/pipeline/deployment-settings < originCheck requireAuth baselineProtect loadProject getJenkinsDeploymentSettings
@@ -102,6 +103,7 @@ POST /api/projects/:projectId/jira/connect < originCheck requireAuth baselinePro
 POST /api/projects/:projectId/jira/disconnect < originCheck requireAuth baselineProtect loadProject disconnectJira
 POST /api/projects/:projectId/jira/oauth/select < originCheck requireAuth baselineProtect loadProject handler selectJiraOAuthProject
 POST /api/projects/:projectId/jira/oauth/start < originCheck requireAuth baselineProtect loadProject startJiraOAuth
+POST /api/projects/:projectId/live-tests < originCheck requireAuth baselineProtect loadProject handler startLiveTest
 POST /api/projects/:projectId/members/invite < originCheck requireAuth baselineProtect loadProject handler inviteMember
 POST /api/projects/:projectId/members/invites/:inviteId/resend < originCheck requireAuth baselineProtect loadProject resendMemberInvite
 POST /api/projects/:projectId/pipeline/audit < originCheck requireAuth baselineProtect loadProject recordJenkinsAuditAction

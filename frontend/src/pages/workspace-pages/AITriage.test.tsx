@@ -10,10 +10,10 @@ const finding = (id: string, extra = {}) => ({
   createdAt: '2026-01-01', source: 'github_ai', remediationGuidance: null, lineStart: null, lineEnd: null, commitSha: null, ...extra,
 });
 vi.mock('../../lib/project-context', () => ({ useProject: () => ({ project: { id: 'p1', services: [], myRole: 'owner' } }) }));
-const { listFindings, createTickets } = vi.hoisted(() => ({ listFindings: vi.fn(), createTickets: vi.fn() }));
+const { listFindings, createTickets, getLiveTests } = vi.hoisted(() => ({ listFindings: vi.fn(), createTickets: vi.fn(), getLiveTests: vi.fn() }));
 vi.mock('../../lib/api', async (original) => ({
   ...await original<object>(),
-  listFindings, createTickets,
+  listFindings, createTickets, getLiveTests,
 }));
 const { default: AITriage } = await import('./AITriage');
 
@@ -22,6 +22,7 @@ const dynamic = (id: string, extra = {}) => finding(id, { source: 'csv', finding
 
 beforeEach(() => {
   createTickets.mockReset();
+  getLiveTests.mockResolvedValue({ repository: null, scannedCommit: null, approved: null, latest: null, lastResult: null, left: 20, monthly: 20 });
   listFindings.mockResolvedValue({ findings: [finding('open-one'), finding('old-one', { replaced: true }), finding('ticketed-one', { replaced: true, ticketId: 't1', ticketKey: 'VP-1', ticketStatus: 'In Progress' })] });
 });
 afterEach(cleanup);
@@ -75,7 +76,7 @@ it('assigns only what was selected in the list on screen', async () => {
 
 it('does not present an untested app as safe', async () => {
   show('/?type=dynamic');
-  expect(await screen.findByText('No dynamic findings')).toBeTruthy();
+  expect(await screen.findByText('No uploaded dynamic findings')).toBeTruthy();
   expect(screen.getByText(/does not mean the running app is safe/)).toBeTruthy();
 });
 

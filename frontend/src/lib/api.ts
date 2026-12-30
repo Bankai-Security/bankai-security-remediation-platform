@@ -533,6 +533,76 @@ export function approveRepositoryProfile(projectId: string, profileId: string, a
 }
 
 // ---------------------------------------------------------------------
+// Live tests
+// ---------------------------------------------------------------------
+
+/** What ZAP reported. Its texts quote the tested app: show them as plain text only. */
+export interface LiveProblem {
+  fingerprint: string;
+  title: string;
+  severity: "High" | "Medium" | "Low";
+  confidence: "High" | "Medium" | "Low";
+  cwe: string | null;
+  method: string;
+  path: string;
+  input: string | null;
+  attack: string | null;
+  evidence: string | null;
+  description: string;
+  solution: string;
+  file: string | null;
+  line: number | null;
+  places: number;
+}
+
+export interface LiveAppRun {
+  root: string;
+  ecosystem: "node" | "python";
+  outcome: "ran" | "could_not_test";
+  reason: string | null;
+  log: string;
+  test: {
+    version: string;
+    status: "complete" | "partial" | "failed";
+    reason: string | null;
+    routes: { known: number; answered: number; behindLogin: number };
+    problems: LiveProblem[];
+  } | null;
+}
+
+export interface LiveTest {
+  id: string;
+  commitSha: string;
+  status: "queued" | "running" | "done" | "failed";
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  /** Only when it is done. Done means that it ended, not that the app is safe. */
+  result: { apps: LiveAppRun[] } | null;
+  error: string | null;
+}
+
+export interface LiveTestsResponse {
+  repository: string | null;
+  scannedCommit: string | null;
+  /** What can be tested now. Null until a person approved the last scanned commit. */
+  approved: { profileId: string; commitSha: string } | null;
+  latest: LiveTest | null;
+  lastResult: LiveTest | null;
+  /** Tests left this month, of `monthly`. */
+  left: number;
+  monthly: number;
+}
+
+export function getLiveTests(projectId: string): Promise<LiveTestsResponse> {
+  return apiFetch(`/projects/${projectId}/live-tests`);
+}
+
+export function startLiveTest(projectId: string, profileId: string): Promise<{ liveTest: LiveTest }> {
+  return apiFetch(`/projects/${projectId}/live-tests`, { method: "POST", body: JSON.stringify({ profileId }) });
+}
+
+// ---------------------------------------------------------------------
 // Scans (Report Intake)
 // ---------------------------------------------------------------------
 

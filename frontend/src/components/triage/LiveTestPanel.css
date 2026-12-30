@@ -1,0 +1,167 @@
+.live-test {
+  margin-bottom: 28px;
+}
+
+.live-test .ws-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.live-test-note,
+.live-test-reach {
+  margin: 10px 0 0;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.live-test-note.is-error,
+.live-test-note.is-warning,
+.live-test-note.is-running {
+  padding: 10px 13px;
+  border-radius: var(--radius-md);
+}
+
+.live-test-note.is-error { background: var(--color-red-bg); color: var(--color-red); }
+.live-test-note.is-warning { background: var(--color-yellow-bg); color: var(--color-yellow-text); }
+.live-test-note.is-running { background: var(--color-blue-bg); color: var(--color-blue-text); }
+
+.live-test-retry {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.live-test .ws-empty,
+.live-test-result {
+  margin-top: 14px;
+}
+
+.live-test-meta {
+  margin: 0 0 12px;
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+}
+
+.live-test-app {
+  padding: 14px 0;
+  border-top: 1px solid var(--color-divider);
+}
+
+.live-test-app:last-child {
+  padding-bottom: 0;
+}
+
+.live-test-app-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+}
+
+.live-test-app-head h4 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.live-test-problems {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.live-test-problems > li {
+  border-top: 1px solid var(--color-divider);
+}
+
+.live-test-problem summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 11px 4px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.live-test-problem summary:focus-visible,
+.live-test-log summary:focus-visible {
+  outline: 2px solid var(--color-blue);
+  outline-offset: 2px;
+}
+
+.live-test-problem-title {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.live-test-problem summary code {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.live-test-problem-body {
+  padding: 0 4px 14px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.live-test-problem-body p {
+  max-width: 75ch;
+  margin: 0 0 10px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.live-test-problem-body dl {
+  margin: 0 0 10px;
+}
+
+.live-test-problem-body dl > div {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  gap: 14px;
+  padding: 3px 0;
+}
+
+.live-test-problem-body dt {
+  color: var(--color-text-muted);
+}
+
+.live-test-problem-body dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.live-test-log {
+  margin-top: 10px;
+  font-size: 12.5px;
+}
+
+.live-test-log summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.live-test-log pre {
+  max-height: 260px;
+  margin: 8px 0 0;
+  padding: 12px;
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--color-fill);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -1,0 +1,101 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { LiveAppRun, LiveProblem, LiveTest, LiveTestsResponse, ProjectRole } from '../../lib/api';
+
+const { getLiveTests, startLiveTest } = vi.hoisted(() => ({ getLiveTests: vi.fn(), startLiveTest: vi.fn() }));
+vi.mock('../../lib/api', async (original) => ({ ...await original<object>(), getLiveTests, startLiveTest }));
+const { default: LiveTestPanel } = await import('./LiveTestPanel');
+const { ApiError } = await import('../../lib/api');
+
+const SHA = 'a'.repeat(40);
+const problem: LiveProblem = {
+  fingerprint: 'f', title: 'SQL Injection', severity: 'High', confidence: 'Medium', cwe: 'CWE-89', method: 'GET', path: '/users/:id', input: 'q', attack: "'", evidence: '<img src=x>',
+  description: 'About it', solution: 'Do this', file: 'routes.js', line: 4, places: 1,
+};
+const tested = (extra: Partial<NonNullable<LiveAppRun['test']>> = {}): LiveAppRun => ({
+  root: '.', ecosystem: 'node', outcome: 'ran', reason: null, log: '', test: { version: '2.17.1', status: 'complete', reason: null, routes: { known: 5, answered: 4, behindLogin: 1 }, problems: [], ...extra },
+});
+const test = (status: LiveTest['status'], extra: Partial<LiveTest> = {}): LiveTest => ({ id: 't', commitSha: SHA, status, createdAt: '2026-12-30T10:00:00Z', startedAt: null, finishedAt: null, result: null, error: null, ...extra });
+const done = (...apps: LiveAppRun[]) => test('done', { finishedAt: '2026-12-30T10:10:00Z', result: { apps } });
+const answer = (extra: Partial<LiveTestsResponse> = {}): LiveTestsResponse => ({ repository: 'o/r', scannedCommit: SHA, approved: { profileId: 'p', commitSha: SHA }, latest: null, lastResult: null, left: 20, monthly: 20, ...extra });
+const onProblems = vi.fn();
+const show = async (extra: Partial<LiveTestsResponse> = {}, role: ProjectRole = 'owner') => {
+  getLiveTests.mockResolvedValue(answer(extra));
+  const view = render(<MemoryRouter><LiveTestPanel projectId="x" role={role} onProblems={onProblems} /></MemoryRouter>);
+  await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
+  return view;
+};
+const button = () => screen.getByRole('button', { name: /live test|Test running/ }) as HTMLButtonElement;
+
+beforeEach(() => { getLiveTests.mockReset(); startLiveTest.mockReset().mockResolvedValue({}); onProblems.mockReset(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+it('starts a test of what was approved, and looks again until it has ended', async () => {
+  await show();
+  expect(screen.getByText('Not tested yet')).toBeTruthy();
+  getLiveTests.mockResolvedValue(answer({ latest: test('queued') }));
+  vi.useFakeTimers();
+  await act(async () => { fireEvent.click(button()); });
+  expect(startLiveTest).toHaveBeenCalledWith('x', 'p');
+  expect(button().disabled).toBe(true);
+  expect(screen.getByText(/Waiting to start/)).toBeTruthy();
+  getLiveTests.mockResolvedValue(answer({ latest: done(tested()), lastResult: done(tested()) }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  expect(screen.getByText('Tested')).toBeTruthy();
+  const calls = getLiveTests.mock.calls.length;
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(getLiveTests).toHaveBeenCalledTimes(calls);
+});
+
+it.each<[string, Partial<LiveTestsResponse>, ProjectRole, RegExp]>([
+  ['nothing is approved', { approved: null }, 'owner', /not approved to run/],
+  ['the person may not', {}, 'editor', /Only owners and admins/],
+  ['the month is used up', { left: 0 }, 'owner', /used its 20 live tests/],
+])('cannot start when %s, and says why', async (_name, extra, role, reason) => {
+  await show(extra, role);
+  expect(button().disabled).toBe(true);
+  expect(screen.getByText(reason)).toBeTruthy();
+});
+
+it('says why a test did not start', async () => {
+  await show();
+  startLiveTest.mockRejectedValue(new ApiError(409, 'A live test is already running for this project.'));
+  fireEvent.click(button());
+  expect((await screen.findByRole('alert')).textContent).toContain('already running');
+});
+
+it('never shows an app that could not be tested as tested', async () => {
+  const broken: LiveAppRun = { ...tested(), root: 'api', outcome: 'could_not_test', reason: 'It did not answer.', log: 'boom', test: null };
+  await show({ lastResult: done(broken, tested({ status: 'partial', reason: 'ZAP ran out of time.' }), tested({ status: 'failed', reason: 'ZAP ended without a report.' })) });
+  expect(screen.queryByText('Tested')).toBeNull();
+  expect(screen.getAllByText('Could not test')).toHaveLength(2);
+  expect(screen.getByText('Partly tested')).toBeTruthy();
+  for (const text of ['It did not answer.', 'ZAP ran out of time.', 'ZAP ended without a report.', 'boom']) expect(screen.getByText(text)).toBeTruthy();
+  expect(screen.getAllByText(/no problems/)).toHaveLength(1);
+});
+
+it('does not call an app safe when nothing was found, and says what was not reached', async () => {
+  await show({ lastResult: done(tested()) });
+  expect(screen.getByText(/does not mean the running app is safe/)).toBeTruthy();
+  expect(screen.getByText(/4 of 5 known routes answered. 1 asked for a login/)).toBeTruthy();
+});
+
+it('shows a problem with its place in the code, and the app\'s own text only as text', async () => {
+  const { container } = await show({ scannedCommit: 'b'.repeat(40), lastResult: done(tested({ problems: [problem] })) });
+  expect(screen.getByText('SQL Injection')).toBeTruthy();
+  expect(screen.getByText('GET /users/:id')).toBeTruthy();
+  expect(screen.getByText('routes.js:4')).toBeTruthy();
+  expect(screen.getByText('<img src=x>')).toBeTruthy();
+  expect(container.querySelector('img')).toBeNull();
+  expect(screen.getByText(/a newer commit was scanned/)).toBeTruthy();
+  expect(onProblems).toHaveBeenLastCalledWith(1);
+});
+
+it('keeps the last result when a later test failed, and says so', async () => {
+  await show({ latest: test('failed', { error: 'The test was interrupted.' }), lastResult: done(tested()) });
+  expect(screen.getByText(/The test was interrupted/)).toBeTruthy();
+  expect(screen.getByText('Tested')).toBeTruthy();
+  expect(button().disabled).toBe(false);
+});
