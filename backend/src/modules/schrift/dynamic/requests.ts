@@ -1,7 +1,8 @@
 // Turns the routes a profile found into requests, so that ZAP knows every address and every name the code reads.
 import type { ProfiledApp } from "../profiling/types.js";
 
-export type Route = Pick<ProfiledApp["routes"][number], "method" | "path" | "file" | "line" | "inputs">;
+/** `file` and `line` are null when the code did not show the route. */
+export type Route = Pick<ProfiledApp["routes"][number], "method" | "path" | "inputs"> & { file: string | null; line: number | null };
 export interface TestRequest { method: string; /** With its query. */ path: string; headers: Record<string, string>; body: string; /** Index of its route, or null for the start page. */ route: number | null }
 
 /** Harmless values that the usual checks accept, so that a request gets past them. */

@@ -10,7 +10,7 @@ type Since = Comparison & { commitSha: string };
 export interface LinkedRun extends Omit<LiveRun, "apps"> {
   apps: Array<LiveRun["apps"][number] & {
     /** What a later test must have in common with this one to be compared. */
-    scope: { services: string; login: string };
+    scope: { services: string; login: string; routes: string };
     /** Since the last finished test. Missing when there was none. */
     since?: Partial<Record<Tested, Since>>;
   }>;
@@ -18,6 +18,8 @@ export interface LinkedRun extends Omit<LiveRun, "apps"> {
 type LinkedProblem = Problem & { match?: Match };
 
 const PAGE = 1_000;
+/** Bankai's ways to find routes. A new way finds problems that were there before, so a change makes two tests not comparable. */
+const ROUTE_SOURCES = "code, OpenAPI";
 
 /** Findings of one project and one commit. */
 async function findingsOf(supabase: SupabaseClient, projectId: string, commitSha: string): Promise<CodeFinding[]> {
@@ -63,14 +65,14 @@ export async function linkResult(supabase: SupabaseClient, test: { id: string; p
     ...run,
     apps: run.apps.map((app) => {
       const setup = approved.find((item) => item.root === app.root && item.ecosystem === app.ecosystem);
-      const scope = { services: [...setup?.services ?? []].sort().join(", ") || "none", login: setup?.login ? "yes" : "no" };
+      const scope = { services: [...setup?.services ?? []].sort().join(", ") || "none", login: setup?.login ? "yes" : "no", routes: ROUTE_SOURCES };
       const earlier = before?.result.apps?.find((item) => item.root === app.root && item.ecosystem === app.ecosystem);
       const since: Partial<Record<Tested, Since>> = {};
       for (const part of ["test", "api"] as const) {
         const [old, now] = [earlier?.[part], app[part]];
         if (!before || !old || !now || old.status === "failed" || now.status === "failed") continue;
-        const observed = (tested: typeof now, allowed: { services?: string; login?: string } | undefined) => ({
-          scope: { "the tool's version": tested.version, "the allowed databases": allowed?.services ?? null, "the login": allowed?.login ?? null },
+        const observed = (tested: typeof now, allowed: Partial<typeof scope> | undefined) => ({
+          scope: { "the tool's version": tested.version, "the allowed databases": allowed?.services ?? null, "the login": allowed?.login ?? null, "how routes are found": allowed?.routes ?? null },
           complete: tested.status === "complete", fingerprints: tested.problems.map((problem) => problem.fingerprint),
         });
         since[part] = { ...compare(observed(old, earlier?.scope), observed(now, scope)), commitSha: before.commitSha };

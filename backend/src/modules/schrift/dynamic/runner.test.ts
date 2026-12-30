@@ -248,6 +248,37 @@ describe("testing an app with ZAP", () => {
     });
   });
 
+  describe("with its own description of its routes", () => {
+    const visits = (...outputs: string[]) => { let next = 0; answers.push([/visit\.js/, { get output() { return outputs[Math.min(next++, outputs.length - 1)]!; } }]); };
+    const document = (...paths: string[]): [RegExp, { output: string }] => [/spec\.py/, { output: JSON.stringify({ documents: [{ from: "openapi.yaml", base: "", routes: paths.map((path) => ({ method: "GET", path, query: [], body: [] })) }], unreadable: [], cut: false }) }];
+
+    it("tests a described route only when it answers unlike an address that does not exist", async () => {
+      answers = [finished, alive, document("/real", "/old", "/known")];
+      // Beside both (one address), then the two; then the start page and the two known routes.
+      visits("[404,200,404]", "[200,200,200]");
+      const result = await test({ routes: [route("/known")] });
+      expect(result.described).toEqual({ from: ["openapi.yaml"], unreadable: [], added: 1, unconfirmed: 1, cut: false });
+      expect(result.test!.routes).toMatchObject({ known: 2, answered: 2 });
+      expect(files["/job/app/zap/plan.yaml"]).toContain("http://app:3000/real");
+      expect(files["/job/app/zap/plan.yaml"]).not.toContain("http://app:3000/old");
+      expect(Object.keys(JSON.parse(files["/job/app/api/openapi.json"]!).paths)).toEqual(["/known", "/real"]);
+    });
+
+    it("believes no route when every address answers the same, or none does", async () => {
+      for (const output of ["[200,200]", "[null,200]", ""]) {
+        answers = [finished, alive, document("/real")];
+        visits(output);
+        expect((await test()).described).toMatchObject({ added: 0, unconfirmed: 1 });
+      }
+    });
+
+    it("reads the description without a way out, and goes on without one", async () => {
+      answers = [finished, alive, [/spec\.py/, { code: 137, output: "" }]];
+      expect(await test()).toMatchObject({ described: null, test: { status: "complete" } });
+      expect(commands.find((command) => command.includes("spec.py /repo") || command.includes("/bankai/spec.py"))).toMatch(/--cap-drop ALL.*--network bankai-app -v \/job\/app\/repo:\/repo:ro/);
+    });
+  });
+
   it("does not start a test it has no time for, and tests nothing that did not run", async () => {
     expect((await test({}, { ...LIMITS, test: 60 })).test).toMatchObject({ status: "failed" });
     expect(ran("--name bankai-zap")).toBe(-1);

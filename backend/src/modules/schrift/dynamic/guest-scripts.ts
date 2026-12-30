@@ -153,3 +153,142 @@ const read = (line) => {
 };
 require("readline").createInterface({ input: require("fs").createReadStream(process.argv[2]) }).on("line", read).on("close", () => console.log(JSON.stringify({ cut, errors, failures })));
 `;
+
+/** Looks for OpenAPI and Swagger descriptions in the app's folder and at the usual addresses of the running app, and prints
+ *  their routes. Python, because it runs in Schemathesis's image, which can read YAML. Usage: spec.py FOLDER HOST PORT */
+export const SPEC = String.raw`
+import http.client, json, os, re, signal, sys, yaml
+FOLDER, HOST, PORT = sys.argv[1], sys.argv[2], int(sys.argv[3])
+MAX_BYTES, MAX_ROUTES = 3_000_000, 500
+ADDRESSES = ["/openapi.json", "/swagger.json", "/api-docs", "/api-docs.json", "/v3/api-docs", "/api-json", "/docs-json", "/docs/json", "/documentation/json", "/api/openapi.json",
+    "/api/swagger.json", "/api/docs-json", "/api/v1/openapi.json", "/swagger/v1/swagger.json", "/openapi.yaml", "/swagger.yaml"]
+NAME = re.compile(r"^(openapi|swagger|api-?docs?|api-?spec)([-_.]?[\w-]{0,20})\.(json|ya?ml)$", re.I)
+SKIP = {"node_modules", ".git", "venv", ".venv", "site-packages", "vendor", "test", "tests", "__tests__", "fixtures", "examples"}
+LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+documents, unreadable, cut = [], [], False
+
+def finish(*_):
+    print(json.dumps({"documents": documents, "unreadable": unreadable, "cut": cut}))
+    sys.stdout.flush()
+    os._exit(0)
+
+def late(*_):
+    global cut
+    cut = True
+    finish()
+
+signal.signal(signal.SIGALRM, late)
+signal.alarm(50)
+
+def load(text):
+    try:
+        return json.loads(text)
+    except ValueError:
+        return yaml.load(text, Loader=LOADER)
+
+def described(value):
+    return isinstance(value, dict) and ("openapi" in value or "swagger" in value) and isinstance(value.get("paths"), dict)
+
+def resolve(root, value, depth=0):
+    while isinstance(value, dict) and isinstance(value.get("$ref"), str) and depth < 10:
+        if not value["$ref"].startswith("#/"):
+            return {}
+        target = root
+        for part in value["$ref"][2:].split("/"):
+            target = target.get(part.replace("~1", "/").replace("~0", "~")) if isinstance(target, dict) else None
+        value, depth = target, depth + 1
+    return value if isinstance(value, dict) else {}
+
+def properties(root, schema, depth=0):
+    schema = resolve(root, schema)
+    names = [str(name) for name in schema["properties"]] if isinstance(schema.get("properties"), dict) else []
+    if depth < 5:
+        for key in ("allOf", "oneOf", "anyOf"):
+            for item in schema.get(key) if isinstance(schema.get(key), list) else []:
+                names += properties(root, item, depth + 1)
+    return names[:100]
+
+def base(root):
+    if isinstance(root.get("basePath"), str):
+        return root["basePath"]
+    servers = root.get("servers")
+    url = servers[0].get("url") if isinstance(servers, list) and servers and isinstance(servers[0], dict) else None
+    if not isinstance(url, str) or "{" in url:
+        return ""
+    return re.sub(r"^[a-z]+://[^/]*", "", url, flags=re.I)
+
+def add(source, root):
+    global cut
+    routes = []
+    for path, item in root["paths"].items():
+        item = resolve(root, item)
+        for method in ("get", "post", "put", "patch", "delete"):
+            operation = item.get(method)
+            if not isinstance(operation, dict):
+                continue
+            if len(routes) >= MAX_ROUTES:
+                cut = True
+                break
+            query, body = [], []
+            for group in (item.get("parameters"), operation.get("parameters")):
+                for one in group if isinstance(group, list) else []:
+                    one = resolve(root, one)
+                    if one.get("in") == "query":
+                        query.append(str(one.get("name")))
+                    elif one.get("in") == "formData":
+                        body.append(str(one.get("name")))
+                    elif one.get("in") == "body":
+                        body += properties(root, one.get("schema"))
+            content = resolve(root, operation.get("requestBody")).get("content")
+            for kind, value in content.items() if isinstance(content, dict) else []:
+                if isinstance(value, dict) and re.search("json|form", str(kind)):
+                    body += properties(root, value.get("schema"))
+            routes.append({"method": method.upper(), "path": str(path), "query": list(dict.fromkeys(query)), "body": list(dict.fromkeys(body))})
+    documents.append({"from": source, "base": base(root), "routes": routes})
+
+def served(address):
+    connection = http.client.HTTPConnection(HOST, PORT, timeout=4)
+    try:
+        connection.request("GET", address)
+        answer = connection.getresponse()
+        text = answer.read(MAX_BYTES + 1) if answer.status == 200 else b""
+        # Many apps answer every address with their start page.
+        return None if not text or len(text) > MAX_BYTES or text.lstrip()[:1] == b"<" else load(text)
+    except Exception:
+        return None
+    finally:
+        connection.close()
+
+for address in ADDRESSES:
+    value = served(address)
+    try:
+        if described(value):
+            add(address, value)
+            break
+    except Exception:
+        unreadable.append(address)
+
+found = 0
+for folder, folders, files in os.walk(FOLDER):
+    depth = 0 if folder == FOLDER else os.path.relpath(folder, FOLDER).count(os.sep) + 1
+    folders[:] = sorted(name for name in folders if name.lower() not in SKIP) if depth < 5 else []
+    for name in sorted(files):
+        full = os.path.join(folder, name)
+        if not NAME.match(name) or os.path.islink(full) or not os.path.isfile(full):
+            continue
+        short = os.path.relpath(full, FOLDER)
+        if found >= 10:
+            cut = True
+            break
+        found += 1
+        try:
+            if os.path.getsize(full) > MAX_BYTES:
+                raise ValueError("too large")
+            with open(full, encoding="utf-8", errors="replace") as file:
+                value = load(file.read())
+            if described(value):
+                add(short, value)
+        except Exception:
+            unreadable.append(short)
+finish()
+`;

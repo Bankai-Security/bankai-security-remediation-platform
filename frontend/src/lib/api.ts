@@ -590,6 +590,8 @@ export interface LiveAppRun {
   } | null;
   /** What unexpected values did. Missing in results from before it was tested. */
   api?: { version: string; status: "complete" | "partial" | "failed"; reason: string | null; routes: { known: number; tested: number }; problems: LiveProblem[] } | null;
+  /** What the app's own OpenAPI description added. Null or missing when it has none. */
+  described?: { from: string[]; unreadable: string[]; added: number; unconfirmed: number; cut: boolean } | null;
   /** Missing when there was no earlier test. */
   since?: { test?: LiveSince; api?: LiveSince };
 }

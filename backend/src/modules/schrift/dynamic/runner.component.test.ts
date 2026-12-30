@@ -70,6 +70,27 @@ http.createServer((request, response) => {
     page(url.pathname === "/" ? 200 : 404, "Home");
   });
 }).listen(3000);`,
+  // Describes two routes that its code hides, one of them only behind a login, and one that is gone.
+  "described/server.js": `
+const http = require("http"), handlers = { ["/v1/" + "greet"]: (url) => [200, "Hello " + (url.searchParams.get("name") || "")], ["/v1/" + "mine"]: (url, request) => /sid=1/.test(request.headers.cookie || "") ? [200, "You"] : [404, "Nothing"] };
+http.createServer((request, response) => {
+  const url = new URL(request.url, "http://x"), send = (status, text) => { response.writeHead(status, { "Content-Type": "text/html" }); response.end("<html><body>" + text + "</body></html>"); };
+  let body = ""; request.on("data", (part) => { body += part; });
+  request.on("end", () => {
+    if (url.pathname === "/login") { const right = /made-up($|&)/.test(body); if (right) response.setHeader("Set-Cookie", "sid=1"); return send(right ? 200 : 401, "x"); }
+    if (url.pathname === "/") return send(200, "Home");
+    const [status, text] = handlers[url.pathname]?.(url, request) ?? [404, "Nothing"]; send(status, text);
+  });
+}).listen(3000);`,
+  "described/docs/openapi.yaml": `
+openapi: 3.0.0
+servers: [{ url: "https://api.example.com/v1" }]
+paths:
+  /greet: { get: { parameters: [{ $ref: "#/components/parameters/Name" }] } }
+  /mine: { get: {} }
+  /gone: { get: {} }
+components: { parameters: { Name: { name: name, in: query } } }
+`,
   // Falls over ("crash") or never answers ("hang") when a value is null.
   "fragile/server.js": `
 require("http").createServer((request, response) => {
@@ -202,6 +223,16 @@ describe("the runner with real Docker", () => {
     const blamed = apps[1]!.api!.problems.map(({ path, file, line }) => [path, file, line]);
     expect(blamed, all).toHaveLength(2);
     expect(blamed, all).toEqual(expect.arrayContaining([["/orders", "members/server.js", 3], ["any address", null, null]]));
+  });
+
+  it("tests routes that only the app's own description names, when the app has them", async () => {
+    await clean();
+    const login = { path: "/login", format: "form" as const, fields: [{ name: "user", value: "tester" }, { name: "password", value: "made-up" }], passwordField: "password", signup: null };
+    const { apps } = await run([app({ root: "described", start: "node server.js", login })], {}, true);
+    const all = JSON.stringify(apps, null, 1).slice(0, 12_000);
+    expect(apps[0]!.described, all).toEqual({ from: ["docs/openapi.yaml"], unreadable: [], added: 2, unconfirmed: 1, cut: false });
+    expect(apps[0]!.test!.routes, all).toMatchObject({ known: 2, answered: 2 });
+    expect(apps[0]!.test!.problems, all).toContainEqual(expect.objectContaining({ rule: "40012", path: "/v1/greet", input: "name", file: null }));
   });
 
   it("does not call unexpected values a complete test when the app fell over or time ran out", async () => {

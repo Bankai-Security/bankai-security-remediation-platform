@@ -57,7 +57,23 @@ export interface AppRun {
   test: TestRun | null;
   /** What unexpected values did to its routes. Null when it did not run, or no test was asked for. */
   api: ApiRun | null;
+  /** Null when the app was not tested, or has no OpenAPI description. */
+  described: Described | null;
   seconds: number;
+}
+
+/** What the app's own OpenAPI description added to the routes known from the code. */
+export interface Described {
+  /** Files in the app's folder, or addresses of the running app. */
+  from: string[];
+  /** Files that look like a description and could not be read. */
+  unreadable: string[];
+  /** Routes the code did not show, and the running app has. They count as known. */
+  added: number;
+  /** Described routes the running app did not show to exist. They were not tested. */
+  unconfirmed: number;
+  /** Whether there was more than Bankai looks at. */
+  cut: boolean;
 }
 
 export interface TestRun {

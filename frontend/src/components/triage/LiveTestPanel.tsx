@@ -127,6 +127,18 @@ function Since({ since }: { since: LiveSince | undefined }) {
   );
 }
 
+function DescribedRoutes({ of: { from, unreadable, added, unconfirmed, cut } }: { of: NonNullable<LiveAppRun['described']> }) {
+  const routes = (count: number) => `${count} ${count === 1 ? 'route' : 'routes'}`;
+  return (
+    <p className="live-test-reach">
+      {from.length > 0 && <>The app describes its routes in <code>{from.join(', ')}</code>. {added === 0 ? 'It added none that Bankai did not know.' : `It added ${routes(added)} that the code did not show.`}</>}
+      {unconfirmed > 0 && ` ${routes(unconfirmed)} in it could not be found in the running app, and ${unconfirmed === 1 ? 'was' : 'were'} not tested.`}
+      {cut && ' It has more routes than Bankai looks at.'}
+      {unreadable.length > 0 && <> Bankai could not read <code>{unreadable.join(', ')}</code>.</>}
+    </p>
+  );
+}
+
 /** What the backend writes instead of an address when a problem is not about one route. */
 const ANY_ADDRESS = 'any address';
 
@@ -144,7 +156,7 @@ function AppResult({ app, openFinding }: { app: LiveAppRun; openFinding: OpenFin
       {reason && <p className="live-test-note is-warning">{reason}</p>}
       {test && test.status !== 'failed' && (
         <p className="live-test-reach">
-          {test.routes.known === 0 ? 'No routes were known from the code, so ZAP followed links only.' : `${test.routes.answered} of ${test.routes.known} known routes answered.`}
+          {test.routes.known === 0 ? 'No routes were known, so ZAP followed links only.' : `${test.routes.answered} of ${test.routes.known} known routes answered.`}
           {test.login?.ok && ` Bankai logged in, which opened ${test.login.opened} ${test.login.opened === 1 ? 'route' : 'routes'}.`}
           {test.routes.behindLogin > 0 && (test.login?.ok
             ? ` ${test.routes.behindLogin} refused the test account, so what is behind ${test.routes.behindLogin === 1 ? 'it' : 'them'} was not tested.`
@@ -153,6 +165,7 @@ function AppResult({ app, openFinding }: { app: LiveAppRun; openFinding: OpenFin
           {(test.routes.failing ?? 0) > 0 && ` ${test.routes.failing} returned only server errors, so ${test.routes.failing === 1 ? 'it was' : 'they were'} probably not really tested.`}
         </p>
       )}
+      {test && test.status !== 'failed' && app.described && <DescribedRoutes of={app.described} />}
       {test && test.status !== 'failed' && <Since since={app.since?.test} />}
       {test && test.status !== 'failed' && (test.problems.length === 0
         ? <p className="live-test-reach">ZAP reported no problems. This does not mean the running app is safe.</p>
