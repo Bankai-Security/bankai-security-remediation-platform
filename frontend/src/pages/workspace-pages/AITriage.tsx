@@ -50,7 +50,8 @@ export default function AITriage() {
   const [params, setParams] = useSearchParams();
   const kind: FindingKind = params.get('type') === 'dynamic' ? 'dynamic' : 'static';
   const [openId, setOpenId] = useState<string | null>(null);
-  const [liveResult, setLiveResult] = useState<LiveTest | null>(null);
+  // Undefined while it is not known, so that no number is shown for it.
+  const [liveResult, setLiveResult] = useState<LiveTest | null | undefined>(undefined);
   const [reassigning, setReassigning] = useState(false);
   const [reassigningService, setReassigningService] = useState(false);
   const [customServiceMode, setCustomServiceMode] = useState(false);
@@ -235,7 +236,7 @@ export default function AITriage() {
               onKeyDown={handleTabKey}
             >
               {label}{' '}
-              {findings && <span className="triage-tab-count">{byKind[key].filter((row) => !hiddenFromActiveTriage(row)).length + (key === 'dynamic' ? liveProblems(liveResult).length : 0)}</span>}
+              {findings && (key === 'static' || liveResult !== undefined) && <span className="triage-tab-count">{byKind[key].filter((row) => !hiddenFromActiveTriage(row)).length + (key === 'dynamic' ? liveProblems(liveResult).length : 0)}</span>}
             </button>
           ))}
         </div>

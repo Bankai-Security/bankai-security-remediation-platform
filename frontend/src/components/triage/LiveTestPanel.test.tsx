@@ -182,6 +182,20 @@ it('shows which code ran, without changing how well the app was tested', async (
   await show({ lastResult: done({ ...tested(), trace: { status: 'partial', reason: 'Time ran out before every route was called.', routes: [{ method: 'GET', path: '/users', files: ['server.js', 'lib/users.js'] }] } }) });
   expect(screen.getByText('Tested')).toBeTruthy();
   expect(screen.getByText(/Time ran out/)).toBeTruthy();
-  expect(screen.getByText('Recorded for 1 route')).toBeTruthy();
+  expect(screen.getByText('Recorded for 1 of 5 known routes')).toBeTruthy();
+  // They were not called, so nothing is known about them.
+  expect(screen.queryByText(/nothing to record/)).toBeNull();
   expect(screen.getByText(/lib\/users.js/)).toBeTruthy();
+});
+
+it('says how many routes gave nothing to record', async () => {
+  await show({ lastResult: done({ ...tested({ routes: { known: 2, answered: 1, behindLogin: 0 } }), trace: { status: 'complete', reason: null, routes: [{ method: 'GET', path: '/users', files: ['server.js'] }] } }) });
+  expect(screen.getByText('Recorded for 1 of 2 known routes')).toBeTruthy();
+  expect(screen.getByText(/The other one gave nothing to record/)).toBeTruthy();
+});
+
+it('does not speak of missing routes when every route was recorded', async () => {
+  await show({ lastResult: done({ ...tested({ routes: { known: 1, answered: 1, behindLogin: 0 } }), trace: { status: 'complete', reason: null, routes: [{ method: 'GET', path: '/users', files: ['server.js'] }] } }) });
+  expect(screen.getByText('Recorded for 1 route')).toBeTruthy();
+  expect(screen.queryByText(/nothing to record/)).toBeNull();
 });

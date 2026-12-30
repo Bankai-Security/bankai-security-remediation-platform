@@ -5,7 +5,7 @@ import LiveTestPanel from './LiveTestPanel';
 interface Props extends FindingsPanelProps {
   projectId: string | undefined;
   role: ProjectRole | undefined;
-  onLiveResult: (test: LiveTest | null) => void;
+  onLiveResult: (test: LiveTest | null | undefined) => void;
   openFinding: (id: string) => (() => void) | null;
 }
 
