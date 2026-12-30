@@ -75,7 +75,9 @@ Comparing a scan with earlier findings and updating tickets is not Schrift's wor
 
 ## Running an app
 
-`dynamic/` starts what a person approved, for exactly the commit they approved. `orchestration/live-run.ts` reads the approval and saves the result in `live_tests`. Nothing calls it yet.
+`dynamic/` starts what a person approved, for exactly the commit they approved. `orchestration/live-run.ts` reads the approval and saves the result in `live_tests`.
+
+An owner or admin starts a test with "Run live test" in AI Triage. That adds a row to `live_tests`; the worker looks for waiting rows every 15 seconds and carries out one at a time. There is no Redis queue for it. A test that a restart cut off is ended as failed after 45 minutes. `MONTHLY_TESTS` in `live-run.ts` limits what the tests can cost.
 
 1. `machine.ts` creates a Railway sandbox for this one run, with the scan sandboxes' project and token, and always destroys it. Without those settings it fails: an app never runs in the backend.
 2. Each app gets its own copy of the code, one app after the other. Its containers have no privileges, their own user, and limits on memory, processor, processes and time.

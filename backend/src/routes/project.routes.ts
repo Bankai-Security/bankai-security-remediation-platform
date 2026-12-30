@@ -10,6 +10,7 @@ import { findingRouter } from "./finding.routes.js";
 import { githubRouter } from "./github.routes.js";
 import { historyRouter } from "./history.routes.js";
 import { jiraRouter } from "./jira.routes.js";
+import { liveTestRouter } from "./live-test.routes.js";
 import { memberRouter } from "./member.routes.js";
 import { overviewRouter } from "./overview.routes.js";
 import { pipelineRouter } from "./pipeline.routes.js";
@@ -46,6 +47,7 @@ projectScoped.use("/history", historyRouter);
 projectScoped.use("/pipeline", pipelineRouter);
 projectScoped.use("/verification", verificationRouter);
 projectScoped.use("/profile", profileRouter);
+projectScoped.use("/live-tests", liveTestRouter);
 projectScoped.use("/activity", activityRouter);
 
 projectRouter.use("/:projectId", projectScoped);

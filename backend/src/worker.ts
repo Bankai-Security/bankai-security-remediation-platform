@@ -3,6 +3,7 @@ import { deliverNextPipelineEvidence, sweepPipelineDeadlines } from "./modules/q
 import { processFixPrJob } from "./jobs/fix-pr.job.js";
 import { processRepoScanJob } from "./jobs/repo-scan.job.js";
 import { processJenkinsRetryJob } from "./jobs/jenkins-retry.job.js";
+import { lookForLiveTests, sweepLiveTests } from "./jobs/live-test.job.js";
 import { env } from "./env.js";
 import { logger } from "./lib/logger.js";
 import { waitingAgeMs } from "./lib/queue-telemetry.js";
@@ -48,7 +49,7 @@ const drainEvidence = async () => {
   finally { deliveringEvidence = false; }
 };
 void drainEvidence();
-setInterval(() => { void drainEvidence(); }, 15_000).unref();
+setInterval(() => { void drainEvidence(); void lookForLiveTests(); }, 15_000).unref();
 
 // Deadlines used to apply only when someone opened Tickets. Check them here so an offline Desktop shows as timed out.
 let sweepingDeadlines = false;
@@ -59,4 +60,4 @@ const sweepDeadlines = async () => {
   catch (error) { logger.warn({err:error}, "Pipeline deadline sweep will retry"); }
   finally { sweepingDeadlines = false; }
 };
-setInterval(() => { void sweepDeadlines(); }, 60_000).unref();
+setInterval(() => { void sweepDeadlines(); void sweepLiveTests(); }, 60_000).unref();

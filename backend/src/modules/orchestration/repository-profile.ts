@@ -1,5 +1,5 @@
-// Keeps the profile a scan worked out, and what a person approved of it. Nothing runs from a profile yet. When something
-// does, it must run the approval of that exact commit, never the profile's guesses.
+// Keeps the profile a scan worked out, and what a person approved of it. A live test runs the
+// approval of that exact commit, never the profile's guesses.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { logger } from "../../lib/logger.js";

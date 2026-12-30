@@ -103,7 +103,7 @@ export default function RepositoryProfile({ projectId, role }: { projectId: stri
         {current && supported.length > 0 && <span className={`ws-badge ${approval ? 'ws-badge--pill-green' : 'ws-badge--medium'}`}>{approval ? 'Approved' : 'Not approved'}</span>}
       </div>
       <p className="ws-card-hint">
-        Bankai reads this from the files of the last scanned commit. These are guesses until you approve them. Bankai does not run any of it yet, and each new commit needs a new approval.
+        Bankai reads this from the files of the last scanned commit. These are guesses until you approve them. Bankai runs only what you approve, in a sandbox, when an owner or admin starts a live test from AI Triage. Each new commit needs a new approval.
       </p>
       {error && <div className="settings-jira-error" role="alert">{error}</div>}
       {!data && !error && <p className="ws-card-hint">Loading…</p>}

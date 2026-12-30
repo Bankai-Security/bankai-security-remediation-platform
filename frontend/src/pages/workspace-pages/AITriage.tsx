@@ -49,6 +49,7 @@ export default function AITriage() {
   const [params, setParams] = useSearchParams();
   const kind: FindingKind = params.get('type') === 'dynamic' ? 'dynamic' : 'static';
   const [openId, setOpenId] = useState<string | null>(null);
+  const [liveProblems, setLiveProblems] = useState(0);
   const [reassigning, setReassigning] = useState(false);
   const [reassigningService, setReassigningService] = useState(false);
   const [customServiceMode, setCustomServiceMode] = useState(false);
@@ -231,7 +232,7 @@ export default function AITriage() {
               onKeyDown={handleTabKey}
             >
               {label}{' '}
-              {findings && <span className="triage-tab-count">{byKind[key].filter((row) => !hiddenFromActiveTriage(row)).length}</span>}
+              {findings && <span className="triage-tab-count">{byKind[key].filter((row) => !hiddenFromActiveTriage(row)).length + (key === 'dynamic' ? liveProblems : 0)}</span>}
             </button>
           ))}
         </div>
@@ -263,10 +264,10 @@ export default function AITriage() {
         <div className="page-subtitle">Loading findings…</div>
       ) : (
         KINDS.map(({ key }) => {
-          const Panel = key === 'static' ? StaticFindings : DynamicFindings;
+          const props = { findings: byKind[key], openId, editable: canEdit(project?.myRole), busy, onOpen: openFinding, onAssign: handleMarkForJira };
           return (
             <section key={key} role="tabpanel" id={`triage-panel-${key}`} aria-labelledby={`triage-tab-${key}`} hidden={kind !== key}>
-              <Panel findings={byKind[key]} openId={openId} editable={canEdit(project?.myRole)} busy={busy} onOpen={openFinding} onAssign={handleMarkForJira} />
+              {key === 'static' ? <StaticFindings {...props} /> : <DynamicFindings {...props} projectId={project?.id} role={project?.myRole} onLiveProblems={setLiveProblems} />}
             </section>
           );
         })
