@@ -4,7 +4,7 @@ import { connectionSettings } from "./services.js";
 import type { AppToRun } from "./types.js";
 import { ZAP_IMAGE } from "./zap.js";
 
-const app = (extra: Partial<AppToRun> = {}): AppToRun => ({ root: ".", ecosystem: "node", version: "22", install: "npm ci", build: null, start: "npm start", port: 3000, services: [], settings: [], reads: [], routes: [], ...extra });
+const app = (extra: Partial<AppToRun> = {}): AppToRun => ({ root: ".", ecosystem: "node", version: "22", install: "npm ci", build: null, start: "npm start", port: 3000, services: [], notAllowed: [], settings: [], reads: [], routes: [], ...extra });
 const CLOSED = JSON.stringify({ networks: 1, reached: [] });
 
 let commands: string[];
@@ -129,7 +129,7 @@ describe("testing an app with ZAP", () => {
   it("attacks only the running app, on its closed network, and says how much it reached", async () => {
     answers = [finished, alive, [/visit\.js/, { output: "[200,404,401,500]" }]];
     const result = await test({ routes: [route("/gone"), route("/admin"), route("/x")] });
-    expect(result).toMatchObject({ outcome: "ran", test: { status: "complete", reason: null, version: "2.17.1", routes: { known: 3, answered: 2, behindLogin: 1 }, problems: [] } });
+    expect(result).toMatchObject({ outcome: "ran", test: { status: "complete", reason: null, version: "2.17.1", routes: { known: 3, answered: 1, behindLogin: 1, failing: 1 }, problems: [] } });
     const zap = commands.find((command) => command.includes("--name bankai-zap"))!;
     expect(zap).toContain("--network bankai-app");
     expect(zap).toContain("@sha256:");
@@ -149,6 +149,14 @@ describe("testing an app with ZAP", () => {
     const { outcome, test: result } = await test();
     expect(outcome).toBe("ran");
     expect(result).toMatchObject({ status, reason: expect.stringContaining(reason) });
+  });
+
+  it("does not call a test complete when a database was missing or no route worked", async () => {
+    const visit = (output: string): [RegExp, { output: string }] => [/visit\.js/, { output }];
+    answers = [finished, alive, visit("[200,200]")];
+    expect((await test({ routes: [route("/a")], notAllowed: ["MySQL"] })).test).toMatchObject({ status: "partial", reason: expect.stringContaining("uses MySQL"), routes: { answered: 1 } });
+    answers = [finished, alive, visit("[200,500]")];
+    expect((await test({ routes: [route("/a")] })).test).toMatchObject({ status: "partial", reason: expect.stringContaining("None of the known routes"), routes: { answered: 0, failing: 1 } });
   });
 
   it("does not start a test it has no time for, and tests nothing that did not run", async () => {

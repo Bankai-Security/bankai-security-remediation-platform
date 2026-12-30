@@ -565,7 +565,8 @@ export interface LiveAppRun {
     version: string;
     status: "complete" | "partial" | "failed";
     reason: string | null;
-    routes: { known: number; answered: number; behindLogin: number };
+    /** `failing` is missing in results from before it was counted. */
+    routes: { known: number; answered: number; behindLogin: number; failing?: number };
     problems: LiveProblem[];
   } | null;
 }

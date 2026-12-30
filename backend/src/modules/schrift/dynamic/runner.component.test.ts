@@ -47,6 +47,7 @@ http.createServer((request, response) => {
   const page = (text) => { response.setHeader("Content-Type", "text/html"); response.end("<html><body>" + text + "</body></html>"); };
   if (url.pathname === "/hello") return page("Hello " + name);
   if (url.pathname === "/safe") return page("Hello " + escape(name));
+  if (url.pathname === "/broken") { response.statusCode = 500; return response.end(); }
   if (url.pathname === "/admin") { response.statusCode = 401; return response.end(); }
   if (url.pathname === "/ping" && request.method === "POST") {
     let body = ""; request.on("data", (part) => { body += part; });
@@ -66,7 +67,7 @@ http.createServer((request, response) => {
   "bad/local.js": "require('http').createServer((q, r) => r.end('x')).listen(3000, '127.0.0.1');",
 };
 
-const app = (extra: Partial<AppToRun>): AppToRun => ({ root: "bad", ecosystem: "node", version: "22", install: null, build: null, start: "node escape.js serve", port: 3000, services: [], settings: [], reads: [], routes: [], ...extra });
+const app = (extra: Partial<AppToRun>): AppToRun => ({ root: "bad", ecosystem: "node", version: "22", install: null, build: null, start: "node escape.js serve", port: 3000, services: [], notAllowed: [], settings: [], reads: [], routes: [], ...extra });
 let folder: string;
 let archive: string;
 const run = (apps: AppToRun[], limits: Partial<Limits> = {}, test = false): Promise<LiveRun> => runApps(machine, { archive, commitSha: "a".repeat(40), apps, test }, { ...LIMITS, ...limits });
@@ -129,11 +130,11 @@ describe("the runner with real Docker", () => {
   it("finds the planted weaknesses with ZAP, the same ones twice, and nothing where the code is right", async () => {
     await clean();
     const route = (method: string, path: string, line: number, name?: string, place: "query" | "body" = "query") => ({ method, path, file: "weak/server.js", line, inputs: name ? [{ name, in: place }] : [] });
-    const weak = app({ root: "weak", start: "node server.js", routes: [route("GET", "/hello", 7, "name"), route("GET", "/safe", 8, "name"), route("GET", "/admin", 9), route("POST", "/ping", 10, "host", "body"), route("GET", "/gone", 11)] });
+    const weak = app({ root: "weak", start: "node server.js", routes: [route("GET", "/hello", 7, "name"), route("GET", "/safe", 8, "name"), route("GET", "/admin", 9), route("POST", "/ping", 10, "host", "body"), route("GET", "/gone", 11), route("GET", "/broken", 12)] });
     const { apps } = await run([weak, weak], {}, true);
     const all = JSON.stringify(apps, null, 1).slice(0, 12_000);
     for (const { test } of apps) {
-      expect(test, all).toMatchObject({ status: "complete", reason: null, routes: { known: 5, answered: 4, behindLogin: 1 } });
+      expect(test, all).toMatchObject({ status: "complete", reason: null, routes: { known: 6, answered: 4, behindLogin: 1, failing: 1 } });
       expect(test!.problems, all).toContainEqual(expect.objectContaining({ rule: "40012", severity: "High", method: "GET", path: "/hello", input: "name", file: "weak/server.js", line: 7 }));
       expect(test!.problems, all).toContainEqual(expect.objectContaining({ rule: "90020", severity: "High", method: "POST", path: "/ping", input: "host", line: 10 }));
       expect(test!.problems.filter((problem) => problem.path === "/safe" && problem.severity === "High"), all).toEqual([]);

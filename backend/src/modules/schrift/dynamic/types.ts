@@ -14,6 +14,8 @@ export interface AppToRun {
   port: number;
   /** Databases and queues to start beside it, by the profile's names. */
   services: string[];
+  /** Databases and queues the code uses, but nobody allowed. What needs them cannot work in the test. */
+  notAllowed: string[];
   /** Made-up values a person entered. */
   settings: Array<{ name: string; value: string }>;
   /** Names of all settings the code reads, so that database addresses can be filled in. */
@@ -51,8 +53,9 @@ export interface TestRun {
   /** "complete" means that ZAP finished, not that the app is safe. "partial" and "failed" always have a reason. */
   status: "complete" | "partial" | "failed";
   reason: string | null;
-  /** How much of the app was reached: routes known from the code, those that answered, and those that asked for a login. */
-  routes: { known: number; answered: number; behindLogin: number };
+  /** How much of the app was reached: routes known from the code, those that answered, those that asked for a login, and those that
+   *  gave nothing but server errors. The last kind does not count as answered. */
+  routes: { known: number; answered: number; behindLogin: number; failing: number };
   problems: Problem[];
 }
 

@@ -12,7 +12,7 @@ export function approvedApps(stored: StoredProfile | null): AppToRun[] {
   if (!stored || !apps.length) throw new Error("No app of this commit is approved to run.");
   return apps.map(({ root, ecosystem, version, install, build, start, port, services, settings }) => {
     const found = stored.profile.apps.find((app) => app.root === root && app.ecosystem === ecosystem);
-    return { root, ecosystem, version, install, build, start, port, services, settings, reads: found?.settings.map((setting) => setting.name) ?? [], routes: found?.routes ?? [] };
+    return { root, ecosystem, version, install, build, start, port, services, notAllowed: found?.services.map((service) => service.name).filter((name) => !services.includes(name)) ?? [], settings, reads: found?.settings.map((setting) => setting.name) ?? [], routes: found?.routes ?? [] };
   });
 }
 

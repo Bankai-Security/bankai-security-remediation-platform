@@ -95,8 +95,8 @@ Before any code of the app runs, the runner itself tries to leave both networks.
 
 ZAP is pinned to one exact image and runs on the app's closed network, so it can reach the app and nothing else. It gets the routes the profile found, with a harmless value for every input; it follows links only when no route is known. Rules that send attacks are a fixed list in `zap.ts`.
 
-- A test is `complete` only when ZAP finished in time, the app was still running, and every problem was kept. Otherwise it is `partial` or `failed`, with a reason. Complete does not mean safe.
-- The result says how many known routes answered and how many asked for a login, because those behind a login were not tested.
+- A test is `complete` only when ZAP finished in time, the app was still running, every problem was kept, every database the code uses was allowed, and at least one known route worked. Otherwise it is `partial` or `failed`, with a reason. Complete does not mean safe.
+- The result says how many known routes answered, how many asked for a login and how many gave only server errors, because the last two were not really tested.
 - A problem's fingerprint covers the app, rule, method, route and input, not the attack, so it is the same in a later test.
 - Results are not findings. They make no tickets.
 
