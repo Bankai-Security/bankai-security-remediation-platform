@@ -54,7 +54,7 @@ It passes on the baseline commit too, apart from one recorded difference: the pi
 |---|---|
 | Sign-in, session, request origin | `regression/api` |
 | Project creation and access | `regression/api` |
-| All 129 routes and their guards | `regression/api-routes.txt` |
+| All 131 routes and their guards | `regression/api-routes.txt` |
 | CSV findings, deduplication | `regression/api`, `findings/csv-ingest` |
 | Repository scan, normalised findings, fingerprints, scanner options | `regression/repo-scan` |
 | Tickets, Jira issue creation | `regression/api`, `tickets/ticketing`, `integrations/jira/jira` |
