@@ -21,6 +21,7 @@
     "test:component:junit": "vitest run --config vitest.component.config.ts --reporter=default --reporter=junit --outputFile.junit=reports/component-junit.xml",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:integration:junit": "vitest run --config vitest.integration.config.ts --reporter=default --reporter=junit --outputFile.junit=reports/integration-junit.xml",
+    "test:runner": "vitest run --config vitest.runner.config.ts",
     "test:container": "docker build --progress=plain -t bankai-backend-component:phase2 . && vitest run --config vitest.container.config.ts",
     "test:container:junit": "vitest run --config vitest.container.config.ts --reporter=default --reporter=junit --outputFile.junit=reports/container-junit.xml"
   },

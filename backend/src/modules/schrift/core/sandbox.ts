@@ -71,12 +71,13 @@ async function create(options: Parameters<typeof Sandbox.create>[0] & object): P
   }
 }
 
-async function destroyLeftovers(client: { token: string; authType: "project-token"; environmentId: string }): Promise<void> {
+/** Also for live tests: both kinds of machine live in the same project and end well within an hour. */
+export async function destroyLeftovers(client: { token: string; authType: "project-token"; environmentId: string }): Promise<void> {
   try {
     for (const { id, status, createdAt } of await Sandbox.list(client)) {
       if (status === "DESTROYED" || status === "DESTROYING" || Date.now() - Date.parse(createdAt) < LEFTOVER_MINUTES * 60_000) continue;
       await (await Sandbox.connect(id, client)).destroy();
-      logger.warn({ sandboxId: id }, "Destroyed a sandbox that an earlier scan left behind");
+      logger.warn({ sandboxId: id }, "Destroyed a sandbox that an earlier job left behind");
     }
   } catch (err) {
     logger.warn({ err }, "Could not look for sandboxes left behind");

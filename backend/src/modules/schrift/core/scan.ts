@@ -179,14 +179,19 @@ export async function scanArchive(archive: string, repo: string, commitSha: stri
   } finally { await rm(base, { recursive: true, force: true }); }
 }
 
+/** Downloads the code of exactly one commit. */
+export async function fetchArchive(creds: GithubCredentials, commitSha: string, archive: string): Promise<void> {
+  const response = await fetch(`https://api.github.com/repos/${creds.repo}/tarball/${commitSha}`, { headers: { Authorization: `Bearer ${creds.token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" } });
+  if (!response.ok || !response.body) throw new Error(`Could not fetch pinned repository archive (${response.status}).`);
+  await pipeline(response.body, createWriteStream(archive));
+}
+
 /** Scans one commit, in a sandbox when one is configured. A sandbox that fails fails the scan: it never runs here instead. */
 export async function scanRepository(creds: GithubCredentials, commitSha: string): Promise<RepositoryScan> {
   const sandbox = sandboxSettings();
   const base = await mkdtemp(join(tmpdir(), "bankai-archive-")); const archive = join(base, "repo.tar.gz");
   try {
-    const response = await fetch(`https://api.github.com/repos/${creds.repo}/tarball/${commitSha}`, { headers: { Authorization: `Bearer ${creds.token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" } });
-    if (!response.ok || !response.body) throw new Error(`Could not fetch pinned repository archive (${response.status}).`);
-    await pipeline(response.body, createWriteStream(archive));
+    await fetchArchive(creds, commitSha, archive);
     logger.info({ repo: creds.repo, commitSha, sandbox: Boolean(sandbox) }, "Running Bankai repository scanner set");
     return sandbox ? await scanInSandbox(sandbox, { archive, repo: creds.repo, commitSha }) : await scanArchive(archive, creds.repo, commitSha);
   } finally { await rm(base, { recursive: true, force: true }); }
