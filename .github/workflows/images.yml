@@ -30,6 +30,7 @@ jobs:
       - run: bash .github/scripts/railway-start.sh bankai-backend-component:phase2
       - run: bash .github/scripts/scan-job.sh bankai-backend-component:phase2
       - run: bash .github/scripts/scan-network.sh bankai-backend-component:phase2
+      - run: bash .github/scripts/scan-maven.sh bankai-backend-component:phase2
 
   # Made-up apps, one of them hostile, in the containers that live tests use. The computer is thrown away afterwards.
   app-runner:

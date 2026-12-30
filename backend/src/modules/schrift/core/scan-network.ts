@@ -11,7 +11,7 @@ export const SCAN_HOSTS: ReadonlySet<string> = new Set([
   "registry.npmjs.org", // npm audit
   "pypi.org", "files.pythonhosted.org", // pip and pip-audit
   "api.osv.dev", "api.deps.dev", // OSV-Scanner, and pip-audit when PyPI does not answer
-  "repo.maven.apache.org", "repo1.maven.org", // parents and dependencies of a pom.xml
+  "repo.maven.apache.org", "repo1.maven.org", "maven-central.storage-download.googleapis.com", // parents and dependencies of a pom.xml
 ]);
 
 /** Drops everything the scan's user sends, except to the proxy. That includes names it would look up. */

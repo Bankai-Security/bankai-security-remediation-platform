@@ -17,7 +17,7 @@ const includes = (paths: string[] | undefined, path: string) => paths?.some((ite
 /** Files for which Trivy also reads other servers. What it says about any other file does not depend on them. */
 const TRIVY_FETCHES = /(?:^|[\\/])(?:pom\.xml|[^\\/]+\.(?:jar|war|ear|par|tf|tf\.json))$/i;
 
-/** Why a host that the scan may not reach could hide this finding, or null. */
+/** Why a host that the scan got no answer from could hide this finding, or null. */
 export function couldNotReach(scan: Pick<RepositoryScan, "scanners">, finding: AbsentFinding): string | null {
   const scanner = scannerName(finding);
   const hosts = [...new Set(runsOf(scan.scanners, scanner).flatMap((run) => run.unreached ?? []))];

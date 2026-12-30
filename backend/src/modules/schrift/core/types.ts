@@ -19,7 +19,7 @@ export interface ScannerRun {
   settings?: string;
   startedAt?: string;
   durationMs?: number;
-  /** Hosts it asked for that a scan may not reach; see couldNotReach. */
+  /** Hosts it asked for that a scan may not reach, or that refused to answer; see couldNotReach. */
   unreached?: string[];
 }
 
