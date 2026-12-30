@@ -13,6 +13,7 @@ import { loadJiraCreds } from "../integrations/jira/credentials.js";
 import { fetchAlreadyTicketedFingerprints, updateTicketsForChangedFindings } from "../tickets/jira-sync.js";
 import { judgeAbsentFindings, noteUnverifiedFindings, STORED_FINDING_COLUMNS, toExisting, type StoredFinding } from "./absent-findings.js";
 import { reviewMergedFixes } from "./merged-fixes.js";
+import { saveRepositoryProfile } from "./repository-profile.js";
 
 // The repo-scan pipeline: scan a pinned repository revision -> diff against
 // existing findings -> upsert into `findings`, same as the CSV path.
@@ -64,6 +65,7 @@ export async function runFullRepoScan(input: RunRepoScanInput): Promise<RepoScan
   const { supabase, projectId, scanId, github, slaPolicyDays, defaultService } = input;
   const commitSha = input.headSha ?? await getBranchHeadSha(github.creds, github.defaultBranch);
   const scan = await scanRepository(github.creds, commitSha);
+  await saveRepositoryProfile(supabase, { projectId, repository: github.creds.repo, commitSha, profile: scan.profile });
   if (!scan.complete) {
     const failed = scan.scanners.filter((run) => run.status === "failed").map((run) => run.scanner).join(", ");
     await supabase.from("scans").update({ commit_sha: commitSha, scanner_runs: scan.scanners, scan_complete: false }).eq("id", scanId);

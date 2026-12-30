@@ -33,7 +33,7 @@ These ran on GitHub on this branch, not on the baseline commits. The branch does
 |---|---|
 | Images: Kido (also starts and answers `/v1/health`), four Jenkins images, the live test app | Build |
 | Jenkins plugin (Maven) | Pass |
-| All 70 migrations on an empty database | Apply |
+| All 71 migrations on an empty database | Apply |
 | Organisation rules in the database | Pass |
 
 The lockfile runner's image test had only run on Windows and could not write its own files on Linux, which is fixed. It rebuilds real lockfiles from public registries; see the `image-lockfile-runner` check for its result.
@@ -54,7 +54,7 @@ It passes on the baseline commit too, apart from one recorded difference: the pi
 |---|---|
 | Sign-in, session, request origin | `regression/api` |
 | Project creation and access | `regression/api` |
-| All 129 routes and their guards | `regression/api-routes.txt` |
+| All 131 routes and their guards | `regression/api-routes.txt` |
 | CSV findings, deduplication | `regression/api`, `findings/csv-ingest` |
 | Repository scan, normalised findings, fingerprints, scanner options | `regression/repo-scan` |
 | Tickets, Jira issue creation | `regression/api`, `tickets/ticketing`, `integrations/jira/jira` |

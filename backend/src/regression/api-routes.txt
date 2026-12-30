@@ -46,6 +46,7 @@ GET /api/projects/:projectId/jira/oauth/sites < originCheck requireAuth baseline
 GET /api/projects/:projectId/members < originCheck requireAuth baselineProtect loadProject listMembers
 GET /api/projects/:projectId/overview < originCheck requireAuth baselineProtect loadProject getOverview
 GET /api/projects/:projectId/pipeline/deployment-settings < originCheck requireAuth baselineProtect loadProject getJenkinsDeploymentSettings
+GET /api/projects/:projectId/profile < originCheck requireAuth baselineProtect loadProject getRepositoryProfile
 GET /api/projects/:projectId/scans < originCheck requireAuth baselineProtect loadProject listScans
 GET /api/projects/:projectId/scans/:scanId < originCheck requireAuth baselineProtect loadProject getScan
 GET /api/projects/:projectId/tickets < originCheck requireAuth baselineProtect loadProject listTickets
@@ -126,4 +127,5 @@ POST /api/team-invites/:token/accept < originCheck requireAuth baselineProtect a
 POST /api/team-invites/:token/decline < originCheck requireAuth baselineProtect declineTeamInvite
 POST /api/webhooks/github/:projectId < rawParser handleGithubWebhook
 PUT /api/projects/:projectId/pipeline/deployment-settings < originCheck requireAuth baselineProtect loadProject saveJenkinsDeploymentSettings
+PUT /api/projects/:projectId/profile/approval < originCheck requireAuth baselineProtect loadProject handler approveRepositoryProfile
 PUT /api/projects/:projectId/verification < originCheck requireAuth baselineProtect loadProject handler setVerificationProvider

@@ -458,6 +458,71 @@ export function updateSlaPolicy(projectId: string, input: SlaPolicyDays): Promis
 }
 
 // ---------------------------------------------------------------------
+// Repository profile
+// ---------------------------------------------------------------------
+
+/** What Bankai worked out, and where it saw it. */
+export interface Inferred<T> { value: T; from: string }
+
+export interface ProfiledApp {
+  root: string;
+  ecosystem: "node" | "python" | "other";
+  name: string;
+  supported: boolean;
+  reason: string | null;
+  framework: Inferred<string> | null;
+  runtime: Inferred<string> | null;
+  install: Inferred<string> | null;
+  build: Inferred<string> | null;
+  start: Inferred<string> | null;
+  test: Inferred<string> | null;
+  port: Inferred<number> | null;
+  services: { name: string; from: string }[];
+  settings: { name: string; from: string; optional: boolean; secret: boolean }[];
+  routes: { method: string; path: string; file: string; line: number }[];
+  missing: ("start" | "port" | "lockfile" | "runtime")[];
+}
+
+/** What a person approved for one app. */
+export interface ApprovedApp {
+  root: string;
+  ecosystem: "node" | "python";
+  install: string | null;
+  build: string | null;
+  start: string;
+  test: string | null;
+  port: number;
+  services: string[];
+  network: boolean;
+}
+
+export interface ProfileApproval { apps: ApprovedApp[]; approvedAt: string }
+
+export interface RepositoryProfileResponse {
+  repository: string | null;
+  scannedCommit: string | null;
+  /** Null when the last scanned commit has no profile. */
+  current: {
+    id: string;
+    commitSha: string;
+    createdAt: string;
+    profile: { version: number; monorepo: boolean; apps: ProfiledApp[]; incomplete: string | null };
+    approval: ProfileApproval | null;
+  } | null;
+  /** What was approved for an earlier commit. It approves nothing for this one. */
+  suggested: ApprovedApp[];
+}
+
+export function getRepositoryProfile(projectId: string): Promise<RepositoryProfileResponse> {
+  return apiFetch(`/projects/${projectId}/profile`);
+}
+
+/** An empty list withdraws the approval. */
+export function approveRepositoryProfile(projectId: string, profileId: string, apps: ApprovedApp[]): Promise<{ approval: ProfileApproval | null }> {
+  return apiFetch(`/projects/${projectId}/profile/approval`, { method: "PUT", body: JSON.stringify({ profileId, apps }) });
+}
+
+// ---------------------------------------------------------------------
 // Scans (Report Intake)
 // ---------------------------------------------------------------------
 

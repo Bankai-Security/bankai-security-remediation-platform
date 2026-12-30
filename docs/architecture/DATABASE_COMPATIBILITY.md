@@ -2,6 +2,8 @@
 
 The restructuring adds no migration and changes no table, policy, function or query. Database access moved with the files that hold it.
 
+Added since: `repository_profiles` (migration `20261230120000`). Workers add rows and cannot change them. Owners and admins can change only the three approval columns, and only in their own name. `supabase/tests/repository_profiles.sql` checks this. Without the table, scans still work and no profile is saved, so the migration can run before or after the release.
+
 - Row-level security stays the main guard. The API uses the signed-in user's client where it did before. Workers use the service role.
 - `finding.fingerprint` values are stored, so the way they are made must not change.
 - The `database` check applies every migration to an empty database and tests the organisation rules. It never touches staging or production.
