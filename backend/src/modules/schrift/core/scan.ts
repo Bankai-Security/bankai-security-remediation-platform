@@ -12,7 +12,7 @@ import { auditNpmLockfiles, npmLockfiles } from "../dependency/npm-audit.js";
 import { osvArgs } from "../dependency/osv.js";
 import { isPipAuditAdvisoryServiceFailure, parsePipAuditOutput, pipAuditArgs } from "../dependency/pip-audit.js";
 import { manifestPath, readRequirements, removeEscapingLinks, resolveRequirements, type PartialPythonAudits } from "../dependency/python-requirements.js";
-import { trivyArgs } from "../dependency/trivy.js";
+import { refusingMavenServer, TRIVY_CONFIG, trivyArgs } from "../dependency/trivy.js";
 import { profileRepository } from "../profiling/profile.js";
 import { banditArgs } from "../static/bandit.js";
 import { gitleaksArgs } from "../static/gitleaks.js";
@@ -56,21 +56,27 @@ async function scanDirectory(root: string, workspace: string, repo: string, sha:
       try {
         result = await scanner(name, command, args, cwd, parse, allowFindings);
       } catch (primaryError) {
-        if (name !== "pip-audit") throw primaryError;
-
-        // pip-audit defaults to the PyPI advisory service. Retry against OSV
-        // when that service or request fails so a transient PyPI outage does
-        // not block remediation verification when the alternate feed works.
-        const primaryReason = primaryError instanceof Error ? primaryError.message : "Scanner failed.";
-        if (!isPipAuditAdvisoryServiceFailure(primaryError)) throw primaryError;
-        logger.warn({ scanner: name, service: "pypi", reason: primaryReason }, "pip-audit primary advisory service failed; retrying with OSV");
-        try {
-          result = await scanner(name, command, ["--vulnerability-service", "osv", ...args], cwd, parse, allowFindings);
-          result.run.version = `${result.run.version} (OSV fallback)`;
-          result.run.advisories = "osv.dev, live";
-        } catch (fallbackError) {
-          const fallbackReason = fallbackError instanceof Error ? fallbackError.message : "Scanner failed.";
-          throw new Error(`PyPI audit failed: ${primaryReason}; OSV fallback failed: ${fallbackReason}`);
+        const maven = name === "trivy" ? refusingMavenServer(primaryError) : null;
+        if (maven) {
+          logger.warn({ scanner: name, server: maven }, "A Maven server refused Trivy; retrying without Maven lookups");
+          result = await scanner(name, command, [...args, "--offline-scan"], cwd, parse, allowFindings);
+          Object.assign(result.run, { unreached: [maven], repeatable: false, reason: `${maven} refused to answer because it was asked too much, so packages that only it lists were not checked.` });
+        } else if (name !== "pip-audit") throw primaryError;
+        else {
+          // pip-audit defaults to the PyPI advisory service. Retry against OSV
+          // when that service or request fails so a transient PyPI outage does
+          // not block remediation verification when the alternate feed works.
+          const primaryReason = primaryError instanceof Error ? primaryError.message : "Scanner failed.";
+          if (!isPipAuditAdvisoryServiceFailure(primaryError)) throw primaryError;
+          logger.warn({ scanner: name, service: "pypi", reason: primaryReason }, "pip-audit primary advisory service failed; retrying with OSV");
+          try {
+            result = await scanner(name, command, ["--vulnerability-service", "osv", ...args], cwd, parse, allowFindings);
+            result.run.version = `${result.run.version} (OSV fallback)`;
+            result.run.advisories = "osv.dev, live";
+          } catch (fallbackError) {
+            const fallbackReason = fallbackError instanceof Error ? fallbackError.message : "Scanner failed.";
+            throw new Error(`PyPI audit failed: ${primaryReason}; OSV fallback failed: ${fallbackReason}`);
+          }
         }
       }
       const rows = normalizeScannerFindings(name, result.value, repo, sha, root);
@@ -97,7 +103,9 @@ async function scanDirectory(root: string, workspace: string, repo: string, sha:
   const files = await readdir(root, { recursive: true });
   const names = files.map(String);
   const ignoreFile = await access(join(root, ".trivyignore")).then(() => join(root, ".trivyignore"), () => null);
-  await invoke("trivy", "trivy", trivyArgs(root, ignoreFile), false, undefined, undefined, workspace);
+  const trivyConfig = join(workspace, "trivy-config.yaml");
+  await writeFile(trivyConfig, TRIVY_CONFIG);
+  await invoke("trivy", "trivy", trivyArgs(root, ignoreFile, trivyConfig), false, undefined, undefined, workspace);
   await invoke("semgrep", "semgrep", semgrepArgs(root), true, undefined, undefined, SEMGREP_RULES);
   await invoke("gitleaks", "gitleaks", gitleaksArgs(root));
   const addSkipped = (name: string, reason: string) => runs.push({ scanner: name, version: "not-run", findings: 0, status: "skipped", reason });

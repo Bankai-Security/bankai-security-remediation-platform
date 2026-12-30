@@ -117,6 +117,12 @@ describe("what a scan was refused", () => {
     expect(() => refusing({ trivy: ["<b>"] })).toThrow("no report");
   });
 
+  it("adds to what the scan itself says a server did not answer", () => {
+    const scan = refusing({ trivy: ["repo.example.com"] }, { unreached: ["repo.maven.apache.org"], reason: "Refused." });
+    expect(scan.scanners[0]).toMatchObject({ unreached: ["repo.maven.apache.org", "repo.example.com"] });
+    expect(whyNotChecked(refusing({}, { unreached: ["repo.maven.apache.org"] }), { findingType: "trivy", filePath: "pom.xml" })).toBe("trivy could not reach repo.maven.apache.org.");
+  });
+
   it("keeps a missing finding from looking fixed, but only where another server matters", () => {
     const missing = (filePath: string | null, findingType = "trivy") => whyNotChecked(refusing({ trivy: ["repo.example.com"] }), { findingType, filePath });
     expect(missing("pom.xml")).toBe("trivy could not reach repo.example.com.");

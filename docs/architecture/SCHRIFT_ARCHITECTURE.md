@@ -70,6 +70,7 @@ A profile that cannot be worked out or saved never fails a scan. `modules/orches
 In a sandbox, `core/scan-guard.ts` starts first, as root. It lets the scan's user reach nothing but a proxy on the same machine, then starts the scan as that user. The proxy (`core/scan-network.ts`) connects only to the servers in `SCAN_HOSTS`, over HTTPS. If the limit cannot be set, the scan fails.
 
 - A scanner that asks for another server, such as a Maven repository named in a `pom.xml`, is refused. The scanner's run then says so ("partly checked"), and a finding that such a server could hide is not called gone (`couldNotReach` in `core/evidence.ts`).
+- Maven Central refuses a computer that asks too much. Trivy then asks its copy at Google. If that refuses too, Trivy runs again without Maven lookups, and the scan is "partly checked" in the same way. `.github/scripts/scan-maven.sh` tests both.
 - `.github/scripts/scan-network.sh` compares a scan with and without the guard, and puts hostile code in place of the scan.
 
 ## Adding a scanner

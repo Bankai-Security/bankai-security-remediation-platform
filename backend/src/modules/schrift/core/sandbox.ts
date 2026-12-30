@@ -85,6 +85,7 @@ export async function destroyLeftovers(client: { token: string; authType: "proje
 
 const text = z.string().nullable();
 const strings = z.array(z.string());
+const hostName = z.string().regex(/^[a-z0-9. -]+$/).max(253);
 const link = z.string().regex(/^https?:\/\//i).nullable().catch(null);
 
 function resultSchema(commitSha: string) {
@@ -99,6 +100,7 @@ function resultSchema(commitSha: string) {
     scanners: z.array(z.object({
       scanner: z.string(), version: z.string(), findings: z.number(), status: z.enum(["complete", "skipped", "failed"]), reason: z.string().optional(), rules: z.string().optional(),
       advisories: z.string().optional(), repeatable: z.boolean().optional(), settings: z.string().optional(), startedAt: z.string().optional(), durationMs: z.number().optional(),
+      unreached: z.array(hostName).max(20).optional(),
     })).min(1),
     filesScanned: z.number(),
     files: strings,
@@ -111,7 +113,7 @@ function resultSchema(commitSha: string) {
   });
 }
 
-const refusedSchema = z.object({ refused: z.record(z.string(), z.array(z.string().regex(/^[a-z0-9. -]+$/).max(253)).max(20)) });
+const refusedSchema = z.object({ refused: z.record(z.string(), z.array(hostName).max(20)) });
 
 /** Notes on each scanner which hosts it was refused. It comes from the guard, which the scan cannot change. */
 export function withRefused(scan: RepositoryScan, guardOutput: string): RepositoryScan {
@@ -124,7 +126,7 @@ export function withRefused(scan: RepositoryScan, guardOutput: string): Reposito
       const hosts = Object.hasOwn(refused, run.scanner) ? refused[run.scanner]! : [];
       if (!hosts.length) return run;
       const reason = `Bankai's scans may not reach ${hosts.slice(0, 5).join(", ")}${hosts.length > 5 ? ` and ${hosts.length - 5} more` : ""}, so what is only there was not checked.`;
-      return { ...run, unreached: hosts, reason: [run.reason, reason].filter(Boolean).join(" ") };
+      return { ...run, unreached: [...new Set([...run.unreached ?? [], ...hosts])], reason: [run.reason, reason].filter(Boolean).join(" ") };
     }),
   };
 }
