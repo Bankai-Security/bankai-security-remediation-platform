@@ -31,6 +31,8 @@ Code from a customer's repository, including its build and its dependencies' ins
 
 **Scans.** Scanners only read the code, but they read hostile files. `schrift/core/sandbox.ts` can run each scan in a Railway sandbox, a virtual machine of its own that is destroyed afterwards. It is off until its three settings exist ([RAILWAY_COMPATIBILITY.md](RAILWAY_COMPATIBILITY.md)). The sandbox runs the backend's own image, so the scanners and rules are the same. It gets the code and no secret. If it fails, the scan fails: it never runs in the backend instead.
 
+**Live tests.** An app is started in a sandbox of the same kind, with one more lock: its containers have no way out of the machine's inner network, and installs reach only package registries (`schrift/dynamic`). Nothing calls it yet.
+
 **Kido's tests.** Choosing their runner is open, and needs a cost decision by the founder.
 
 ## 5. Kido proposes, Bankai decides
