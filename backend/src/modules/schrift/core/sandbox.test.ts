@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { RepositoryScan } from "./types.js";
 
 const { api, SandboxFailedError } = vi.hoisted(() => ({
   api: { create: vi.fn(), list: vi.fn(), connect: vi.fn() },
@@ -9,8 +10,9 @@ const { api, SandboxFailedError } = vi.hoisted(() => ({
 }));
 vi.mock("railway", () => ({ Sandbox: api, SandboxFailedError }));
 
-const { readResult, sandboxSettings, scanInSandbox } = await import("./sandbox.js");
+const { readResult, sandboxSettings, scanInSandbox, withRefused } = await import("./sandbox.js");
 const { scanRepository } = await import("./scan.js");
+const { whyNotChecked } = await import("./evidence.js");
 
 const SHA = "a".repeat(40);
 const settings = { token: "made-up", environmentId: "scan-env", image: "ghcr.io/acme/scan:1" };
@@ -40,7 +42,7 @@ beforeEach(async () => {
       write: vi.fn(async (_path: string, open: () => AsyncIterable<Uint8Array>) => { for await (const part of open()) machine.uploaded += Buffer.from(part).toString(); }),
       stat: vi.fn(async () => ({ size: output.length })), read: vi.fn(async () => output),
     },
-    exec: vi.fn(async () => ({ exitCode: 0, stderr: "", timedOut: false })), destroy: vi.fn(async () => undefined),
+    exec: vi.fn(async () => ({ exitCode: 0, stdout: '{"refused":{}}\n', stderr: "", timedOut: false })), destroy: vi.fn(async () => undefined),
   };
   api.create.mockReset().mockResolvedValue(machine);
   api.list.mockReset().mockResolvedValue([]);
@@ -58,12 +60,15 @@ describe("a scan in a sandbox", () => {
     expect(machine.uploaded).toBe("the code");
     expect(machine.exec.mock.calls[0][0]).not.toContain("made-up");
     expect(machine.exec.mock.calls[0][1]).not.toHaveProperty("env");
+    // Only the guard is started. It limits the network and then starts the scan.
+    expect(machine.exec.mock.calls[0][0]).toMatch(/^exec node \S+\/scan-guard\.js 1800 acme\/shop a{40} /);
     expect(machine.destroy).toHaveBeenCalledOnce();
   });
 
   it.each([
     ["the scan fails", () => machine.exec.mockResolvedValue({ exitCode: 1, stderr: "boom", timedOut: false }), "boom"],
     ["the scan takes too long", () => machine.exec.mockResolvedValue({ exitCode: -1, stderr: "", timedOut: true }), "stopped"],
+    ["the guard says nothing about the network", () => machine.exec.mockResolvedValue({ exitCode: 0, stdout: "", stderr: "", timedOut: false }), "no report about the network"],
     ["the code cannot be sent", () => machine.files.write.mockRejectedValue(new Error("no connection")), "no connection"],
     ["the result is too large", () => machine.files.stat.mockResolvedValue({ size: 1e9 }), "too large"],
     ["the machine is on a private network", () => { machine.networkIsolation = "PRIVATE"; }, "not isolated"],
@@ -99,6 +104,26 @@ describe("a scan in a sandbox", () => {
     await scan();
     expect(api.connect.mock.calls.map(([id]) => id)).toEqual(["old"]);
     expect(old.destroy).toHaveBeenCalledOnce();
+  });
+});
+
+describe("what a scan was refused", () => {
+  const scanned = (extra = {}) => ({ findings: [], filesScanned: 1, files: ["pom.xml", "Dockerfile"], scanners: [{ scanner: "trivy", version: "1", findings: 0, status: "complete", ...extra }], complete: true }) as unknown as RepositoryScan;
+  const refusing = (refused: object, extra = {}) => withRefused(scanned(extra), JSON.stringify({ refused }));
+
+  it("is written on the scanner that asked, beside what was already said", () => {
+    expect(refusing({ trivy: ["repo.example.com"] }, { reason: "Partly." }).scanners[0]).toMatchObject({ status: "complete", unreached: ["repo.example.com"], reason: "Partly. Bankai's scans may not reach repo.example.com, so what is only there was not checked." });
+    expect(refusing({ osv: ["x.example"] }).scanners[0]).not.toHaveProperty("reason");
+    expect(() => refusing({ trivy: ["<b>"] })).toThrow("no report");
+  });
+
+  it("keeps a missing finding from looking fixed, but only where another server matters", () => {
+    const missing = (filePath: string | null, findingType = "trivy") => whyNotChecked(refusing({ trivy: ["repo.example.com"] }), { findingType, filePath });
+    expect(missing("pom.xml")).toBe("trivy could not reach repo.example.com.");
+    expect(missing(null)).toBe("trivy could not reach repo.example.com.");
+    expect(missing("Dockerfile")).toBeNull();
+    expect(missing("gone/pom.xml")).toBeNull();
+    expect(whyNotChecked(refusing({}), { findingType: "trivy", filePath: "pom.xml" })).toBeNull();
   });
 });
 

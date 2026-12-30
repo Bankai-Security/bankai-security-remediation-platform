@@ -65,12 +65,19 @@ Each scan also works out how the repository is built and run: its Node.js and Py
 
 A profile that cannot be worked out or saved never fails a scan. `modules/orchestration/repository-profile.ts` saves it. What runs from a profile uses the approval, never the guess. Raise `PROFILER_VERSION` when the same commit would give a different profile.
 
+## What a scan may reach
+
+In a sandbox, `core/scan-guard.ts` starts first, as root. It lets the scan's user reach nothing but a proxy on the same machine, then starts the scan as that user. The proxy (`core/scan-network.ts`) connects only to the servers in `SCAN_HOSTS`, over HTTPS. If the limit cannot be set, the scan fails.
+
+- A scanner that asks for another server, such as a Maven repository named in a `pom.xml`, is refused. The scanner's run then says so ("partly checked"), and a finding that such a server could hide is not called gone (`couldNotReach` in `core/evidence.ts`).
+- `.github/scripts/scan-network.sh` compares a scan with and without the guard, and puts hostile code in place of the scan.
+
 ## Adding a scanner
 
 1. Add a file to `static/` or `dependency/` with the scanner's arguments and a function that reads its output.
 2. Register the function in `core/normalize.ts` and start the scanner in `core/scan.ts`.
 3. If it only mentions files it could not read, or says which it read, add it to `core/files-read.ts`. Otherwise a fix that breaks a file looks like a fix that works.
-4. Install a pinned version in `backend/Dockerfile`, and add the scanner to `core/evidence.ts`, `core/tools.ts` and, if a repository can silence it, `core/silencers.ts`.
+4. If it needs a server, add it to `SCAN_HOSTS` in `core/scan-network.ts`. Install a pinned version in `backend/Dockerfile`, and add the scanner to `core/evidence.ts`, `core/tools.ts` and, if a repository can silence it, `core/silencers.ts`.
 5. Add its output to `backend/src/regression/repo-scan.test.ts`.
 
 A scanner must never run the repository's code or read its settings as instructions.
