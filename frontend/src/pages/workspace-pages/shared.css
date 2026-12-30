@@ -496,7 +496,7 @@
 }
 
 .ws-mono {
-  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-family: var(--font-mono);
 }
 
 /* Select */

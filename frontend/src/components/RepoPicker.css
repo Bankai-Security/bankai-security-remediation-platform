@@ -45,7 +45,7 @@
 }
 
 .repo-picker-item-name {
-  font-family: 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
   font-size: 12.5px;
   white-space: nowrap;
   overflow: hidden;
