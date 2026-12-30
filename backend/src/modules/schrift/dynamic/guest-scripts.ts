@@ -140,7 +140,7 @@ const failures = [], errors = [], seen = new Set(); let cut = false;
 const read = (line) => {
   if (!line.trim()) return;
   let event; try { event = JSON.parse(line); } catch { cut = true; return; }
-  if (event.NonFatalError) { const { label, value } = event.NonFatalError; errors.push({ label: String(label), type: String(value && value.type) }); }
+  if (event.NonFatalError) { const { label, value } = event.NonFatalError; errors.push({ label: String(label), type: /LineTooLong/.test(value && value.message) ? "LineTooLong" : String(value && value.type) }); }
   const recorder = event.ScenarioFinished && event.ScenarioFinished.recorder; if (!recorder) return;
   const label = String(recorder.label), path = label.slice(label.indexOf(" ") + 1);
   for (const { request, response } of Object.values(recorder.interactions || {})) {

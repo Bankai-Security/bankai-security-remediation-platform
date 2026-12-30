@@ -90,8 +90,9 @@ describe("reading Schemathesis's record", () => {
     };
     try {
       const failure = (body: string, status: number) => ({ method: "POST", path: "/a/{p1}", url: "http://app/a", contentType: "application/json", body, status, answer: "Crash" });
+      const long = JSON.stringify({ NonFatalError: { label: "GET /c", value: { type: "ConnectionError", message: "('Connection aborted.', LineTooLong('got more than'))" } } });
       const silent = JSON.stringify({ NonFatalError: { label: "GET /b", value: { type: "ReadTimeout", message: "from the app" } } });
-      expect(await read('{"Initialize":{}}', silent, JSON.stringify(scenario), "")).toEqual({ cut: false, errors: [{ label: "GET /b", type: "ReadTimeout" }], failures: [failure("1", 500), failure("3", 503)] });
+      expect(await read('{"Initialize":{}}', silent, long, JSON.stringify(scenario), "")).toEqual({ cut: false, errors: [{ label: "GET /b", type: "ReadTimeout" }, { label: "GET /c", type: "LineTooLong" }], failures: [failure("1", 500), failure("3", 503)] });
       expect(await read(JSON.stringify(scenario), '{"ScenarioFin')).toMatchObject({ cut: true, failures: [{}, {}] });
     } finally { await rm(folder, { recursive: true, force: true }); }
   });
