@@ -734,6 +734,11 @@ export function listFindings(projectId: string, filters: FindingFilters = {}): P
   return apiFetch(`/projects/${projectId}/findings${toQueryString(filters)}`, { method: "GET" });
 }
 
+/** Open findings of Bankai's own scans, as SARIF for other security tools. */
+export function exportSarif(projectId: string): Promise<object> {
+  return apiFetch(`/projects/${projectId}/findings?format=sarif`, { method: "GET" });
+}
+
 export function reassignFindingBucket(projectId: string, findingId: string, bucket: Bucket): Promise<{ finding: Finding }> {
   return apiFetch(`/projects/${projectId}/findings/${findingId}`, { method: "PATCH", body: JSON.stringify({ bucket }) });
 }

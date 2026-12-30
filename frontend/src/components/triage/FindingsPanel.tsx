@@ -21,10 +21,12 @@ interface Props extends FindingsPanelProps {
   title: string;
   hint: string;
   empty: { title: string; body: React.ReactNode };
+  /** Beside the filters. */
+  action?: React.ReactNode;
 }
 
 /** Filters, selection and table for one kind of finding. Each kind has its own, so one never changes the other. */
-export default function FindingsPanel({ kind, title, hint, empty, findings, openId, editable, busy, onOpen, onAssign }: Props) {
+export default function FindingsPanel({ kind, title, hint, empty, action, findings, openId, editable, busy, onOpen, onAssign }: Props) {
   const [fService, setFService] = useState('all');
   const [fSeverity, setFSeverity] = useState('all');
   const [fSla, setFSla] = useState('all');
@@ -105,6 +107,7 @@ export default function FindingsPanel({ kind, title, hint, empty, findings, open
               {BUCKETS.map((b) => <option key={b} value={b}>{b}</option>)}
               <option value="replaced">Replaced by newer rules</option>
             </select>
+            {action}
           </div>
         )}
       </div>

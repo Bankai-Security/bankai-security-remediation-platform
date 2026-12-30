@@ -11,7 +11,7 @@ Schrift scans one exact commit of a repository and returns findings. It lives in
 | `profiling/` | How the repository is built and run (`profile.ts`). Reads files only |
 | `dynamic/` | Installs, starts, tests with ZAP and Schemathesis, and stops approved apps in a sandbox |
 | `correlation/` | Which findings in the code may cause a problem of the running app (`match.ts`), and what changed between two live tests (`compare.ts`). Pure functions |
-| `reporting/` | The scan comment on a pull request. The only part that uses the database and GitHub |
+| `reporting/` | The scan comment on a pull request, and the SARIF export. The only part that may use the database and GitHub |
 
 ## Rules
 
@@ -43,6 +43,14 @@ Bankai scans with its own copy in [`backend/semgrep-rules/`](../../backend/semgr
 
 When a rule goes away, its findings can never be proven fixed. If a rule of today reports the same weakness (CWE) on the same line of the commit where the finding was last seen, the finding is marked as replaced: `source_status` is `replaced-by-newer-rule` and its bucket stays. `modules/findings/replaced.ts` decides what counts as open. A replaced finding is neither open nor fixed, and it is not counted. A finding with a ticket is never marked. `static/retired-semgrep-rules.ts` holds the weakness of the old rules, so removing a rule means adding it there.
 
+## SARIF export
+
+`GET /api/projects/:projectId/findings?format=sarif`, and "Export SARIF" in AI Triage, give the open findings of Bankai's own scans as SARIF 2.1.0 (`reporting/sarif.ts`). Uploaded findings, replaced findings and live tests are not in it.
+
+- There is one run for each scanner, also when it found nothing. A scanner that failed, was skipped or did not run has `executionSuccessful: false` and a note, because a run without results looks clean.
+- `partialFingerprints` holds Bankai's fingerprint, so another tool recognises a finding in a later export.
+- A finding's lines belong to the commit in `lastSeenCommit`, which can be older than the last scan.
+
 ## Repository profile
 
 Each scan also works out how the repository is built and run: its Node.js and Python apps, their framework, commands, port, language version, routes with the names they read from a request, the databases they need and the settings they read. It is worked out by reading files. Nothing is installed, built or started.
@@ -55,7 +63,7 @@ Each scan also works out how the repository is built and run: its Node.js and Py
 - **One commit:** a profile belongs to one commit and never changes. Bankai only shows the one of the last scanned commit on the default branch.
 - **Approval:** an owner or admin approves the version, commands, port and databases per app, in the project's settings, and can add made-up values for settings. Everyone in the project can read those, so what looks like a real key is refused. An approval counts for its commit only. For a later commit it only fills in the form.
 
-A profile that cannot be worked out or saved never fails a scan. `modules/orchestration/repository-profile.ts` saves it. Nothing runs from a profile yet; what does later must use the approval, not the guess. Raise `PROFILER_VERSION` when the same commit would give a different profile.
+A profile that cannot be worked out or saved never fails a scan. `modules/orchestration/repository-profile.ts` saves it. What runs from a profile uses the approval, never the guess. Raise `PROFILER_VERSION` when the same commit would give a different profile.
 
 ## Adding a scanner
 
@@ -66,11 +74,6 @@ A profile that cannot be worked out or saved never fails a scan. `modules/orches
 5. Add its output to `backend/src/regression/repo-scan.test.ts`.
 
 A scanner must never run the repository's code or read its settings as instructions.
-
-## Not done yet
-
-- Starting an app from its approved profile.
-- Dynamic scanning, interactive scanning and matching findings between them. [MODULE_DEPENDENCIES.md](MODULE_DEPENDENCIES.md) says where they go.
 
 Comparing a scan with earlier findings and updating tickets is not Schrift's work. That is `modules/orchestration/`.
 
