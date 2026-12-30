@@ -28,7 +28,7 @@ const machine = {
   read: async (path: string) => (path.endsWith("summary.json") ? summary : path.endsWith("failures.json") ? unexpected : report),
   upload: async (path: string, file: string) => { files[path] = file; },
 };
-beforeEach(() => { report = "{}"; unexpected = '{"cut":false,"failures":[]}'; summary = JSON.stringify({ stop_reason: "completed", operations: { selected: 1, tested: 1 }, errors: [] }); commands = []; files = {}; answers = []; });
+beforeEach(() => { report = "{}"; unexpected = '{"cut":false,"errors":[],"failures":[]}'; summary = JSON.stringify({ stop_reason: "completed", operations: { selected: 1, tested: 1 }, errors: [] }); commands = []; files = {}; answers = []; });
 const run = (...apps: AppToRun[]) => runApps(machine, { archive: "code.tar.gz", commitSha: "a".repeat(40), apps, test: false });
 const test = async (extra: Partial<AppToRun> = {}, limits = LIMITS) => (await runApps(machine, { archive: "code.tar.gz", commitSha: "a".repeat(40), apps: [app(extra)], test: true }, limits)).apps[0]!;
 const ran = (text: string) => commands.findIndex((command) => command.includes(text));
@@ -209,7 +209,7 @@ describe("testing an app with ZAP", () => {
 
     it("sends them only to routes that work, after ZAP and on the closed network", async () => {
       answers = [finished, alive, visit];
-      unexpected = JSON.stringify({ cut: false, failures: [{ method: "GET", path: "/works", url: "http://app:3000/works", contentType: null, body: "", status: 500, answer: "x" }] });
+      unexpected = JSON.stringify({ cut: false, errors: [], failures: [{ method: "GET", path: "/works", url: "http://app:3000/works", contentType: null, body: "", status: 500, answer: "x" }] });
       expect((await test({ routes })).api).toMatchObject({ status: "complete", reason: null, routes: { known: 4, tested: 1 }, problems: [{ path: "/works" }] });
       expect(Object.keys(JSON.parse(files["/job/app/api/openapi.json"]!).paths)).toEqual(["/works"]);
       const command = commands.find((item) => item.includes("--name bankai-api"))!;
@@ -228,7 +228,7 @@ describe("testing an app with ZAP", () => {
     ])("blames %s when %s", async (path, _why, second) => {
       let visits = 0;
       answers = [finished, alive, [/visit\.js/, { get output() { return visits++ ? second : "[200,200]"; } }]];
-      unexpected = JSON.stringify({ cut: false, failures: [{ method: "POST", path: "/works", url: "http://app:3000/works", contentType: "application/json", body: "#", status: 500, answer: "x" }] });
+      unexpected = JSON.stringify({ cut: false, errors: [], failures: [{ method: "POST", path: "/works", url: "http://app:3000/works", contentType: "application/json", body: "#", status: 500, answer: "x" }] });
       expect((await test({ routes: [{ ...route("/works"), method: "POST" }] })).api).toMatchObject({ status: "complete", problems: [{ path }] });
       expect(JSON.parse(files["/job/app/zap/requests.json"]!)).toMatchObject([{ method: "POST", body: "{}" }, { method: "POST", body: "#" }]);
     });

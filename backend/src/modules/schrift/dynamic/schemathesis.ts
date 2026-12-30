@@ -36,6 +36,7 @@ export function openApi(routes: Route[]): string {
 const summarySchema = z.object({ stop_reason: z.string(), operations: z.object({ selected: z.number(), tested: z.number() }), errors: z.array(z.unknown()) });
 const failuresSchema = z.object({
   cut: z.boolean(),
+  errors: z.array(z.object({ label: z.string(), type: z.string() })),
   failures: z.array(z.object({ method: z.string(), path: z.string(), url: z.string(), contentType: z.string().nullable(), body: z.string(), status: z.number(), answer: z.string() })),
 });
 /** One request that got a server error. `path` is written as in the description of the routes. */
@@ -43,13 +44,32 @@ export type Failure = z.infer<typeof failuresSchema>["failures"][number];
 // eslint-disable-next-line no-control-regex
 const plain = (value: string, length: number) => value.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").slice(0, length);
 
+/** Seconds a route has to answer. */
+export const ANSWER_LIMIT = 5;
+const MAX_NAMED = 5;
+
+/** Which routes did not answer, and how. The tool's own message is left out, because it can quote the app. */
+function withoutAnswer(errors: Array<{ label: string; type: string }>, routes: Route[]): string {
+  const how = (type: string) => /timeout/i.test(type) ? `got no answer within ${ANSWER_LIMIT} seconds` : /connection|chunked|protocol/i.test(type) ? "got no answer, because the app broke off the connection" : "could not be sent or read";
+  const groups = new Map<string, Set<string>>();
+  for (const { label, type } of errors) {
+    const [method = "", path = ""] = [label.slice(0, label.indexOf(" ")), label.slice(label.indexOf(" ") + 1)];
+    const route = routes.find((item) => openPath(item.path).path === path);
+    const names = groups.get(how(type)) ?? new Set();
+    groups.set(how(type), names.add(plain(`${method} ${route?.path ?? path}`.trim(), 120)));
+  }
+  // Without names there is still something missing.
+  if (!groups.size) return "Some requests of Schemathesis got no answer.";
+  return [...groups].map(([what, names]) => `Some requests ${what}: ${[...names].slice(0, MAX_NAMED).join(", ")}${names.size > MAX_NAMED ? ` and ${names.size - MAX_NAMED} more` : ""}.`).join(" ");
+}
+
 /** `unfinished` says why not everything was tried. The tool's own "complete" is also true after the app crashed, so it is not used. */
-export function readSchemathesis(summary: string, record: string): { failures: Failure[]; unfinished: string | null } {
+export function readSchemathesis(summary: string, record: string, routes: Route[]): { failures: Failure[]; unfinished: string | null } {
   let ended: z.infer<typeof summarySchema>, found: z.infer<typeof failuresSchema>;
   try { ended = summarySchema.parse(JSON.parse(summary)); found = failuresSchema.parse(JSON.parse(record)); } catch { throw new Error("Schemathesis's report could not be read."); }
   const unfinished = ended.stop_reason === "server_unavailable" ? "The app stopped answering while Schemathesis sent it unexpected values."
     : ended.stop_reason !== "completed" || ended.operations.tested < ended.operations.selected ? "Schemathesis ran out of time before it had tried everything."
-    : ended.errors.length ? "Some requests of Schemathesis got no answer."
+    : ended.errors.length || found.errors.length ? withoutAnswer(found.errors, routes)
     : found.cut ? "A part of what Schemathesis recorded could not be read." : null;
   return { failures: found.failures, unfinished };
 }

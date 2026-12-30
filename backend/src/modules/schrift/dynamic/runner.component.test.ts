@@ -204,6 +204,6 @@ describe("the runner with real Docker", () => {
     const fragile = (how: string) => app({ root: "fragile", start: `node server.js ${how}`, routes: ["/a", "/b", "/c", "/d", "/e", "/f"].map((path, line) => ({ method: "POST", path, file: "fragile/server.js", line, inputs: [{ name: "name", in: "body" as const }] })) });
     const { apps } = await run([fragile("crash"), fragile("hang")], { api: 60 }, true);
     const all = JSON.stringify(apps, null, 1).slice(0, 12_000);
-    expect(apps.map(({ api }) => [api!.status, api!.reason]), all).toEqual([["partial", "The app stopped during the test."], ["partial", expect.stringMatching(/ran out of time|got no answer/)]]);
+    expect(apps.map(({ api }) => [api!.status, api!.reason]), all).toEqual([["partial", "The app stopped during the test."], ["partial", expect.stringMatching(/ran out of time|got no answer within 5 seconds: POST \/[a-f]/)]]);
   });
 });

@@ -78,7 +78,7 @@ it("reads a redirect to the login page as a refusal, and no other redirect", asy
 });
 
 describe("reading Schemathesis's record", () => {
-  it("keeps each server error once, and says when a line is broken", async () => {
+  it("keeps each server error once and the routes without an answer, and says when a line is broken", async () => {
     const base64 = (text: string) => ({ $base64: Buffer.from(text).toString("base64") });
     const answered = (body: string, status: number) => ({ request: { method: "POST", uri: "http://app/a", headers: { "Content-Type": ["application/json"] }, body: base64(body) }, response: { status_code: status, content: base64("Crash") } });
     const scenario = { ScenarioFinished: { recorder: { label: "POST /a/{p1}", interactions: { a: answered("1", 500), b: answered("2", 200), c: answered("3", 503), d: answered("1", 500), e: { ...answered("4", 500), response: null } } } } };
@@ -90,7 +90,8 @@ describe("reading Schemathesis's record", () => {
     };
     try {
       const failure = (body: string, status: number) => ({ method: "POST", path: "/a/{p1}", url: "http://app/a", contentType: "application/json", body, status, answer: "Crash" });
-      expect(await read('{"Initialize":{}}', JSON.stringify(scenario), "")).toEqual({ cut: false, failures: [failure("1", 500), failure("3", 503)] });
+      const silent = JSON.stringify({ NonFatalError: { label: "GET /b", value: { type: "ReadTimeout", message: "from the app" } } });
+      expect(await read('{"Initialize":{}}', silent, JSON.stringify(scenario), "")).toEqual({ cut: false, errors: [{ label: "GET /b", type: "ReadTimeout" }], failures: [failure("1", 500), failure("3", 503)] });
       expect(await read(JSON.stringify(scenario), '{"ScenarioFin')).toMatchObject({ cut: true, failures: [{}, {}] });
     } finally { await rm(folder, { recursive: true, force: true }); }
   });
