@@ -244,7 +244,7 @@ function AppForm({ app, versions, draft, onChange }: { app: ProfiledApp; version
           {app.settings.length > 0 && (
             <details className="repo-profile-more" open={app.settings.some((item) => !item.optional)}>
               <summary>Test values for {app.settings.length} {app.settings.length === 1 ? 'setting' : 'settings'}</summary>
-              <p className="ws-card-hint">Use made-up values only. A setting you leave empty is not set.</p>
+              <p className="ws-card-hint">Use made-up values only. A setting you leave empty is not set, except the port and the address of a test database.</p>
               <div className="repo-profile-inputs">
                 {[...app.settings].sort((a, b) => Number(a.optional) - Number(b.optional)).map((item) => (
                   <div key={item.name} className="settings-jira-field">

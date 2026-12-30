@@ -9,6 +9,7 @@ Schrift scans one exact commit of a repository and returns findings. It lives in
 | `static/` | Semgrep, Bandit, Gitleaks (and a reader for CodeQL results, which Bankai does not run) |
 | `dependency/` | Trivy, npm audit, pip-audit, OSV, and the safe reading of Python requirements |
 | `profiling/` | How the repository is built and run (`profile.ts`). Reads files only |
+| `dynamic/` | Installs, starts, checks and stops approved apps in a sandbox. It finds no vulnerabilities yet |
 | `reporting/` | The scan comment on a pull request. The only part that uses the database and GitHub |
 
 ## Rules
@@ -71,3 +72,21 @@ A scanner must never run the repository's code or read its settings as instructi
 - Dynamic scanning, interactive scanning and matching findings between them. [MODULE_DEPENDENCIES.md](MODULE_DEPENDENCIES.md) says where they go.
 
 Comparing a scan with earlier findings and updating tickets is not Schrift's work. That is `modules/orchestration/`.
+
+## Running an app
+
+`dynamic/` starts what a person approved, for exactly the commit they approved. `orchestration/live-run.ts` reads the approval. Nothing calls it yet.
+
+1. `machine.ts` creates a Railway sandbox for this one run, with the scan sandboxes' project and token, and always destroys it. Without those settings it fails: an app never runs in the backend.
+2. Each app gets its own copy of the code, one app after the other. Its containers have no privileges, their own user, and limits on memory, processor, processes and time.
+3. Install and build run on a network whose only exit is a filter that knows the npm and PyPI hosts.
+4. The app and its empty databases run on a network without an exit. The first HTTP answer on the approved port, with any status, counts as started.
+5. Containers, networks and files are removed before the next app.
+
+Before any code of the app runs, the runner itself tries to leave both networks. If it reaches anything, or cannot tell, the run stops.
+
+**Results:** `ran` means installed, started, answered and stopped, and nothing about security. Everything else is `could_not_test`, with the step and the reason. When the machine itself fails there is no result at all. An app's output is untrusted text.
+
+**Limits:** 20 minutes per run. Apps of one repository cannot reach each other, databases start empty, and Kafka and Elasticsearch are not supported. Packages from other places than npm and PyPI, such as a Git address, cannot be installed.
+
+`npm run test:runner` tries it with made-up apps, one of them hostile. It changes the firewall and needs root, so only the `app-runner` job on GitHub runs it.
