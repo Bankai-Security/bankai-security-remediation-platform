@@ -149,8 +149,17 @@ When a live test ends, `correlation/match.ts` looks for findings of the same com
 | Low | Any known kind of weakness in the code of a route that crashed; or the same kind elsewhere in the app, in code that belongs to no other route, when there are at most three |
 
 - Several candidates stay several links. A problem without a link says why. That does not make it less real.
-- A route's code is taken to run from the line that registers it to the next route in the file, at most 60 lines. A handler in another file is therefore only matched with low confidence.
+- A route's code is taken to run from the line that registers it to the next route in the file, at most 60 lines. A handler in another file is matched with low confidence at most, unless a recorder saw it run.
 - A link holds the finding's fingerprint, so it still points at the finding when later commits move the code.
 - Links are saved in the live test's result. They change no finding, ticket or fingerprint, and never close anything.
 - `correlation/compare.ts` compares a test with the one before. It refuses when the tool's version, the allowed databases or the login differ, and draws no conclusion from a test that was not complete.
-- Traces from inside the running app are not collected.
+
+### Which code ran
+
+A person can allow this for each app in its approval (`trace`); it is off by default. After all tests, Bankai starts the app once more with a recorder inside it and calls each route on its own, twice.
+
+- Node.js: `NODE_OPTIONS` loads `record.js`, which uses the engine's own coverage. Source maps lead back to the TypeScript. Python: `PYTHONPATH` loads `sitecustomize.py`, which uses the interpreter's trace function.
+- A line belongs to a route when it ran both times, and not for an address that no app has.
+- `match.ts` then also links findings on those lines, in any file. The result keeps the names of the files, not the lines.
+- The recorder is in the same process as the app, so the app could forge what it says. It only helps to link findings that a scan made. It never proves, removes or closes one, and the tests before it do not depend on it.
+- It is not interactive scanning: it does not follow values through the code.

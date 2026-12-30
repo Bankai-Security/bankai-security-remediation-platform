@@ -5,7 +5,7 @@ import type { AppToRun } from "./types.js";
 import { SCHEMATHESIS_IMAGE } from "./schemathesis.js";
 import { ZAP_IMAGE } from "./zap.js";
 
-const app = (extra: Partial<AppToRun> = {}): AppToRun => ({ root: ".", ecosystem: "node", version: "22", install: "npm ci", build: null, start: "npm start", port: 3000, services: [], notAllowed: [], settings: [], reads: [], routes: [], login: null, ...extra });
+const app = (extra: Partial<AppToRun> = {}): AppToRun => ({ root: ".", ecosystem: "node", version: "22", install: "npm ci", build: null, start: "npm start", port: 3000, services: [], notAllowed: [], settings: [], reads: [], routes: [], login: null, trace: false, ...extra });
 const CLOSED = JSON.stringify({ networks: 1, reached: [] });
 
 let commands: string[];
@@ -14,6 +14,7 @@ let report: string;
 let summary: string;
 let unexpected: string;
 let browser: string;
+let traced: string;
 let answers: Array<[RegExp, { code?: number; output?: string }]>;
 const machine = {
   run: vi.fn(async (command: string) => {
@@ -26,7 +27,7 @@ const machine = {
     return { code: 0, output: "" };
   }),
   write: async (path: string, text: string) => { files[path] = text; },
-  read: async (path: string) => (path.endsWith("summary.json") ? summary : path.endsWith("failures.json") ? unexpected : path.endsWith("result.json") ? browser : report),
+  read: async (path: string) => (path.endsWith("summary.json") ? summary : path.endsWith("failures.json") ? unexpected : path.endsWith("traced/result.json") ? traced : path.endsWith("result.json") ? browser : report),
   upload: async (path: string, file: string) => { files[path] = file; },
 };
 const SEEN = { finished: true, cut: false, silent: 0, pages: 2, scripts: [] as string[], requests: [] as object[], found: [] as object[] };
@@ -247,6 +248,34 @@ describe("testing an app with ZAP", () => {
       answers = [finished, alive, visit];
       arrange();
       expect((await test({ routes, ...extra })).api).toMatchObject({ status, reason: expect.stringContaining(reason) });
+    });
+  });
+
+  describe("with a recorder", () => {
+    beforeEach(() => { traced = JSON.stringify({ recorders: 1, finished: true, routes: [{ route: 0, code: [{ file: "db.js", lines: [[3, 5]] }] }, { route: 9, code: [{ file: "x.js", lines: [[1, 1]] }] }] }); });
+
+    it("runs only when it was approved, after every test, and in a new start of the app", async () => {
+      answers = [finished, alive];
+      expect(await test({ routes: [route("/a")] })).toMatchObject({ trace: null });
+      expect(JSON.stringify(files)).not.toContain("--require /record");
+      expect((await test({ routes: [route("/a")], trace: true, settings: [{ name: "NODE_OPTIONS", value: "--max-old-space-size=99" }] })).trace)
+        .toEqual({ status: "complete", reason: null, routes: [{ method: "GET", path: "/a", code: [{ file: "db.js", lines: [[3, 5]] }] }] });
+      expect(files["/job/app/trace.env"]).toContain("NODE_OPTIONS=--require /record/record.js --max-old-space-size=99\n");
+      expect(files["/job/app/start.env"]).not.toContain("/record/");
+      const again = commands.findIndex((command) => command.includes("trace.env"));
+      expect(again).toBeGreaterThan(ran("--name bankai-api"));
+      expect(commands[again]).toMatch(/--cap-drop ALL.*-v \/job\/record:\/record:ro.*--network bankai-app/);
+    });
+
+    it.each<[string, () => void, string]>([
+      ["the app does not start again", () => { answers.unshift([/logs bankai-start/, { output: "" }]); let starts = 0; answers.unshift([/inspect -f '\{\{\.State\.Running}} \{\{/, { get output() { return ++starts > 2 ? "false 1 false" : "true 0 false"; } }]); }, "did not start again"],
+      ["it was not loaded", () => { traced = '{"recorders":0,"finished":true,"routes":[]}'; }, "did not start inside"],
+      ["its report is broken", () => { traced = "{"; }, "could not be read"],
+      ["the machine refuses it", () => { answers.unshift([/mkdir -p \/job\/app\/trace/, { code: 1 }]); }, "folders could not be made"],
+    ])("costs no other result when %s", async (_name, arrange, reason) => {
+      answers = [finished, alive, [/visit\.js/, { output: "[200,200]" }]];
+      arrange();
+      expect(await test({ routes: [route("/a")], trace: true })).toMatchObject({ outcome: "ran", test: { status: "complete" }, trace: { status: "failed", reason: expect.stringContaining(reason) } });
     });
   });
 

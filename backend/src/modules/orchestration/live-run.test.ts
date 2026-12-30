@@ -11,7 +11,7 @@ const { approvedApps, carryOutLiveTest, carryOutNextLiveTest, endInterruptedLive
 
 const SHA = "a".repeat(40);
 const routes = [{ method: "GET", path: "/a", file: "a.js", line: 1, mounted: true, inputs: [] }];
-const approved: ApprovedApp = { root: ".", ecosystem: "node", version: "22", install: "npm ci", build: null, start: "node other.js", test: null, port: 4000, services: ["Redis"], settings: [{ name: "KEY", value: "made-up" }], login: null };
+const approved: ApprovedApp = { root: ".", ecosystem: "node", version: "22", install: "npm ci", build: null, start: "node other.js", test: null, port: 4000, services: ["Redis"], settings: [{ name: "KEY", value: "made-up" }], login: null, trace: false };
 const stored = (approval: StoredProfile["approval"] = { apps: [approved], approvedAt: "2026-12-30" }, commitSha = SHA) => ({
   id: "p", commitSha, createdAt: "", approval,
   profile: { version: 2, monorepo: false, incomplete: null, apps: [{ root: ".", ecosystem: "node", start: { value: "npm start", from: "package.json" }, services: [{ name: "MySQL" }, { name: "Redis" }], settings: [{ name: "KEY" }, { name: "PORT" }], routes }, { root: "admin", ecosystem: "node", services: [], settings: [], routes: [] }] },
@@ -20,7 +20,7 @@ const stored = (approval: StoredProfile["approval"] = { apps: [approved], approv
 describe("choosing what to run", () => {
   it("runs what was approved, not what was guessed", () => {
     expect(approvedApps(stored())).toEqual([
-      { root: ".", ecosystem: "node", version: "22", install: "npm ci", build: null, start: "node other.js", port: 4000, services: ["Redis"], notAllowed: ["MySQL"], settings: [{ name: "KEY", value: "made-up" }], reads: ["KEY", "PORT"], routes, login: null },
+      { root: ".", ecosystem: "node", version: "22", install: "npm ci", build: null, start: "node other.js", port: 4000, services: ["Redis"], notAllowed: ["MySQL"], settings: [{ name: "KEY", value: "made-up" }], reads: ["KEY", "PORT"], routes, login: null, trace: false },
     ]);
   });
 

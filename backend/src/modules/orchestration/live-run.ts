@@ -11,9 +11,9 @@ import { profileById, type StoredProfile } from "./repository-profile.js";
 export function approvedApps(stored: StoredProfile | null): AppToRun[] {
   const apps = stored?.approval?.apps ?? [];
   if (!stored || !apps.length) throw new Error("No app of this commit is approved to run.");
-  return apps.map(({ root, ecosystem, version, install, build, start, port, services, settings, login }) => {
+  return apps.map(({ root, ecosystem, version, install, build, start, port, services, settings, login, trace }) => {
     const found = stored.profile.apps.find((app) => app.root === root && app.ecosystem === ecosystem);
-    return { root, ecosystem, version, install, build, start, port, services, notAllowed: found?.services.map((service) => service.name).filter((name) => !services.includes(name)) ?? [], settings, reads: found?.settings.map((setting) => setting.name) ?? [], routes: found?.routes ?? [], login };
+    return { root, ecosystem, version, install, build, start, port, services, notAllowed: found?.services.map((service) => service.name).filter((name) => !services.includes(name)) ?? [], settings, reads: found?.settings.map((setting) => setting.name) ?? [], routes: found?.routes ?? [], login, trace };
   });
 }
 

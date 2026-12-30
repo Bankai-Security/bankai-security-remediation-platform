@@ -224,3 +224,12 @@
   color: var(--color-text-muted);
   font-size: 12.5px;
 }
+
+.live-test-trace {
+  max-height: 260px;
+  margin: 8px 0 0;
+  padding-left: 18px;
+  overflow: auto;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}

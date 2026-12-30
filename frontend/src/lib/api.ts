@@ -504,6 +504,8 @@ export interface ApprovedApp {
   settings: { name: string; value: string }[];
   /** A made-up account. Null when the app is tested without a login. */
   login: ApprovedLogin | null;
+  /** Whether a recorder may run inside the app during a live test. Missing in approvals from before it was asked for. */
+  trace?: boolean;
 }
 
 export interface ApprovedLogin {
@@ -594,6 +596,8 @@ export interface LiveAppRun {
   described?: { from: string[]; unreadable: string[]; added: number; unconfirmed: number; cut: boolean } | null;
   /** What a real browser saw. Missing in results from before it was tested. */
   browser?: { version: string; status: "complete" | "partial" | "failed"; reason: string | null; pages: number; added: number; problems: LiveProblem[] } | null;
+  /** Which files answered each route. Null or missing when nobody asked for it. */
+  trace?: { status: "complete" | "partial" | "failed"; reason: string | null; routes: { method: string; path: string; files: string[] }[] } | null;
   /** Missing when there was no earlier test. */
   since?: { test?: LiveSince; api?: LiveSince; browser?: LiveSince };
 }

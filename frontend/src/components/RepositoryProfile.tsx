@@ -12,7 +12,7 @@ const MISSING = {
 };
 const keyOf = (app: { root: string; ecosystem: string }) => `${app.ecosystem}:${app.root}`;
 
-interface Draft { include: boolean; install: string; build: string; start: string; test: string; port: string; version: string; services: string[]; settings: Record<string, string>; login: LoginDraft }
+interface Draft { include: boolean; install: string; build: string; start: string; test: string; port: string; version: string; services: string[]; settings: Record<string, string>; login: LoginDraft; trace: boolean }
 
 interface LoginDraft { on: boolean; path: string; format: ApprovedLogin['format']; userField: string; user: string; passwordField: string; password: string; signUp: boolean; signUpPath: string; signUpFields: string }
 
@@ -55,12 +55,12 @@ function draftOf(app: ProfiledApp, approved: ApprovedApp | undefined, include: b
       include, install: approved.install ?? '', build: approved.build ?? '', start: approved.start, test: approved.test ?? '', port: String(approved.port),
       version: approved.version ?? app.version?.value ?? '', services: approved.services.filter((name) => app.services.some((service) => service.name === name)),
       settings: Object.fromEntries(approved.settings.filter((setting) => app.settings.some((item) => item.name === setting.name)).map((setting) => [setting.name, setting.value])),
-      login: loginDraftOf(app, approved.login),
+      login: loginDraftOf(app, approved.login), trace: approved.trace ?? false,
     };
   }
   return {
     include, install: app.install?.value ?? '', build: app.build?.value ?? '', start: app.start?.value ?? '', test: app.test?.value ?? '', port: String(app.port?.value ?? ''),
-    version: app.version?.value ?? '', services: [], settings: {}, login: loginDraftOf(app, null),
+    version: app.version?.value ?? '', services: [], settings: {}, login: loginDraftOf(app, null), trace: false,
   };
 }
 
@@ -118,7 +118,7 @@ export default function RepositoryProfile({ projectId, role }: { projectId: stri
         root: app.root, ecosystem: app.ecosystem as ApprovedApp['ecosystem'], install: draft.install.trim() || null, build: draft.build.trim() || null, start: draft.start.trim(),
         test: draft.test.trim() || null, port: Number(draft.port), version: draft.version, services: draft.services,
         settings: Object.entries(draft.settings).flatMap(([name, value]) => (value.trim() ? [{ name, value: value.trim() }] : [])),
-        login: approvedLogin(draft.login),
+        login: approvedLogin(draft.login), trace: draft.trace,
       };
     }));
   };
@@ -226,6 +226,7 @@ function AppFacts({ app, approved, partly }: { app: ProfiledApp; approved: Appro
       {approved?.login && (
         <p className="ws-card-hint">Logs in at <code>{approved.login.path}</code> with a test account{approved.login.signup && <>, created at <code>{approved.login.signup.path}</code></>}.</p>
       )}
+      {approved?.trace && <p className="ws-card-hint">Records which code answers each route.</p>}
       {app.versionProblem && <p className="repo-profile-missing repo-profile-problem">{app.versionProblem} It will probably not start until that is fixed in the repository.</p>}
       {!approved && app.missing.length > 0 && <ul className="repo-profile-missing">{app.missing.map((item) => <li key={item}>{MISSING[item]}</li>)}</ul>}
       {app.settings.length > 0 && (
@@ -281,6 +282,10 @@ function AppForm({ app, versions, draft, onChange }: { app: ProfiledApp; version
             </label>
           ))}
           <LoginForm app={app} id={id} draft={draft.login} onChange={(part) => onChange({ login: { ...draft.login, ...part } })} />
+          <label className="repo-profile-check">
+            <input type="checkbox" checked={draft.trace} onChange={(event) => onChange({ trace: event.target.checked })} /> Record which code answers each route
+          </label>
+          {draft.trace && <p className="ws-card-hint">After the tests, Bankai starts the app once more with a recorder inside it. This links problems to findings in other files, and adds up to three minutes.</p>}
           {app.settings.length > 0 && (
             <details className="repo-profile-more" open={app.settings.some((item) => !item.optional)}>
               <summary>Test values for {app.settings.length} {app.settings.length === 1 ? 'setting' : 'settings'}</summary>

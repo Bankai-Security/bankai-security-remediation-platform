@@ -23,6 +23,8 @@ export interface AppToRun {
   /** Addresses from the profile. They only become requests to the app itself. */
   routes: Route[];
   login: LoginSetup | null;
+  /** Whether a recorder may run inside the app, to see which code answers each route. */
+  trace: boolean;
 }
 
 /** How to sign in with a made-up account that a person entered. The app starts empty, so most need the sign-up first. */
@@ -61,7 +63,17 @@ export interface AppRun {
   described: Described | null;
   /** What a real browser saw. Null when the app was not tested. */
   browser: BrowserRun | null;
+  /** Which code answered each route. Null when nobody asked for it, or the app was not tested. */
+  trace: TraceRun | null;
   seconds: number;
+}
+
+/** It says nothing about security, and a run without it is not worse tested. */
+export interface TraceRun {
+  status: "complete" | "partial" | "failed";
+  reason: string | null;
+  /** Lines that ran for this route and not for an address that no app has. Files are named from the top of the repository. */
+  routes: Array<{ method: string; path: string; code: Array<{ file: string; lines: Array<[number, number]> }> }>;
 }
 
 export interface BrowserRun {

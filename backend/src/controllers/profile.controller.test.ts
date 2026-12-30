@@ -68,7 +68,7 @@ describe("the repository profile", () => {
     row().approved_at = "2026-12-30T00:00:00Z";
     const { current } = await get();
     expect(current.profile.apps[0]).toMatchObject({ version: null, versionProblem: null, routes: [{ path: "/a", mounted: false, inputs: [] }] });
-    expect(current.approval.apps[0]).toEqual({ root: ".", ecosystem: "node", version: null, install: null, build: null, start: "npm start", test: null, port: 3000, services: [], settings: [], login: null });
+    expect(current.approval.apps[0]).toEqual({ root: ".", ecosystem: "node", version: null, install: null, build: null, start: "npm start", test: null, port: 3000, services: [], settings: [], login: null, trace: false });
     // The same commit, read again by a newer profiler: what was approved is only a suggestion.
     table("repository_profiles").unshift({ ...row(), id: "33333333-3333-4333-8333-333333333333", profiler_version: 2, approval: null, approved_by: null, approved_at: null });
     expect(await get()).toMatchObject({ current: { approval: null }, suggested: [{ start: "npm start" }] });
