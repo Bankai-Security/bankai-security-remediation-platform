@@ -204,6 +204,7 @@ describe("testing an app with ZAP", () => {
       const command = commands.find((item) => item.includes("--name bankai-api"))!;
       expect(command).toContain("--network bankai-app");
       expect(command).toContain("@sha256:");
+      expect(command).toContain("docker kill -s INT bankai-api");
       expect(ran("--name bankai-api")).toBeGreaterThan(ran("--name bankai-zap"));
       expect(ran("--name bankai-api")).toBeLessThan(ran("docker rm -fv"));
     });

@@ -398,8 +398,11 @@ async function sendUnexpected(machine: Machine, app: AppToRun, explored: Explore
   await machine.write("/job/app/api/schemathesis.toml", SCHEMATHESIS_CONFIG);
   await must(machine, "chown -R 1000:1000 /job/app/api", 20, "Schemathesis's folder could not be made.");
   const headers = Object.entries(session).map(([name, value]) => `-H ${quote(`${name}: ${value}`)}`).join(" ");
-  // The first signal lets it write its report. The second one ends it.
-  await machine.run(`timeout -s INT -k 20 ${limit - 30} docker run --name bankai-api ${API_TESTER} --network bankai-app -v /job/app/api:/work ${SCHEMATHESIS_IMAGE} --config-file /work/schemathesis.toml run /work/openapi.json -u http://app:${app.port} -c not_a_server_error --phases coverage,fuzzing -n 30 --generation-deterministic --continue-on-failure --request-timeout 5 --max-redirects 0 --no-color --warnings off ${headers} --report gitlab,json --report-gitlab-path /work/problems.json --report-json-path /work/summary.json >/job/app/api.log 2>&1; docker rm -f bankai-api >/dev/null 2>&1`, limit + 60);
+  // The interrupt goes to the container itself, because it got lost on its way through `docker run`. It lets the tool write
+  // its report. The timeout ends it if it does not.
+  await machine.run(`(sleep ${limit - 30}; docker kill -s INT bankai-api) >/dev/null 2>&1 & waiting=$!
+timeout -s KILL ${limit} docker run --name bankai-api ${API_TESTER} --network bankai-app -v /job/app/api:/work ${SCHEMATHESIS_IMAGE} --config-file /work/schemathesis.toml run /work/openapi.json -u http://app:${app.port} -c not_a_server_error --phases coverage,fuzzing -n 30 --generation-deterministic --continue-on-failure --request-timeout 5 --max-redirects 0 --no-color --warnings off ${headers} --report gitlab,json --report-gitlab-path /work/problems.json --report-json-path /work/summary.json >/job/app/api.log 2>&1
+kill $waiting 2>/dev/null; docker rm -f bankai-api >/dev/null 2>&1`, limit + 60);
   if ((await machine.run("test -s /job/app/api/problems.json && test -s /job/app/api/summary.json", 20)).code !== 0) return result("failed", "Schemathesis ended without a report.");
   let report: ReturnType<typeof readSchemathesis>;
   try { report = readSchemathesis(await machine.read("/job/app/api/summary.json", MAX_REPORT_BYTES), await machine.read("/job/app/api/problems.json", MAX_REPORT_BYTES), app.root, routes); } catch (error) {
