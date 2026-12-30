@@ -8,7 +8,10 @@ export const SCHEMATHESIS_VERSION = "4.36.5";
 /** Exactly one version, so that two tests of the same commit send the same values. */
 export const SCHEMATHESIS_IMAGE = `schemathesis/schemathesis:${SCHEMATHESIS_VERSION}@sha256:99257264f68626e01d55a07478fc8a58f4f6a4a09d1899c1ddc5a98fb3239ba4`;
 /** Only the methods the code has. Otherwise one crash is reported once for every method there is. */
-export const SCHEMATHESIS_CONFIG = "[phases.coverage]\nunexpected-methods = []\n";
+export const SCHEMATHESIS_CONFIG = "hooks = \"/work/long_headers.py\"\n[phases.coverage]\nunexpected-methods = []\n";
+/** Python refuses an answer with a header line over 64 KB. An app that repeats a long value in a cookie gives one, and the tool
+ *  then takes it for a broken connection and skips the route's other values. */
+export const LONG_HEADERS = "import http.client\n\nhttp.client._MAXLINE = 1024 * 1024\n";
 const RULE = "not_a_server_error";
 const MAX_PROBLEMS = 200;
 
@@ -50,7 +53,7 @@ const MAX_NAMED = 5;
 
 /** Which routes did not answer, and how. The tool's own message is left out, because it can quote the app. */
 function withoutAnswer(errors: Array<{ label: string; type: string }>, routes: Route[]): string {
-  const how = (type: string) => /timeout/i.test(type) ? `got no answer within ${ANSWER_LIMIT} seconds` : /connection|chunked|protocol/i.test(type) ? "got no answer, because the app broke off the connection" : "could not be sent or read";
+  const how = (type: string) => /timeout/i.test(type) ? `got no answer within ${ANSWER_LIMIT} seconds` : type === "LineTooLong" ? "got an answer with a header that is too long to read" : /connection|chunked|protocol/i.test(type) ? "got no answer, because the app broke off the connection" : "could not be sent or read";
   const groups = new Map<string, Set<string>>();
   for (const { label, type } of errors) {
     const [method = "", path = ""] = [label.slice(0, label.indexOf(" ")), label.slice(label.indexOf(" ") + 1)];

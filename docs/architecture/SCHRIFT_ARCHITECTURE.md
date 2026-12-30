@@ -111,7 +111,7 @@ After ZAP, Schemathesis (also one exact image, on the same closed network) sends
 
 - It gets only routes that work with ordinary values. A route that already fails would say nothing.
 - The values are the same in every test of a commit, and a problem keeps its fingerprint as long as its route does.
-- Its own report says `complete` even after the app crashed. Bankai therefore looks at why it ended, at the routes it tried and at requests without an answer, and names their routes. Anything missing makes it `partial`.
+- Its own report says `complete` even after the app crashed. Bankai therefore looks at why it ended, at the routes it tried and at requests without an answer, and names their routes. An answer with a very long header, such as a cookie that repeats a long value, is read like any other. Anything missing makes it `partial`.
 - A body that causes a server error is sent again to an address no route has. When it fails there too, and an ordinary body does not, the cause is code every request passes. Bankai then reports it once for the app and blames no route.
 - Bankai reads the tool's record of all requests, because its short report has only the first error of each route.
 - An app counts as tested only when both tests are complete.

@@ -6,7 +6,7 @@ import { ESCAPE, FAILURES, LOGIN, PROBE, PROXY, VISIT } from "./guest-scripts.js
 import type { Machine } from "./machine.js";
 import { LOGOUT, requestsFor, type TestRequest } from "./requests.js";
 import { connectionSettings, service } from "./services.js";
-import { ANSWER_LIMIT, openApi, problemsOf, readSchemathesis, type Failure, SCHEMATHESIS_CONFIG, SCHEMATHESIS_IMAGE, SCHEMATHESIS_VERSION } from "./schemathesis.js";
+import { ANSWER_LIMIT, LONG_HEADERS, openApi, problemsOf, readSchemathesis, type Failure, SCHEMATHESIS_CONFIG, SCHEMATHESIS_IMAGE, SCHEMATHESIS_VERSION } from "./schemathesis.js";
 import type { ApiRun, AppRun, AppToRun, LiveRun, LoginSetup, Problem, RunStep, TestRun } from "./types.js";
 import { readReport, scanEnded, ZAP_IMAGE, ZAP_VERSION, zapPlan } from "./zap.js";
 
@@ -433,6 +433,7 @@ async function sendUnexpected(machine: Machine, app: AppToRun, explored: Explore
   const session = await renew(machine, app, explored.session);
   await machine.write("/job/app/api/openapi.json", openApi(routes));
   await machine.write("/job/app/api/schemathesis.toml", SCHEMATHESIS_CONFIG);
+  await machine.write("/job/app/api/long_headers.py", LONG_HEADERS);
   await must(machine, "chown -R 1000:1000 /job/app/api", 20, "Schemathesis's folder could not be made.");
   const headers = Object.entries(session).map(([name, value]) => `-H ${quote(`${name}: ${value}`)}`).join(" ");
   // The interrupt goes to the container itself, because it got lost on its way through `docker run`. It lets the tool write

@@ -56,6 +56,7 @@ describe("Schemathesis's reports", () => {
     expect(missing(["GET /users/{p1}", "ReadTimeout"], ["GET /users/{p1}", "ReadTimeout"], ["POST /orders", "ConnectionError"]))
       .toBe("Some requests got no answer within 5 seconds: GET /users/:id. Some requests got no answer, because the app broke off the connection: POST /orders.");
     expect(missing(...Array.from({ length: 7 }, (_item, index): [string, string] => [`GET /${index}`, "ReadTimeout"]))).toMatch(/GET \/4 and 2 more\.$/);
+    expect(missing(["GET /a", "LineTooLong"])).toBe("Some requests got an answer with a header that is too long to read: GET /a.");
     expect(missing(["GET /a", "SomethingElse"])).toContain("could not be sent or read: GET /a");
   });
 
