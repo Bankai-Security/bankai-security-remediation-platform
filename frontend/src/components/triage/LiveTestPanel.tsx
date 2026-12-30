@@ -203,6 +203,18 @@ function AppResult({ app, openFinding }: { app: LiveAppRun; openFinding: OpenFin
           {api.problems.length > 0 && <Problems of={api.problems} since={app.since?.api} openFinding={openFinding} />}
         </div>
       )}
+      {app.trace && (
+        <div className="live-test-part">
+          <h5>Code that ran</h5>
+          {app.trace.reason && <p className="live-test-note is-warning">{app.trace.reason}</p>}
+          {app.trace.routes.length > 0 && (
+            <details className="live-test-log">
+              <summary>Recorded for {app.trace.routes.length} {app.trace.routes.length === 1 ? 'route' : 'routes'}</summary>
+              <ul className="live-test-trace">{app.trace.routes.map((route) => <li key={`${route.method} ${route.path}`}><code>{route.method} {route.path}</code> {route.files.join(', ')}</li>)}</ul>
+            </details>
+          )}
+        </div>
+      )}
       {app.outcome === 'could_not_test' && app.log && (
         <details className="live-test-log"><summary>Last output of the app</summary><pre>{app.log}</pre></details>
       )}

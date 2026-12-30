@@ -7,8 +7,11 @@ import { compare, matchProblems, type AppToRun, type CodeFinding, type Compariso
 
 type Tested = "test" | "api" | "browser";
 type Since = Comparison & { commitSha: string };
+type TestedApp = LiveRun["apps"][number];
 export interface LinkedRun extends Omit<LiveRun, "apps"> {
-  apps: Array<LiveRun["apps"][number] & {
+  apps: Array<Omit<TestedApp, "trace"> & {
+    /** Which files answered each route. The lines were only needed for matching. */
+    trace: { status: string; reason: string | null; routes: Array<{ method: string; path: string; files: string[] }> } | null;
     /** What a later test must have in common with this one to be compared. */
     scope: { services: string; login: string; routes: string };
     /** Since the last finished test. Missing when there was none. */
@@ -18,6 +21,7 @@ export interface LinkedRun extends Omit<LiveRun, "apps"> {
 type LinkedProblem = Problem & { match?: Match };
 
 const PAGE = 1_000;
+const MAX_FILES = 20;
 /** Bankai's ways to find routes. A new way finds problems that were there before, so a change makes two tests not comparable. */
 const ROUTE_SOURCES = "code, OpenAPI, browser";
 
@@ -58,7 +62,7 @@ export async function linkResult(supabase: SupabaseClient, test: { id: string; p
     testBefore(supabase, test).catch(failed("Could not compare a live test with the one before")),
   ]);
   const linked = (app: LiveRun["apps"][number], problems: Problem[]): LinkedProblem[] => {
-    const matches = findings && matchProblems({ commitSha: test.commitSha, app, apps: profile.apps, problems, findings });
+    const matches = findings && matchProblems({ commitSha: test.commitSha, app, apps: profile.apps, problems, findings, ran: app.trace?.routes ?? [] });
     return problems.map((problem, index) => ({ ...problem, match: matches?.[index] ?? { links: [], reason: "Bankai could not load the findings to compare with." } }));
   };
   return {
@@ -78,7 +82,7 @@ export async function linkResult(supabase: SupabaseClient, test: { id: string; p
         since[part] = { ...compare(observed(old, earlier?.scope), observed(now, scope)), commitSha: before.commitSha };
       }
       return {
-        ...app, scope, ...(Object.keys(since).length ? { since } : {}),
+        ...app, scope, trace: app.trace ? { ...app.trace, routes: app.trace.routes.map(({ method, path, code }) => ({ method, path, files: code.slice(0, MAX_FILES).map((item) => item.file) })) } : null, ...(Object.keys(since).length ? { since } : {}),
         test: app.test && { ...app.test, problems: linked(app, app.test.problems) },
         api: app.api && { ...app.api, problems: linked(app, app.api.problems) },
         // Missing in runs from before there was a browser.

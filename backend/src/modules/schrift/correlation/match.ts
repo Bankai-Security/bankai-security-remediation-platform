@@ -2,7 +2,7 @@
 // neither side, and joins nothing: a link points at a finding and says how sure it is. A problem without a link says why.
 import { posix } from "node:path";
 import { ANY_ADDRESS } from "../dynamic/schemathesis.js";
-import type { Problem } from "../dynamic/types.js";
+import type { Problem, TraceRun } from "../dynamic/types.js";
 import type { ProfiledApp } from "../profiling/types.js";
 
 /** What a scan found in the code, as far as matching needs it. */
@@ -75,7 +75,7 @@ function ownerOf(apps: App[], file: string): App | undefined {
 }
 
 /** One answer for each problem, in the same order. The lines of both sides must come from the tested commit. */
-export function matchProblems(input: { commitSha: string; app: { root: string; ecosystem: string }; apps: App[]; problems: Problem[]; findings: CodeFinding[] }): Match[] {
+export function matchProblems(input: { commitSha: string; app: { root: string; ecosystem: string }; apps: App[]; problems: Problem[]; findings: CodeFinding[]; /** What a recorder saw, when there was one. */ ran?: TraceRun["routes"] }): Match[] {
   const app = input.apps.find((item) => item.root === input.app.root && item.ecosystem === input.app.ecosystem);
   const none = (reason: string): Match => ({ links: [], reason });
   if (!app) return input.problems.map(() => none("The app is not in the commit's profile."));
@@ -97,18 +97,23 @@ export function matchProblems(input: { commitSha: string; app: { root: string; e
     if (!problem.attack || problem.path === ANY_ADDRESS) return none("This is about how the whole app answers, not about one place in the code.");
     // The browser saw the page's own code at fault, which no route shows. It is still somewhere in this app.
     const inPage = problem.fingerprint.startsWith("playwright:") && !problem.file;
-    if (!inPage && (!problem.file || !problem.line)) return none("Bankai does not know which code answers this address.");
+    // Lines that ran for this route, also in other files. They only add to what the code itself shows.
+    const ran = inPage ? undefined : input.ran?.find((route) => route.path === problem.path && (route.method === problem.method || /^(ALL|ANY|USE)$/.test(route.method)))?.code;
+    if (!inPage && !ran && (!problem.file || !problem.line)) return none("Bankai does not know which code answers this address.");
 
     const range = problem.file && problem.line ? rangeOf(app, problem.file, problem.line) : null;
     const crash = problem.fingerprint.startsWith("schemathesis:");
     const wanted = crash ? [] : kindsOf(problem.cwe, problem.title);
-    const here = !range ? [] : findings.flatMap(({ finding, kinds }) => {
-      const place = finding.places.find((item) => within(range, item));
+    const seen = (place: CodeFinding["places"][number]) => ran?.some((item) => item.file === place.file && item.lines.some(([from, to]) => place.line !== null && place.line >= from && place.line <= to)) ?? false;
+    const here = findings.flatMap(({ finding, kinds }) => {
+      const inRoute = range && finding.places.find((item) => within(range, item));
+      const place = inRoute || finding.places.find(seen);
       if (!place || !kinds.length) return [];
-      if (crash) return [link(finding, place, "Low", "In the code of the same route. A server error does not show its cause.")];
+      const where = inRoute ? "In the code of the same route" : "In code that ran when Bankai called this route";
+      if (crash) return [link(finding, place, "Low", `${where}. A server error does not show its cause.`)];
       const same = kinds.find((kind) => wanted.includes(kind));
-      return [same ? link(finding, place, "High", `The same kind of weakness (${same}) in the code of the same route.`)
-        : link(finding, place, "Medium", "In the code of the same route, but another kind of weakness.")];
+      return [same ? link(finding, place, "High", `${where}, and the same kind of weakness (${same}).`)
+        : link(finding, place, "Medium", `${where}, but another kind of weakness.`)];
     });
     if (here.length) {
       const order = { High: 0, Medium: 1, Low: 2 };

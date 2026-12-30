@@ -34,6 +34,8 @@ export const approvedAppSchema = z.object({
   /** Made-up values for a test run. Every member of the project can read them. */
   settings: z.array(z.object({ name: z.string().min(1).max(300), value: z.string().min(1).max(500).regex(/^[^\u0000-\u001f\u007f]*$/, "Must be a single line") })).max(200).default([]),
   login: loginSchema.nullable().default(null),
+  /** Whether a recorder may run inside the app during a live test. */
+  trace: z.boolean().default(false),
 });
 export const approvalSchema = z.object({ profileId: z.uuid(), apps: z.array(approvedAppSchema).max(50) });
 export type ApprovedApp = z.infer<typeof approvedAppSchema>;

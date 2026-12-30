@@ -42,6 +42,16 @@ describe("matching a problem of the running app with findings in the code", () =
     expect(match(problem({ file: null, line: null }), [finding("a", "B602", "routes.js", 11)]).reason).toContain("does not know which code");
   });
 
+  it("uses the lines that ran for a route, also in another file", () => {
+    const ran = [{ method: "ALL", path: "/ping", code: [{ file: "lib/run.js", lines: [[3, 5]] as Array<[number, number]> }] }, { method: "GET", path: "/hello", code: [{ file: "lib/hello.js", lines: [[1, 9]] as Array<[number, number]> }] }];
+    const traced = (one: Problem, findings: CodeFinding[]) => matchProblems({ commitSha: SHA, app: apps[0]!, apps, problems: [one], findings, ran })[0]!;
+    const findings = [finding("ran", "B602", "lib/run.js", 4), finding("not", "B602", "lib/run.js", 6), finding("other", "B602", "lib/hello.js", 4)];
+    expect(traced(problem(), findings).links).toMatchObject([{ findingId: "ran", confidence: "High", why: expect.stringContaining("ran when Bankai called this route") }]);
+    // Without a place in the code, too.
+    expect(traced(problem({ file: null, line: null }), findings).links.map((link) => link.findingId)).toEqual(["ran"]);
+    expect(traced(problem({ fingerprint: "schemathesis:1", cwe: "CWE-755" }), findings).links).toMatchObject([{ findingId: "ran", confidence: "Low" }]);
+  });
+
   it("keeps several candidates apart instead of choosing one", () => {
     expect(ids(problem(), [finding("a", "B602", "routes.js", 11), finding("b", "B605", "routes.js", 13)])).toEqual([["a", "High"], ["b", "High"]]);
   });

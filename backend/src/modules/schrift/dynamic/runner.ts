@@ -4,16 +4,17 @@
 import { posix } from "node:path";
 import { answers, BROWSER_IMAGE, BROWSER_VERSION, browserProblems, readBrowser, type BrowserResult } from "./browser.js";
 import { addTo, besideAddress, readDescriptions } from "./described.js";
-import { BROWSE, ESCAPE, FAILURES, LOGIN, PROBE, PROXY, SPEC, VISIT } from "./guest-scripts.js";
+import { BROWSE, ESCAPE, FAILURES, LOGIN, PROBE, PROXY, RECORD_NODE, RECORD_PYTHON, SPEC, TRACE, VISIT } from "./guest-scripts.js";
 import type { Machine } from "./machine.js";
 import { LOGOUT, openPath, requestsFor, type Route, type TestRequest } from "./requests.js";
 import { connectionSettings, service } from "./services.js";
 import { ANSWER_LIMIT, LONG_HEADERS, openApi, problemsOf, readSchemathesis, type Failure, SCHEMATHESIS_CONFIG, SCHEMATHESIS_IMAGE, SCHEMATHESIS_VERSION } from "./schemathesis.js";
-import type { ApiRun, AppRun, AppToRun, BrowserRun, Described, LiveRun, LoginSetup, Problem, RunStep, TestRun } from "./types.js";
+import type { ApiRun, AppRun, AppToRun, BrowserRun, Described, LiveRun, LoginSetup, Problem, RunStep, TestRun, TraceRun } from "./types.js";
+import { readTrace } from "./trace.js";
 import { readReport, scanEnded, ZAP_IMAGE, ZAP_VERSION, zapPlan } from "./zap.js";
 
 /** Seconds each part may take. */
-export const LIMITS = { total: 20 * 60, install: 8 * 60, build: 5 * 60, services: 90, start: 120, test: 7 * 60, api: 3 * 60, browser: 2 * 60 };
+export const LIMITS = { total: 20 * 60, install: 8 * 60, build: 5 * 60, services: 90, start: 120, test: 7 * 60, api: 3 * 60, browser: 2 * 60, trace: 90 };
 export type Limits = typeof LIMITS;
 
 const HELPER = "node:22-alpine";
@@ -71,10 +72,13 @@ async function must(machine: Machine, command: string, limit: number, problem: s
 const image = (app: AppToRun) => `${app.ecosystem}:${app.version}`;
 
 async function prepare(machine: Machine, { archive, apps, test }: { archive: string; apps: AppToRun[]; test: boolean }): Promise<void> {
-  await must(machine, "mkdir -p /job/bankai && for i in $(seq 30); do docker info >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1", 60, "The machine has no working Docker.");
+  await must(machine, "mkdir -p /job/bankai /job/record && for i in $(seq 30); do docker info >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1", 60, "The machine has no working Docker.");
   await machine.upload("/job/repo.tar.gz", archive);
-  for (const [name, text] of Object.entries({ "proxy.js": PROXY, "escape.js": ESCAPE, "probe.js": PROBE, "visit.js": VISIT, "login.js": LOGIN, "failures.js": FAILURES, "spec.py": SPEC, "browse.js": BROWSE, firewall: FIREWALL })) await machine.write(`/job/bankai/${name}`, text);
-  await must(machine, "chmod -R a+rX /job/bankai && nft -f /job/bankai/firewall && nft list table inet bankai", 20, "The machine's firewall could not be set.");
+  for (const [name, text] of Object.entries({ "proxy.js": PROXY, "escape.js": ESCAPE, "probe.js": PROBE, "visit.js": VISIT, "login.js": LOGIN, "failures.js": FAILURES, "spec.py": SPEC, "browse.js": BROWSE, "trace.js": TRACE, firewall: FIREWALL })) await machine.write(`/job/bankai/${name}`, text);
+  // The app sees only the recorder, not Bankai's other scripts.
+  await machine.write("/job/record/record.js", RECORD_NODE);
+  await machine.write("/job/record/sitecustomize.py", RECORD_PYTHON);
+  await must(machine, "chmod -R a+rX /job/bankai /job/record && nft -f /job/bankai/firewall && nft list table inet bankai", 20, "The machine's firewall could not be set.");
   await must(machine, "docker network create --label bankai bankai-out", 30, "The machine's network could not be set.");
   const images = new Set([HELPER, ...(test && apps.some(canRun) ? [ZAP_IMAGE, SCHEMATHESIS_IMAGE, BROWSER_IMAGE] : []), ...apps.filter(canRun).flatMap((app) => [image(app), ...app.services.flatMap((name) => service(name)?.image ?? [])])]);
   // A missing image fails its own app later.
@@ -91,11 +95,11 @@ async function runApp(machine: Machine, app: AppToRun, wantsTest: boolean, limit
   const report = { root: app.root, ecosystem: app.ecosystem, version: app.version, filledIn: Object.keys(filled).sort() };
   try {
     const { httpStatus, log } = await installAndStart(machine, app, filled, limits, left);
-    const tested = wantsTest ? await testApp(machine, app, limits, left) : { test: null, api: null, described: null, browser: null };
+    const tested = wantsTest ? await testApp(machine, app, limits, left) : { test: null, api: null, described: null, browser: null, trace: null };
     return { ...report, outcome: "ran", step: null, reason: null, httpStatus, log, ...tested, seconds: seconds(began) };
   } catch (error) {
     if (!(error instanceof CouldNotTest)) throw error;
-    return { ...report, outcome: "could_not_test", step: error.step, reason: error.message, httpStatus: null, log: error.log, test: null, api: null, described: null, browser: null, seconds: seconds(began) };
+    return { ...report, outcome: "could_not_test", step: error.step, reason: error.message, httpStatus: null, log: error.log, test: null, api: null, described: null, browser: null, trace: null, seconds: seconds(began) };
   } finally {
     await stop(machine);
   }
@@ -156,9 +160,11 @@ async function installAndStart(machine: Machine, app: AppToRun, filled: Record<s
   const settings = { ...filled, ...Object.fromEntries(app.settings.map(({ name, value }) => [name, value])) };
   await environmentFile(machine, "install", { ...base, CI: "true", HTTP_PROXY: "http://bankai-proxy:3128", HTTPS_PROXY: "http://bankai-proxy:3128", http_proxy: "http://bankai-proxy:3128", https_proxy: "http://bankai-proxy:3128" });
   await environmentFile(machine, "build", { ...base, CI: "true", HTTP_PROXY: "http://bankai-proxy:3128", HTTPS_PROXY: "http://bankai-proxy:3128", ...settings });
-  await environmentFile(machine, "start", { ...base, PORT: String(app.port), NODE_ENV: "production", UV_OFFLINE: "1", UV_NO_SYNC: "1", ...settings });
+  const running = { ...base, PORT: String(app.port), NODE_ENV: "production", UV_OFFLINE: "1", UV_NO_SYNC: "1", ...settings } as Record<string, string>;
+  await environmentFile(machine, "start", running);
+  if (app.trace) await environmentFile(machine, "trace", { ...running, ...recorder(app, running) });
 
-  const container = (name: string) => `--name ${name} ${LOCKED} --env-file /job/app/${name.replace("bankai-", "")}.env -v /job/app/repo:/repo -v /job/app/home:${HOME} -w ${quote(posix.join("/repo", app.root))}`;
+  const container = (name: string) => containerOf(app, name, name.replace("bankai-", ""));
 
   // Install and build: a network whose only exit is the filter.
   await network(machine, "bankai-install", "bk-install");
@@ -182,11 +188,20 @@ docker rm -f bankai-${name} >/dev/null 2>&1; exit "$(cat /job/code)"`, limit + 6
   await must(machine, "docker rm -f bankai-proxy >/dev/null", 30, "The install's filter could not be stopped.");
   await network(machine, "bankai-app", "bk-app");
   await startServices(machine, app, limits, left);
-  await must(machine, `docker run -d ${container("bankai-start")} --log-opt max-size=5m --log-opt max-file=1 --memory 2g --memory-swap 2g --network bankai-app --network-alias app ${quote(image(app))} sh -c ${quote(app.start)}`, 60, "The app's container could not be created.");
+  await startApp(machine, app, container("bankai-start"));
   return await waitForAnswer(machine, app, Math.min(limits.start, left()));
 }
 
+const containerOf = (app: AppToRun, name: string, env: string) => `--name ${name} ${LOCKED} --env-file /job/app/${env}.env -v /job/app/repo:/repo -v /job/app/home:${HOME} -w ${quote(posix.join("/repo", app.root))}`;
+const startApp = (machine: Machine, app: AppToRun, container: string) =>
+  must(machine, `docker run -d ${container} --log-opt max-size=5m --log-opt max-file=1 --memory 2g --memory-swap 2g --network bankai-app --network-alias app ${quote(image(app))} sh -c ${quote(app.start)}`, 60, "The app's container could not be created.");
+
 const OUT_OF_TIME = "The time for this live test was used up.";
+
+/** Loads the recorder beside what the app sets itself. */
+const recorder = (app: AppToRun, set: Record<string, string>): Record<string, string> => (app.ecosystem === "node"
+  ? { NODE_OPTIONS: ["--require /record/record.js", set.NODE_OPTIONS].filter(Boolean).join(" ") }
+  : { PYTHONPATH: ["/record", set.PYTHONPATH].filter(Boolean).join(":") });
 
 /** One line per value. Docker reads the file as it is, without quotes. */
 async function environmentFile(machine: Machine, name: string, values: Record<string, string>): Promise<void> {
@@ -445,12 +460,12 @@ const STOPPED = "The app stopped during the test.";
 const LOGIN_ENDED = "The login ended during the test, so what is behind it was tested only in part.";
 
 /** Attacks the running app with ZAP, and then sends its routes unexpected values with Schemathesis. */
-async function testApp(machine: Machine, approved: AppToRun, limits: Limits, left: () => number): Promise<Pick<AppRun, "described" | "browser"> & { test: TestRun; api: ApiRun }> {
+async function testApp(machine: Machine, approved: AppToRun, limits: Limits, left: () => number): Promise<Pick<AppRun, "described" | "browser" | "trace"> & { test: TestRun; api: ApiRun }> {
   await must(machine, "mkdir -p /job/app/zap /job/app/api /job/app/browser && chown -R 1000:1000 /job/app/zap /job/app/api /job/app/browser", 20, "The tests' folders could not be made.");
   if (Math.min(limits.test, left()) < 180) {
     const none = { version: "", status: "failed" as const, reason: OUT_OF_TIME, problems: [] };
     return {
-      described: null, browser: { ...none, tool: "playwright", version: BROWSER_VERSION, pages: 0, added: 0 },
+      described: null, trace: null, browser: { ...none, tool: "playwright", version: BROWSER_VERSION, pages: 0, added: 0 },
       test: { ...none, tool: "zap", version: ZAP_VERSION, routes: { known: approved.routes.length, answered: 0, behindLogin: 0, failing: 0 }, login: null },
       api: { ...none, tool: "schemathesis", version: SCHEMATHESIS_VERSION, routes: { known: approved.routes.length, tested: 0 } },
     };
@@ -461,7 +476,9 @@ async function testApp(machine: Machine, approved: AppToRun, limits: Limits, lef
   const began = Date.now(), limit = Math.min(limits.test, left());
   const explored = await explore(machine, app);
   const test = await attack(machine, app, explored, limit - seconds(began));
-  return { test, api: await sendUnexpected(machine, app, explored, Math.min(limits.api, left())), described: description, browser };
+  const api = await sendUnexpected(machine, app, explored, Math.min(limits.api, left()));
+  // Last, because the app has to be started again with the recorder.
+  return { test, api, described: description, browser, trace: app.trace ? await traceRoutes(machine, app, limits, left).catch((error: unknown): TraceRun => ({ status: "failed", reason: error instanceof Error ? error.message : "The recorder failed.", routes: [] })) : null };
 }
 
 /** A test that does not finish says so, and keeps what it found until then. */
@@ -531,6 +548,29 @@ kill $waiting 2>/dev/null; docker rm -f bankai-api >/dev/null 2>&1`, limit + 60)
   const { problems, cut } = problemsOf(report.failures, alive ? await causedAnywhere(machine, app, report.failures, session) : new Set(), app.root, routes);
   const reason = [!alive ? STOPPED : report.unfinished ?? (cut ? "Schemathesis reported more problems than Bankai keeps." : null), alive && await signedOut(machine, app, explored, session) && LOGIN_ENDED].filter(Boolean).join(" ") || null;
   return result(reason ? "partial" : "complete", reason, withoutSession(problems, session));
+}
+
+/** Starts the app once more with a recorder inside it, and calls each route on its own. Whatever goes wrong costs only this. */
+async function traceRoutes(machine: Machine, app: AppToRun, limits: Limits, left: () => number): Promise<TraceRun> {
+  const failed = (reason: string): TraceRun => ({ status: "failed", reason, routes: [] });
+  if (!app.routes.length) return failed("No routes are known.");
+  if (left() < limits.trace + 60) return failed(OUT_OF_TIME);
+  await must(machine, "docker rm -f bankai-start >/dev/null; rm -rf /job/app/trace /job/app/traced; mkdir -p /job/app/trace/out /job/app/traced && chown -R 1000:1000 /job/app/trace /job/app/traced", 60, "The recorder's folders could not be made.");
+  await startApp(machine, app, `${containerOf(app, "bankai-start", "trace")} -v /job/record:/record:ro -v /job/app/trace:/trace`);
+  try { await waitForAnswer(machine, app, Math.min(60, left())); } catch (error) { return failed(`The app did not start again with the recorder. ${error instanceof Error ? error.message : ""}`.trim()); }
+  // The app is new, and may have forgotten the account.
+  const login = app.login ? await signIn(machine, app, app.login) : null;
+  const session = login && "session" in login ? login.session : {};
+  const nowhere = (["GET", "POST"] as const).map((method): TestRequest => ({ method, path: NOWHERE, headers: method === "POST" ? { "Content-Type": "application/json" } : {}, body: method === "POST" ? "{}" : "", route: null }));
+  const requests = [...nowhere, ...requestsFor(app.routes).filter((request) => request.route !== null && !LOGOUT.test(request.path))];
+  await machine.write("/job/app/traced/requests.json", JSON.stringify(requests.map((request) => ({ ...request, headers: { ...request.headers, ...session } }))));
+  await must(machine, "chown -R 1000:1000 /job/app/traced", 20, "The recorder's folders could not be made.");
+  await machine.run(`docker run --rm ${HELPERS} -v /job/app/trace:/trace -v /job/app/traced:/traced --network bankai-app ${HELPER} node /bankai/trace.js /traced/requests.json app ${app.port} ${limits.trace - 20} /trace /traced/result.json`, limits.trace + 20);
+  if ((await machine.run("test -s /job/app/traced/result.json", 20)).code !== 0) return failed("The recorder ended without a report.");
+  try {
+    const trace = readTrace(await machine.read("/job/app/traced/result.json", MAX_REPORT_BYTES), app.routes);
+    return login && "problem" in login && trace.status === "complete" ? { ...trace, status: "partial", reason: "Bankai could not log in, so routes behind the login show only how they refuse." } : trace;
+  } catch (error) { return failed(error instanceof Error ? error.message : "The recorder's report could not be read."); }
 }
 
 function json(output: string): unknown {

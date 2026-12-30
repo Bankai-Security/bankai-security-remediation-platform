@@ -15,7 +15,7 @@ const answer = (apps: api.ProfiledApp[], extra: Partial<api.RepositoryProfileRes
   repository: 'acme/shop', scannedCommit: 'a'.repeat(40), suggested: [], versions: { node: ['22', '24', '20'], python: ['3.12', '3.9'] },
   current: { id: 'p1', commitSha: 'a'.repeat(40), createdAt: '', approval, profile: { version: 1, monorepo: false, incomplete: null, apps } }, ...extra,
 });
-const approved: api.ApprovedApp = { root: '.', ecosystem: 'node', install: 'npm ci', build: null, start: 'node server.js', test: null, port: 3000, version: '22', services: ['Redis'], settings: [], login: null };
+const approved: api.ApprovedApp = { root: '.', ecosystem: 'node', install: 'npm ci', build: null, start: 'node server.js', test: null, port: 3000, version: '22', services: ['Redis'], settings: [], login: null, trace: false };
 const get = vi.spyOn(api, 'getRepositoryProfile');
 const put = vi.spyOn(api, 'approveRepositoryProfile');
 const show = (role: api.ProjectRole = 'owner') => render(<RepositoryProfile projectId="p" role={role} />);
@@ -85,6 +85,18 @@ describe('RepositoryProfile', () => {
       path: '/auth/login', format: 'json', passwordField: 'pass', fields: [{ name: 'username', value: 'bankai-test@example.com' }, { name: 'pass', value: 'made-up' }],
       signup: { path: '/auth/register', fields: [{ name: 'name', value: 'Test=1' }] },
     } }]);
+  });
+
+  it('records which code runs only when a person switches it on', async () => {
+    get.mockResolvedValue(answer([app()]));
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Review and approve' }));
+    const box = screen.getByRole('checkbox', { name: /Record which code answers each route/ });
+    expect(box).not.toBeChecked();
+    await user.click(box);
+    await user.click(screen.getByRole('button', { name: 'Approve for this commit' }));
+    expect(put.mock.calls[0]![2]).toMatchObject([{ trace: true }]);
   });
 
   it('says when no version fits, leaves that app out, and makes the person choose', async () => {

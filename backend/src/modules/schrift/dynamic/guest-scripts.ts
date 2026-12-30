@@ -425,3 +425,189 @@ const namesOf = (request) => {
   finish();
 })().catch((error) => { console.error(String(error).slice(0, 500)); process.exit(1); });
 `;
+
+/** Records which lines of the repository ran. Loaded into a Node.js app by NODE_OPTIONS. When the file "ask" holds a new number, it
+ *  writes the lines since the last one to "out". It uses the engine's own coverage and changes none of the app's code. */
+export const RECORD_NODE = String.raw`
+(() => {
+  const fs = require("fs"), path = require("path"), { fileURLToPath } = require("url"), { SourceMap } = require("module");
+  let thread = 0; try { thread = require("worker_threads").threadId; } catch {}
+  const DIR = process.env.BANKAI_TRACE_DIR || "/trace", ROOT = process.env.BANKAI_TRACE_ROOT || "/repo";
+  const inside = (file) => { const short = path.relative(ROOT, file); return short && !short.startsWith("..") && !path.isAbsolute(short) && !/(^|[\\/])node_modules[\\/]/.test(short) ? short.split(path.sep).join("/") : null; };
+  const { Session } = require("inspector"), session = new Session(), scripts = new Map();
+  session.connect();
+  session.on("Debugger.scriptParsed", ({ params }) => {
+    try { const file = params.url.startsWith("file:") ? fileURLToPath(params.url) : params.url; if (path.isAbsolute(file) && inside(file)) scripts.set(params.scriptId, { file, map: params.sourceMapURL }); } catch {}
+  });
+  const post = (method, params) => { let answer; session.post(method, params, (error, value) => { answer = error ? null : value; }); return answer; };
+  post("Debugger.enable"); post("Debugger.setSkipAllPauses", { skip: true }); post("Profiler.enable"); post("Profiler.startPreciseCoverage", { callCount: true, detailed: true });
+
+  const load = (script, id) => {
+    if (script.starts) return;
+    const text = (post("Debugger.getScriptSource", { scriptId: id }) || {}).scriptSource || "";
+    script.text = text; script.starts = [0];
+    for (let index = text.indexOf("\n"); index >= 0; index = text.indexOf("\n", index + 1)) script.starts.push(index + 1);
+    if (!script.map || !SourceMap) return;
+    try {
+      const inline = /^data:[^,]*;base64,(.*)$/s.exec(script.map);
+      script.source = new SourceMap(JSON.parse(inline ? Buffer.from(inline[1], "base64").toString("utf8") : fs.readFileSync(path.resolve(path.dirname(script.file), decodeURIComponent(script.map)), "utf8")));
+    } catch {}
+  };
+  const original = (script, line, column) => {
+    if (!script.source) return [script.file, line + 1];
+    const entry = script.source.findEntry(line, column);
+    if (!entry || typeof entry.originalSource !== "string") return null;
+    const source = entry.originalSource;
+    return [source.startsWith("file:") ? fileURLToPath(source) : path.resolve(path.dirname(script.file), source), entry.originalLine + 1];
+  };
+  const collect = () => {
+    const files = {}, taken = post("Profiler.takePreciseCoverage");
+    for (const { scriptId, functions } of (taken && taken.result) || []) {
+      const script = scripts.get(scriptId);
+      if (!script || !functions.some((item) => item.ranges[0].count > 0)) continue;
+      load(script, scriptId);
+      // Inner ranges come after outer ones and say it more exactly.
+      const state = new Uint8Array(script.starts.length), first = script.starts.map((start) => { let at = start; while (script.text[at] === " " || script.text[at] === "\t") at++; return at; });
+      const ranges = functions.flatMap((item) => item.ranges).sort((a, b) => a.startOffset - b.startOffset || b.endOffset - a.endOffset);
+      for (const { startOffset, endOffset, count } of ranges) {
+        let line = 0, high = first.length; while (line < high) { const middle = (line + high) >> 1; if (first[middle] < startOffset) line = middle + 1; else high = middle; }
+        // A function that starts in the middle of a line ran on that line too.
+        if (count > 0 && line > 0 && startOffset > first[line - 1]) state[line - 1] = 1;
+        for (; line < first.length && first[line] < endOffset; line++) state[line] = count > 0 ? 1 : 0;
+      }
+      state.forEach((ran, line) => {
+        if (!ran || first[line] >= script.text.length || /[\r\n]/.test(script.text[first[line]])) return;
+        const place = original(script, line, first[line] - script.starts[line]), short = place && inside(place[0]);
+        if (short) (files[short] = files[short] || new Set()).add(place[1]);
+      });
+    }
+    return Object.fromEntries(Object.entries(files).map(([file, lines]) => [file, [...lines].sort((a, b) => a - b)]));
+  };
+  let last = -1;
+  const look = () => {
+    let asked; try { asked = Number(fs.readFileSync(path.join(DIR, "ask"), "utf8")); } catch { return; }
+    if (!(asked > last)) return;
+    last = asked;
+    try { const name = path.join(DIR, "out", process.pid + "-" + thread + "-" + asked); fs.writeFileSync(name + ".part", JSON.stringify(collect())); fs.renameSync(name + ".part", name + ".json"); } catch {}
+  };
+  setInterval(look, 15).unref();
+})();
+`;
+
+/** The same for Python, loaded as "sitecustomize" by PYTHONPATH. */
+export const RECORD_PYTHON = String.raw`
+def _bankai():
+    import json, os, sys, threading, time
+    folder, root = os.environ.get("BANKAI_TRACE_DIR", "/trace"), os.path.abspath(os.environ.get("BANKAI_TRACE_ROOT", "/repo")) + os.sep
+    names, state = {}, {"lines": set(), "last": -1}
+
+    def short(name):
+        if name not in names:
+            full = os.path.abspath(name)
+            names[name] = full[len(root):].replace(os.sep, "/") if full.startswith(root) and "site-packages" not in full and not name.startswith("<") else None
+        return names[name]
+
+    def lines(frame, event, _argument):
+        if event == "line":
+            state["lines"].add((names[frame.f_code.co_filename], frame.f_lineno))
+        return lines
+
+    def calls(frame, _event, _argument):
+        return lines if short(frame.f_code.co_filename) else None
+
+    def look():
+        while True:
+            time.sleep(0.015)
+            try:
+                with open(os.path.join(folder, "ask")) as file:
+                    asked = int(file.read())
+                if asked <= state["last"]:
+                    continue
+                state["last"], ran, state["lines"] = asked, state["lines"], set()
+                files = {}
+                for name, line in list(ran):
+                    files.setdefault(name, []).append(line)
+                place = os.path.join(folder, "out", "%d-0-%d" % (os.getpid(), asked))
+                with open(place + ".part", "w") as file:
+                    json.dump({name: sorted(numbers) for name, numbers in files.items()}, file)
+                os.replace(place + ".part", place + ".json")
+            except Exception:
+                pass
+
+    def begin():
+        threading.settrace(None)
+        thread = threading.Thread(target=look, daemon=True)
+        thread.start()
+        threading.settrace(calls)
+        sys.settrace(calls)
+
+    if hasattr(os, "register_at_fork"):
+        os.register_at_fork(after_in_child=begin)
+    begin()
+
+try:
+    _bankai()
+except Exception:
+    pass
+`;
+
+/** Calls each route twice, one after the other, and asks the recorder after each call which lines ran. What also ran for an address
+ *  that no app has, or only once, does not belong to the route. Usage: trace.js FILE HOST PORT SECONDS TRACE_FOLDER RESULT */
+export const TRACE = String.raw`
+const fs = require("fs"), http = require("http"), path = require("path");
+const [file, host, port, seconds, folder, result] = process.argv.slice(2), requests = JSON.parse(fs.readFileSync(file, "utf8"));
+const end = Date.now() + Number(seconds) * 1000, wait = (time) => new Promise((done) => setTimeout(done, time));
+const send = ({ method, path, headers, body }) => new Promise((done) => {
+  const request = http.request({ host, port: Number(port), method, path, headers: { ...headers, ...(body ? { "Content-Length": Buffer.byteLength(body) } : {}) }, timeout: 5000 }, (response) => { response.resume(); response.on("end", () => done(response.statusCode)); response.on("error", () => done(null)); });
+  request.on("error", () => done(null)); request.on("timeout", () => request.destroy()); request.end(body);
+});
+let number = 0, recorders = 0;
+const ask = async () => {
+  const asked = ++number, mine = "-" + asked + ".json";
+  fs.writeFileSync(path.join(folder, "ask.part"), String(asked)); fs.renameSync(path.join(folder, "ask.part"), path.join(folder, "ask"));
+  const names = () => fs.readdirSync(path.join(folder, "out")).filter((name) => name.endsWith(mine));
+  const until = Date.now() + 1500;
+  while (Date.now() < until && names().length < recorders) await wait(10);
+  const ran = new Set();
+  for (const name of names()) {
+    const place = path.join(folder, "out", name);
+    try {
+      if (fs.statSync(place).size > 5e6) continue;
+      for (const [source, lines] of Object.entries(JSON.parse(fs.readFileSync(place, "utf8")))) for (const line of lines) if (Number.isInteger(line) && line > 0) ran.add(source + "\0" + line);
+    } catch {}
+    try { fs.unlinkSync(place); } catch {}
+  }
+  return ran;
+};
+const call = async (request) => { const status = await send(request); return [status, await ask()]; };
+(async () => {
+  fs.mkdirSync(path.join(folder, "out"), { recursive: true });
+  // The first question also shows how many processes answer.
+  fs.writeFileSync(path.join(folder, "ask.part"), String(++number)); fs.renameSync(path.join(folder, "ask.part"), path.join(folder, "ask"));
+  await wait(2000);
+  recorders = fs.readdirSync(path.join(folder, "out")).filter((name) => name.endsWith("-" + number + ".json")).length;
+  const routes = {}, everywhere = new Set(); let finished = true;
+  if (recorders) {
+    for (const request of requests.filter((item) => item.route === null)) for (let round = 0; round < 2; round++) for (const item of (await call(request))[1]) everywhere.add(item);
+    for (const request of requests.filter((item) => item.route !== null)) {
+      if (Date.now() > end) { finished = false; break; }
+      const [status, once] = await call(request);
+      if (status === null || status === 404 || status === 405) continue;
+      const [, twice] = await call(request);
+      const own = routes[request.route] = routes[request.route] || new Set();
+      for (const item of once) if (twice.has(item) && !everywhere.has(item)) own.add(item);
+    }
+  }
+  const out = Object.entries(routes).map(([route, ran]) => {
+    const files = {};
+    for (const item of ran) { const [source, line] = item.split("\0"); (files[source] = files[source] || []).push(Number(line)); }
+    return { route: Number(route), code: Object.entries(files).slice(0, 100).map(([source, lines]) => {
+      const ranges = [];
+      for (const line of lines.sort((a, b) => a - b)) { const last = ranges[ranges.length - 1]; if (last && line === last[1] + 1) last[1] = line; else ranges.push([line, line]); }
+      return { file: source.slice(0, 300), lines: ranges.slice(0, 500) };
+    }) };
+  });
+  fs.writeFileSync(result, JSON.stringify({ recorders, finished, routes: out }));
+  process.exit(0);
+})();
+`;

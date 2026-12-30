@@ -91,6 +91,25 @@ paths:
   /gone: { get: {} }
 components: { parameters: { Name: { name: name, in: query } } }
 `,
+  // The code of each route is in another file.
+  "split/server.js": `
+const { find, ping } = require("./work");
+require("http").createServer((request, response) => {
+  const { pathname } = new URL(request.url, "http://x");
+  if (pathname === "/find") return find(response);
+  if (pathname === "/ping") return ping(response);
+  response.statusCode = 404; response.end("no");
+}).listen(3000);`,
+  "split/work.js": `
+exports.find = (response) => {
+  response.end("found");
+};
+exports.ping = (response) => {
+  response.end("pong");
+};`,
+  "flask/requirements.txt": "Flask==3.0.3\n",
+  "flask/app.py": "from flask import Flask\nfrom work import find\napp = Flask(__name__)\n@app.get('/find')\ndef route():\n    return find()\n",
+  "flask/work.py": "def find():\n    return 'found'\n\ndef other():\n    return 'no'\n",
   // The page's own code is weak, and asks an address that the profile does not know. "/quiet" does the same as "/", but correctly.
   "page/server.js": `
 require("http").createServer((request, response) => {
@@ -139,7 +158,7 @@ http.createServer((request, response) => {
   "bad/local.js": "require('http').createServer((q, r) => r.end('x')).listen(3000, '127.0.0.1');",
 };
 
-const app = (extra: Partial<AppToRun>): AppToRun => ({ root: "bad", ecosystem: "node", version: "22", install: null, build: null, start: "node escape.js serve", port: 3000, services: [], notAllowed: [], settings: [], reads: [], routes: [], login: null, ...extra });
+const app = (extra: Partial<AppToRun>): AppToRun => ({ root: "bad", ecosystem: "node", version: "22", install: null, build: null, start: "node escape.js serve", port: 3000, services: [], notAllowed: [], settings: [], reads: [], routes: [], login: null, trace: false, ...extra });
 let folder: string;
 let archive: string;
 const run = (apps: AppToRun[], limits: Partial<Limits> = {}, test = false): Promise<LiveRun> => runApps(machine, { archive, commitSha: "a".repeat(40), apps, test }, { ...LIMITS, ...limits });
@@ -255,6 +274,23 @@ describe("the runner with real Docker", () => {
       expect(test!.routes.known, all).toBe(2);
     }
     expect(apps[0]!.browser!.problems[0]!.fingerprint).toBe(apps[1]!.browser!.problems[0]!.fingerprint);
+  });
+
+  it("records which code answers a route, also in another file, for Node.js and Python", async () => {
+    await clean();
+    const route = (path: string, file: string) => ({ method: "GET", path, file, line: 1, inputs: [] });
+    const { apps } = await run([
+      app({ root: "split", start: "npm exec -c 'node server.js'", trace: true, routes: [route("/find", "server.js"), route("/ping", "server.js"), route("/gone", "server.js")] }),
+      app({ root: "flask", ecosystem: "python", version: "3.12", install: "pip install -r requirements.txt", start: "flask --app app:app run --host 0.0.0.0 --port 5000", port: 5000, trace: true, routes: [route("/find", "app.py")] }),
+    ], { total: 60 * 60 }, true);
+    const all = JSON.stringify(apps.map(({ outcome, reason, trace }) => ({ outcome, reason, trace })), null, 1).slice(0, 12_000);
+    const linesOf = (index: number, path: string, file: string) => apps[index]!.trace!.routes.find((item) => item.path === path)?.code.find((item) => item.file === file)?.lines.flatMap(([from, to]) => Array.from({ length: to - from + 1 }, (_, at) => from + at));
+    expect(apps.map(({ trace }) => trace!.status), all).toEqual(["complete", "complete"]);
+    expect(apps[0]!.trace!.routes.map(({ path }) => path), all).toEqual(["/find", "/ping"]);
+    expect(linesOf(0, "/find", "split/work.js"), all).toContain(3);
+    expect(linesOf(0, "/find", "split/work.js"), all).not.toContain(6);
+    expect(linesOf(0, "/ping", "split/work.js"), all).toContain(6);
+    expect(linesOf(1, "/find", "flask/work.py"), all).toEqual([2]);
   });
 
   it("does not call unexpected values a complete test when the app fell over or time ran out", async () => {

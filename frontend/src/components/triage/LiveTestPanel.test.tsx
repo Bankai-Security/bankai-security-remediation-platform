@@ -177,3 +177,11 @@ it('shows what a browser saw, and is only as good as the weakest test', async ()
   await show({ lastResult: done({ ...tested(), browser: { ...browser, status: 'complete', reason: null, pages: 0, added: 0, problems: [] } }) });
   expect(screen.getByText(/nothing to test in a browser/)).toBeTruthy();
 });
+
+it('shows which code ran, without changing how well the app was tested', async () => {
+  await show({ lastResult: done({ ...tested(), trace: { status: 'partial', reason: 'Time ran out before every route was called.', routes: [{ method: 'GET', path: '/users', files: ['server.js', 'lib/users.js'] }] } }) });
+  expect(screen.getByText('Tested')).toBeTruthy();
+  expect(screen.getByText(/Time ran out/)).toBeTruthy();
+  expect(screen.getByText('Recorded for 1 route')).toBeTruthy();
+  expect(screen.getByText(/lib\/users.js/)).toBeTruthy();
+});

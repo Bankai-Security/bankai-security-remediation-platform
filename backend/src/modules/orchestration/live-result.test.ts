@@ -51,6 +51,15 @@ describe("what a live test's result says about the findings", () => {
     expect((await matchOf()).links).toEqual([]);
   });
 
+  it("uses the lines a recorder saw, and keeps only the names of the files", async () => {
+    tables.findings = [finding("far", { scanner_provenance: [{ nativeId: "command-injection", locations: [{ path: "lib/run.js", line: 7 }] }] })];
+    const traced = run();
+    traced.apps[0]!.trace = { status: "complete", reason: null, routes: [{ method: "GET", path: "/ping", code: [{ file: "lib/run.js", lines: [[5, 9]] }] }] };
+    const [result] = (await link(traced)).apps;
+    expect(result!.test!.problems[0]).toMatchObject({ match: { links: [{ findingId: "far", confidence: "High" }] } });
+    expect(result!.trace).toEqual({ status: "complete", reason: null, routes: [{ method: "GET", path: "/ping", files: ["lib/run.js"] }] });
+  });
+
   it("reads all findings of a large scan", async () => {
     tables.findings = [...Array.from({ length: 1_000 }, (_item, index) => finding(`n${index}`, { scanner_provenance: null, file_path: "b.js" })), finding("late")];
     expect((await matchOf()).links.map((item) => item.findingId)).toEqual(["late"]);
