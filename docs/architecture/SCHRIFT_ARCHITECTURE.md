@@ -9,7 +9,7 @@ Schrift scans one exact commit of a repository and returns findings. It lives in
 | `static/` | Semgrep, Bandit, Gitleaks (and a reader for CodeQL results, which Bankai does not run) |
 | `dependency/` | Trivy, npm audit, pip-audit, OSV, and the safe reading of Python requirements |
 | `profiling/` | How the repository is built and run (`profile.ts`). Reads files only |
-| `dynamic/` | Installs, starts, tests with ZAP and stops approved apps in a sandbox |
+| `dynamic/` | Installs, starts, tests with ZAP and Schemathesis, and stops approved apps in a sandbox |
 | `reporting/` | The scan comment on a pull request. The only part that uses the database and GitHub |
 
 ## Rules
@@ -103,3 +103,12 @@ ZAP is pinned to one exact image and runs on the app's closed network, so it can
 - Results are not findings. They make no tickets.
 
 `npm run test:runner` tries it with made-up apps, one of them hostile. It changes the firewall and needs root, so only the `app-runner` job on GitHub runs it.
+
+### Unexpected values with Schemathesis
+
+After ZAP, Schemathesis (also one exact image, on the same closed network) sends the routes values they do not expect, and reports server errors. Bankai describes the routes to it from the profile, with every input as optional text.
+
+- It gets only routes that work with ordinary values. A route that already fails would say nothing.
+- The values are the same in every test of a commit, and a problem keeps its fingerprint as long as its route does.
+- Its own report says `complete` even after the app crashed. Bankai therefore looks at why it ended, at the routes it tried and at requests without an answer. Anything missing makes it `partial`.
+- An app counts as tested only when both tests are complete.

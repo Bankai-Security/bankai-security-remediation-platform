@@ -6,11 +6,12 @@ import { ESCAPE, LOGIN, PROBE, PROXY, VISIT } from "./guest-scripts.js";
 import type { Machine } from "./machine.js";
 import { LOGOUT, requestsFor, type TestRequest } from "./requests.js";
 import { connectionSettings, service } from "./services.js";
-import type { AppRun, AppToRun, LiveRun, LoginSetup, Problem, RunStep, TestRun } from "./types.js";
+import { openApi, readSchemathesis, SCHEMATHESIS_CONFIG, SCHEMATHESIS_IMAGE, SCHEMATHESIS_VERSION } from "./schemathesis.js";
+import type { ApiRun, AppRun, AppToRun, LiveRun, LoginSetup, Problem, RunStep, TestRun } from "./types.js";
 import { readReport, scanEnded, ZAP_IMAGE, ZAP_VERSION, zapPlan } from "./zap.js";
 
 /** Seconds each part may take. */
-export const LIMITS = { total: 20 * 60, install: 8 * 60, build: 5 * 60, services: 90, start: 120, test: 7 * 60 };
+export const LIMITS = { total: 20 * 60, install: 8 * 60, build: 5 * 60, services: 90, start: 120, test: 7 * 60, api: 3 * 60 };
 export type Limits = typeof LIMITS;
 
 const HELPER = "node:22-alpine";
@@ -23,6 +24,8 @@ const LOCKED = "--label bankai --init --user 1000:1000 --cap-drop ALL --security
 const HELPERS = "--label bankai --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --memory 256m --read-only -v /job/bankai:/bankai:ro";
 /** ZAP comes from a pinned image and runs only on the app's closed network. */
 const SCANNER = "--label bankai --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --pids-limit 1024 --cpus 3 --memory 2g --dns 127.0.0.1 --log-driver none";
+/** The same for Schemathesis. */
+const API_TESTER = "--label bankai --init --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --pids-limit 256 --cpus 2 --memory 1g --dns 127.0.0.1 --log-driver none -e HOME=/tmp -w /tmp";
 /** Database images start as root and then change to their own user. */
 const SERVICE = "--label bankai --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETGID --cap-add SETUID --security-opt no-new-privileges --pids-limit 512 --memory 1g";
 
@@ -69,7 +72,7 @@ async function prepare(machine: Machine, { archive, apps, test }: { archive: str
   for (const [name, text] of Object.entries({ "proxy.js": PROXY, "escape.js": ESCAPE, "probe.js": PROBE, "visit.js": VISIT, "login.js": LOGIN, firewall: FIREWALL })) await machine.write(`/job/bankai/${name}`, text);
   await must(machine, "chmod -R a+rX /job/bankai && nft -f /job/bankai/firewall && nft list table inet bankai", 20, "The machine's firewall could not be set.");
   await must(machine, "docker network create --label bankai bankai-out", 30, "The machine's network could not be set.");
-  const images = new Set([HELPER, ...(test && apps.some(canRun) ? [ZAP_IMAGE] : []), ...apps.filter(canRun).flatMap((app) => [image(app), ...app.services.flatMap((name) => service(name)?.image ?? [])])]);
+  const images = new Set([HELPER, ...(test && apps.some(canRun) ? [ZAP_IMAGE, SCHEMATHESIS_IMAGE] : []), ...apps.filter(canRun).flatMap((app) => [image(app), ...app.services.flatMap((name) => service(name)?.image ?? [])])]);
   // A missing image fails its own app later.
   const pull = (name: string) => `{ timeout 240 docker pull -q ${quote(name)} || timeout 240 docker pull -q ${quote(name)}; } >/dev/null 2>&1 &`;
   await machine.run(`${[...images].map(pull).join(" ")} wait`, 540);
@@ -84,11 +87,11 @@ async function runApp(machine: Machine, app: AppToRun, wantsTest: boolean, limit
   const report = { root: app.root, ecosystem: app.ecosystem, version: app.version, filledIn: Object.keys(filled).sort() };
   try {
     const { httpStatus, log } = await installAndStart(machine, app, filled, limits, left);
-    const test = wantsTest ? await testApp(machine, app, Math.min(limits.test, left())) : null;
-    return { ...report, outcome: "ran", step: null, reason: null, httpStatus, log, test, seconds: seconds(began) };
+    const { test, api } = wantsTest ? await testApp(machine, app, Math.min(limits.test, left()), () => Math.min(limits.api, left())) : { test: null, api: null };
+    return { ...report, outcome: "ran", step: null, reason: null, httpStatus, log, test, api, seconds: seconds(began) };
   } catch (error) {
     if (!(error instanceof CouldNotTest)) throw error;
-    return { ...report, outcome: "could_not_test", step: error.step, reason: error.message, httpStatus: null, log: error.log, test: null, seconds: seconds(began) };
+    return { ...report, outcome: "could_not_test", step: error.step, reason: error.message, httpStatus: null, log: error.log, test: null, api: null, seconds: seconds(began) };
   } finally {
     await stop(machine);
   }
@@ -287,61 +290,124 @@ function reached(app: AppToRun, requests: TestRequest[], statuses: Array<number 
   return { answered: which((codes) => codes.some((code) => code < 500)), behindLogin: which((codes) => codes.every(refused)), failing: which((codes) => codes.every((code) => code >= 500)) };
 }
 
-/** Lets ZAP attack the running app, signed in when a login was approved. A test that does not finish says so, and keeps what it found until then. */
-async function testApp(machine: Machine, app: AppToRun, limit: number): Promise<TestRun> {
-  const began = Date.now();
-  const result = (status: TestRun["status"], reason: string | null, more: Partial<TestRun> = {}): TestRun => ({ tool: "zap", version: ZAP_VERSION, status, reason, routes: { known: app.routes.length, answered: 0, behindLogin: 0, failing: 0 }, login: null, problems: [], ...more });
-  if (limit < 180) return result("failed", OUT_OF_TIME);
-  if ((await machine.run(`docker image inspect ${quote(ZAP_IMAGE)} >/dev/null 2>&1`, 20)).code !== 0) return result("failed", "Bankai could not download ZAP.");
-  await must(machine, "mkdir -p /job/app/zap && chown -R 1000:1000 /job/app/zap", 20, "ZAP's folder could not be made.");
+interface Explored { requests: TestRequest[]; session: Session; opened: number[]; loginProblem: string | null; seen: ReturnType<typeof reached>; login: TestRun["login"]; routes: TestRun["routes"] }
 
+/** Visits every known route, first without and then with a login, to know what a test can reach at all. */
+async function explore(machine: Machine, app: AppToRun): Promise<Explored> {
   const everything = requestsFor(app.routes);
   const before = reached(app, everything, await visit(machine, app, everything, {}));
-  let session: Session = {}, after = before, loginProblem: string | null = null, opened: number[] = [];
-  let requests = everything;
+  let requests = everything, session: Session = {}, seen = before, loginProblem: string | null = null, opened: number[] = [];
   if (app.login) {
     const first = await signIn(machine, app, app.login);
     if ("problem" in first) loginProblem = first.problem;
     else {
       requests = everything.filter((request) => !LOGOUT.test(request.path));
-      after = reached(app, requests, await visit(machine, app, requests, first.session));
-      opened = before.behindLogin.filter((route) => after.answered.includes(route) && !after.behindLogin.includes(route));
-      // Those visits may have ended the session, so ZAP gets a new one.
-      const second = await signIn(machine, app, { ...app.login, signup: null });
-      session = "session" in second ? second.session : first.session;
+      seen = reached(app, requests, await visit(machine, app, requests, first.session));
+      opened = before.behindLogin.filter((route) => seen.answered.includes(route) && !seen.behindLogin.includes(route));
+      session = await renew(machine, app, first.session);
     }
   }
-  const login = app.login ? { ok: loginProblem === null, opened: opened.length } : null;
-  const routes = { known: app.routes.length, answered: after.answered.length, behindLogin: after.behindLogin.length, failing: after.failing.length };
+  return {
+    requests, session, opened, loginProblem, seen, login: app.login ? { ok: loginProblem === null, opened: opened.length } : null,
+    routes: { known: app.routes.length, answered: seen.answered.length, behindLogin: seen.behindLogin.length, failing: seen.failing.length },
+  };
+}
 
+/** What ran before may have ended the session, so the next part gets a new one. */
+async function renew(machine: Machine, app: AppToRun, session: Session): Promise<Session> {
+  if (!app.login || !Object.keys(session).length) return session;
+  const next = await signIn(machine, app, { ...app.login, signup: null });
+  return "session" in next ? next.session : session;
+}
+
+const isAlive = async (machine: Machine) => (await machine.run("docker inspect -f '{{.State.Running}}' bankai-start", 20)).output.trim() === "true";
+
+/** Whether the routes the login had opened refuse again. */
+async function signedOut(machine: Machine, app: AppToRun, { requests, opened }: Explored, session: Session): Promise<boolean> {
+  const again = requests.filter((request) => request.method === "GET" && request.route !== null && opened.includes(request.route));
+  return again.length > 0 && (await visit(machine, app, again, session)).every(refused);
+}
+
+const STOPPED = "The app stopped during the test.";
+const LOGIN_ENDED = "The login ended during the test, so what is behind it was tested only in part.";
+
+/** Attacks the running app with ZAP, and then sends its routes unexpected values with Schemathesis. */
+async function testApp(machine: Machine, app: AppToRun, limit: number, apiLimit: () => number): Promise<{ test: TestRun; api: ApiRun }> {
+  const began = Date.now();
+  await must(machine, "mkdir -p /job/app/zap /job/app/api && chown -R 1000:1000 /job/app/zap /job/app/api", 20, "The tests' folders could not be made.");
+  if (limit < 180) {
+    const none = { version: "", status: "failed" as const, reason: OUT_OF_TIME, problems: [] };
+    return {
+      test: { ...none, tool: "zap", version: ZAP_VERSION, routes: { known: app.routes.length, answered: 0, behindLogin: 0, failing: 0 }, login: null },
+      api: { ...none, tool: "schemathesis", version: SCHEMATHESIS_VERSION, routes: { known: app.routes.length, tested: 0 } },
+    };
+  }
+  const explored = await explore(machine, app);
+  const test = await attack(machine, app, explored, limit - seconds(began));
+  return { test, api: await sendUnexpected(machine, app, explored, apiLimit()) };
+}
+
+/** A test that does not finish says so, and keeps what it found until then. */
+async function attack(machine: Machine, app: AppToRun, explored: Explored, limit: number): Promise<TestRun> {
+  const { requests, session, loginProblem, login, routes } = explored;
+  const result = (status: TestRun["status"], reason: string | null, problems: Problem[] = []): TestRun => ({ tool: "zap", version: ZAP_VERSION, status, reason, routes, login, problems });
+  if ((await machine.run(`docker image inspect ${quote(ZAP_IMAGE)} >/dev/null 2>&1`, 20)).code !== 0) return result("failed", "Bankai could not download ZAP.");
   // ZAP needs a while to start and to write its report.
-  const scanMinutes = Math.floor((limit - seconds(began) - 120) / 60);
-  if (scanMinutes < 1) return result("failed", OUT_OF_TIME, { routes, login });
+  const scanMinutes = Math.floor((limit - 120) / 60);
+  if (scanMinutes < 1) return result("failed", OUT_OF_TIME);
   const toEnd = scanMinutes * 60 + 120;
   await machine.write("/job/app/zap/plan.yaml", zapPlan(`http://app:${app.port}`, requests, app.services, scanMinutes, session));
   await must(machine, "chown -R 1000:1000 /job/app/zap", 20, "ZAP's folder could not be made.");
   await machine.run(`timeout -s KILL ${toEnd} docker run --name bankai-zap ${SCANNER} --network bankai-app -v /job/app/zap:/zap/wrk ${ZAP_IMAGE} zap.sh -Xmx1400m -silent -cmd -autorun /zap/wrk/plan.yaml >/job/app/zap.log 2>&1; docker rm -f bankai-zap >/dev/null 2>&1`, toEnd + 60);
   const log = (await machine.run("grep -a '^Job ' /job/app/zap.log | tail -c 4000", 20)).output;
-  if ((await machine.run("test -s /job/app/zap/report.json", 20)).code !== 0) return result("failed", "ZAP ended without a report.", { routes, login });
+  if ((await machine.run("test -s /job/app/zap/report.json", 20)).code !== 0) return result("failed", "ZAP ended without a report.");
   let report: ReturnType<typeof readReport>;
   try { report = readReport(await machine.read("/job/app/zap/report.json", MAX_REPORT_BYTES), app.root, app.routes); } catch (error) {
-    return result("failed", error instanceof Error ? error.message : "ZAP's report could not be read.", { routes, login });
+    return result("failed", error instanceof Error ? error.message : "ZAP's report could not be read.");
   }
-  const alive = (await machine.run("docker inspect -f '{{.State.Running}}' bankai-start", 20)).output.trim() === "true";
-  const again = alive ? requests.filter((request) => request.method === "GET" && request.route !== null && opened.includes(request.route)) : [];
-  const signedOut = again.length > 0 && (await visit(machine, app, again, session)).every(refused);
+  const alive = await isAlive(machine);
   const names = app.notAllowed.join(" and ");
   const reasons = [
-    !alive ? "The app stopped during the test."
+    !alive ? STOPPED
       : !scanEnded(log, scanMinutes) ? "ZAP ran out of time before it had tried everything."
       : report.cut ? "ZAP reported more problems than Bankai keeps." : null,
     loginProblem && `Bankai could not log in, so what is behind the login was not tested. ${loginProblem}`,
-    signedOut && "The login ended during the test, so what is behind it was tested only in part.",
+    alive && await signedOut(machine, app, explored, session) && LOGIN_ENDED,
     names && `The code uses ${names}, but the approval does not allow ${app.notAllowed.length > 1 ? "them" : "it"}. What needs ${app.notAllowed.length > 1 ? "them" : "it"} was not really tested.`,
     routes.known > 0 && routes.answered === 0 && "None of the known routes answered properly.",
   ].filter(Boolean);
   const reason = reasons.join(" ") || null;
-  return result(reason ? "partial" : "complete", reason, { routes, login, problems: withoutSession(report.problems, session) });
+  return result(reason ? "partial" : "complete", reason, withoutSession(report.problems, session));
+}
+
+/** Routes that fail with ordinary values are left out: a server error there would say nothing about unexpected ones. */
+async function sendUnexpected(machine: Machine, app: AppToRun, explored: Explored, limit: number): Promise<ApiRun> {
+  const { seen } = explored;
+  const skipped = (index: number) => seen.failing.includes(index) || seen.behindLogin.includes(index) || LOGOUT.test(app.routes[index]!.path);
+  const routes = app.routes.filter((_route, index) => !skipped(index));
+  const tested = seen.answered.filter((index) => !skipped(index)).length;
+  const result = (status: ApiRun["status"], reason: string | null, problems: Problem[] = []): ApiRun => ({ tool: "schemathesis", version: SCHEMATHESIS_VERSION, status, reason, routes: { known: app.routes.length, tested: status === "failed" ? 0 : tested }, problems });
+  if (!app.routes.length) return result("failed", "No routes were known from the code, so Bankai could not send them unexpected values.");
+  if (!tested) return result("failed", "No known route worked with ordinary values, so Bankai could not send unexpected ones.");
+  if (limit < 60) return result("failed", OUT_OF_TIME);
+  if ((await machine.run(`docker image inspect ${quote(SCHEMATHESIS_IMAGE)} >/dev/null 2>&1`, 20)).code !== 0) return result("failed", "Bankai could not download Schemathesis.");
+  if (!await isAlive(machine)) return result("failed", "The app had already stopped before Schemathesis could test it.");
+
+  const session = await renew(machine, app, explored.session);
+  await machine.write("/job/app/api/openapi.json", openApi(routes));
+  await machine.write("/job/app/api/schemathesis.toml", SCHEMATHESIS_CONFIG);
+  await must(machine, "chown -R 1000:1000 /job/app/api", 20, "Schemathesis's folder could not be made.");
+  const headers = Object.entries(session).map(([name, value]) => `-H ${quote(`${name}: ${value}`)}`).join(" ");
+  // The first signal lets it write its report. The second one ends it.
+  await machine.run(`timeout -s INT -k 20 ${limit - 30} docker run --name bankai-api ${API_TESTER} --network bankai-app -v /job/app/api:/work ${SCHEMATHESIS_IMAGE} --config-file /work/schemathesis.toml run /work/openapi.json -u http://app:${app.port} -c not_a_server_error --phases coverage,fuzzing -n 30 --generation-deterministic --continue-on-failure --request-timeout 5 --max-redirects 0 --no-color --warnings off ${headers} --report gitlab,json --report-gitlab-path /work/problems.json --report-json-path /work/summary.json >/job/app/api.log 2>&1; docker rm -f bankai-api >/dev/null 2>&1`, limit + 60);
+  if ((await machine.run("test -s /job/app/api/problems.json && test -s /job/app/api/summary.json", 20)).code !== 0) return result("failed", "Schemathesis ended without a report.");
+  let report: ReturnType<typeof readSchemathesis>;
+  try { report = readSchemathesis(await machine.read("/job/app/api/summary.json", MAX_REPORT_BYTES), await machine.read("/job/app/api/problems.json", MAX_REPORT_BYTES), app.root, routes); } catch (error) {
+    return result("failed", error instanceof Error ? error.message : "Schemathesis's report could not be read.");
+  }
+  const alive = await isAlive(machine);
+  const reason = [!alive ? STOPPED : report.unfinished, alive && await signedOut(machine, app, explored, session) && LOGIN_ENDED].filter(Boolean).join(" ") || null;
+  return result(reason ? "partial" : "complete", reason, withoutSession(report.problems, session));
 }
 
 function json(output: string): unknown {

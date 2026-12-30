@@ -55,6 +55,8 @@ export interface AppRun {
   filledIn: string[];
   /** Null when it did not run, or no test was asked for. */
   test: TestRun | null;
+  /** What unexpected values did to its routes. Null when it did not run, or no test was asked for. */
+  api: ApiRun | null;
   seconds: number;
 }
 
@@ -73,7 +75,18 @@ export interface TestRun {
   problems: Problem[];
 }
 
-/** Something ZAP reported. Its texts quote the app and are untrusted. */
+export interface ApiRun {
+  tool: "schemathesis";
+  version: string;
+  /** As for ZAP: "complete" means that it finished, not that the app is safe. */
+  status: "complete" | "partial" | "failed";
+  reason: string | null;
+  /** Routes that got unexpected values and that work with ordinary ones, of the routes known from the code. */
+  routes: { known: number; tested: number };
+  problems: Problem[];
+}
+
+/** Something ZAP or Schemathesis reported. Its texts quote the app and are untrusted. */
 export interface Problem {
   /** The same for the same rule, address and input, also in a later test. */
   fingerprint: string;

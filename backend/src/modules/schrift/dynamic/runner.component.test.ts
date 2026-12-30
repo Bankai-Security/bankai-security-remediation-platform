@@ -54,7 +54,22 @@ http.createServer((request, response) => {
     const id = /sid=(\\d+)/.exec(request.headers.cookie || "")?.[1];
     if (url.pathname === "/logout") { sessions.clear(); return page(200, "Bye"); }
     if (url.pathname === "/mine") return sessions.has(id) ? page(200, "For you: " + (url.searchParams.get("q") || "")) : page(401, "Log in");
+    if (url.pathname === "/orders" && request.method === "POST") {
+      if (!sessions.has(id)) return page(401, "Log in");
+      let order; try { order = JSON.parse(body); } catch { return page(400, "No JSON"); }
+      try { return page(200, order.name.toUpperCase().length + " letters"); } catch (error) { return page(500, "Crash"); }
+    }
     page(url.pathname === "/" ? 200 : 404, "Home");
+  });
+}).listen(3000);`,
+  // Falls over ("crash") or never answers ("hang") when a value is null.
+  "fragile/server.js": `
+require("http").createServer((request, response) => {
+  let body = ""; request.on("data", (part) => { body += part; });
+  request.on("end", () => {
+    let order = {}; try { order = JSON.parse(body); } catch {}
+    if (order && order.name === null) { if (process.argv[2] === "crash") process.exit(1); return; }
+    response.end("ok");
   });
 }).listen(3000);`,
   // Weak on purpose. "/safe" does the same as "/hello", but correctly.
@@ -160,19 +175,29 @@ describe("the runner with real Docker", () => {
     }
     const serious = apps.map(({ test }) => test!.problems.filter((problem) => problem.severity === "High").map((problem) => problem.fingerprint).sort());
     expect(serious[0], all).toEqual(serious[1]);
-    console.log("ZAP found", apps[0]!.test!.problems.map(({ title, severity, path }) => `${severity} ${title} ${path}`), "in", apps.map((item) => item.seconds), "seconds");
+    console.log("ZAP found", apps[0]!.test!.problems.map(({ title, severity, path }) => `${severity} ${title} ${path}`), "in", apps.map((item) => item.seconds), "seconds, and Schemathesis", apps.map(({ api }) => [api!.status, api!.reason, api!.problems.map((problem) => problem.attack)]));
   });
 
   it("finds a weakness behind a login, and nothing there without one", async () => {
     await clean();
     const route = (method: string, path: string, line: number, inputs: AppToRun["routes"][number]["inputs"] = []) => ({ method, path, file: "members/server.js", line, inputs });
-    const members = app({ root: "members", start: "node server.js", routes: [route("GET", "/mine", 1, [{ name: "q", in: "query" }]), route("GET", "/logout", 2)] });
+    const members = app({ root: "members", start: "node server.js", routes: [route("GET", "/mine", 1, [{ name: "q", in: "query" }]), route("GET", "/logout", 2), route("POST", "/orders", 3, [{ name: "name", in: "body" }])] });
     const login = { path: "/login", format: "form" as const, fields: [{ name: "user", value: "tester" }, { name: "password", value: "made-up" }], passwordField: "password", signup: { path: "/signup", fields: [] } };
     const { apps } = await run([members, { ...members, login }], {}, true);
     const all = JSON.stringify(apps, null, 1).slice(0, 12_000);
     const found = apps.map(({ test }) => test!.problems.some((problem) => problem.rule === "40012" && problem.path === "/mine"));
     expect(found, all).toEqual([false, true]);
-    expect(apps[0]!.test, all).toMatchObject({ login: null, routes: { behindLogin: 1 } });
-    expect(apps[1]!.test, all).toMatchObject({ status: "complete", login: { ok: true, opened: 1 }, routes: { behindLogin: 0 } });
+    expect(apps[0]!.test, all).toMatchObject({ login: null, routes: { behindLogin: 2 } });
+    expect(apps[0]!.api, all).toMatchObject({ status: "failed", reason: expect.stringContaining("No known route worked") });
+    expect(apps[1]!.test, all).toMatchObject({ status: "complete", login: { ok: true, opened: 2 }, routes: { behindLogin: 0 } });
+    expect(apps[1]!.api, all).toMatchObject({ status: "complete", reason: null, routes: { known: 3, tested: 2 }, problems: [{ method: "POST", path: "/orders", file: "members/server.js", line: 3 }] });
+  });
+
+  it("does not call unexpected values a complete test when the app fell over or time ran out", async () => {
+    await clean();
+    const fragile = (how: string) => app({ root: "fragile", start: `node server.js ${how}`, routes: ["/a", "/b", "/c", "/d", "/e", "/f"].map((path, line) => ({ method: "POST", path, file: "fragile/server.js", line, inputs: [{ name: "name", in: "body" as const }] })) });
+    const { apps } = await run([fragile("crash"), fragile("hang")], { api: 60 }, true);
+    const all = JSON.stringify(apps, null, 1).slice(0, 12_000);
+    expect(apps.map(({ api }) => [api!.status, api!.reason]), all).toEqual([["partial", "The app stopped during the test."], ["partial", expect.stringMatching(/ran out of time|got no answer/)]]);
   });
 });

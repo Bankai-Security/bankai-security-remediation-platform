@@ -7,7 +7,7 @@ import './LiveTestPanel.css';
 
 const POLL_MS = 10_000;
 const active = (test: LiveTest | null | undefined) => test?.status === 'queued' || test?.status === 'running';
-const problemsOf = (test: LiveTest | null) => test?.result?.apps.reduce((sum, app) => sum + (app.test?.problems.length ?? 0), 0) ?? 0;
+const problemsOf = (test: LiveTest | null) => test?.result?.apps.reduce((sum, app) => sum + (app.test?.problems.length ?? 0) + (app.api?.problems.length ?? 0), 0) ?? 0;
 const time = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const messageOf = (reason: unknown, fallback: string) => (reason instanceof ApiError ? reason.message : fallback);
 
@@ -60,7 +60,7 @@ export default function LiveTestPanel({ projectId, role, onProblems }: { project
       <div className="ws-header-row">
         <div className="triage-panel-intro">
           <h3 id="live-test-title" className="triage-panel-title">Found in the running app</h3>
-          <p className="triage-panel-hint">Bankai starts the approved app in a sandbox without internet access and attacks it with ZAP. This takes up to 20 minutes.</p>
+          <p className="triage-panel-hint">Bankai starts the approved app in a sandbox without internet access and attacks it with ZAP. Then Schemathesis sends its routes values they do not expect. This takes up to 20 minutes.</p>
         </div>
         <button type="button" className="ws-btn ws-btn-primary" disabled={!data || running || starting || blocked !== null} onClick={() => void start()}>
           {running ? 'Test running…' : starting ? 'Starting…' : 'Run live test'}
@@ -106,9 +106,15 @@ const STATUS = {
   failed: ['Could not test', 'ws-badge--medium'],
 } as const;
 
+/** Only as good as the weaker of the two tests. */
+function statusOf({ test, api }: LiveAppRun): keyof typeof STATUS {
+  if (!test) return 'failed';
+  return !api || api.status === test.status ? test.status : 'partial';
+}
+
 function AppResult({ app }: { app: LiveAppRun }) {
-  const { test } = app;
-  const [label, badge] = STATUS[test?.status ?? 'failed'];
+  const { test, api } = app;
+  const [label, badge] = STATUS[statusOf(app)];
   const reason = test ? test.reason : app.reason ?? 'It was not tested.';
   return (
     <div className="live-test-app">
@@ -133,14 +139,30 @@ function AppResult({ app }: { app: LiveAppRun }) {
         : (
           <>
             <p className="live-test-reach">ZAP can be wrong. Check a problem before you change code for it.</p>
-            <ul className="live-test-problems">{test.problems.map((problem) => <li key={problem.fingerprint}><Problem problem={problem} /></li>)}</ul>
+            <Problems of={test.problems} />
           </>
         ))}
+      {api && (
+        <div className="live-test-part">
+          <h5>Unexpected values</h5>
+          {api.reason && <p className="live-test-note is-warning">{api.reason}</p>}
+          {api.status !== 'failed' && (
+            <p className="live-test-reach">
+              Schemathesis tried {api.routes.tested} of {api.routes.known} known routes. {api.problems.length === 0 ? 'It reported no server errors.' : `${api.problems.length} gave a server error.`}
+            </p>
+          )}
+          {api.problems.length > 0 && <Problems of={api.problems} />}
+        </div>
+      )}
       {app.outcome === 'could_not_test' && app.log && (
         <details className="live-test-log"><summary>Last output of the app</summary><pre>{app.log}</pre></details>
       )}
     </div>
   );
+}
+
+function Problems({ of: problems }: { of: LiveProblem[] }) {
+  return <ul className="live-test-problems">{problems.map((problem) => <li key={problem.fingerprint}><Problem problem={problem} /></li>)}</ul>;
 }
 
 function Problem({ problem }: { problem: LiveProblem }) {

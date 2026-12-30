@@ -546,7 +546,7 @@ export function approveRepositoryProfile(projectId: string, profileId: string, a
 // Live tests
 // ---------------------------------------------------------------------
 
-/** What ZAP reported. Its texts quote the tested app: show them as plain text only. */
+/** What ZAP or Schemathesis reported. Its texts quote the tested app: show them as plain text only. */
 export interface LiveProblem {
   fingerprint: string;
   title: string;
@@ -581,6 +581,8 @@ export interface LiveAppRun {
     login?: { ok: boolean; opened: number } | null;
     problems: LiveProblem[];
   } | null;
+  /** What unexpected values did. Missing in results from before it was tested. */
+  api?: { version: string; status: "complete" | "partial" | "failed"; reason: string | null; routes: { known: number; tested: number }; problems: LiveProblem[] } | null;
 }
 
 export interface LiveTest {

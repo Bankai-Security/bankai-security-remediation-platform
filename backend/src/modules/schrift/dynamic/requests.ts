@@ -13,10 +13,20 @@ function sample(name: string): string {
   return "1";
 }
 
-/** An address with a value for each placeholder: ":id", "{id}", "<int:id>", "[id]" and "*". */
+/** Placeholders in an address: ":id", "{id}", "<int:id>", "[id]" and "*". */
+const PLACEHOLDER = /<[^<>/]{1,100}>|\{[^{}/]{1,100}\}|\[{1,2}[^[\]/]{1,100}\]{1,2}|:\w{1,60}(?:\([^()/]{0,60}\))?[?*+]?|\*\w{0,60}/g;
+
+/** An address with a value for each placeholder. */
 export function concretePath(path: string): string {
-  const filled = path.replace(/<[^<>/]{1,100}>|\{[^{}/]{1,100}\}|\[{1,2}[^[\]/]{1,100}\]{1,2}|:\w{1,60}(?:\([^()/]{0,60}\))?[?*+]?|\*\w{0,60}/g, "1");
+  const filled = path.replace(PLACEHOLDER, "1");
   return encodeURI(filled.startsWith("/") ? filled : `/${filled}`).replaceAll("?", "%3F").replaceAll("#", "%23");
+}
+
+/** The same address as OpenAPI writes it, with numbered placeholders. */
+export function openPath(path: string): { path: string; names: string[] } {
+  const names: string[] = [];
+  const filled = path.replace(PLACEHOLDER, () => { names.push(`p${names.length + 1}`); return `{${names.at(-1)}}`; });
+  return { path: filled.startsWith("/") ? filled : `/${filled}`, names };
 }
 
 /** A visit there would end the session. */
