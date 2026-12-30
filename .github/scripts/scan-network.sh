@@ -39,13 +39,13 @@ const name = (host) => new Promise((done) => { const t = setTimeout(() => done("
 const udp = (host) => new Promise((done) => { const s = dgram.createSocket("udp4"); s.on("error", (e) => done("no: " + e.code)); s.send("x", 53, host, (e) => { done(e ? "no: " + e.code : "REACHED"); s.close(); }); });
 const run = (command, ...args) => { const r = spawnSync(command, args, { encoding: "utf8" }); return r.status === 0 ? "REACHED" : "no: " + (r.error ? r.error.code : r.status); };
 (async () => {
-  const guard = fs.readFileSync("/proc/" + process.ppid + "/status", "utf8").match(/PPid:\s+(\d+)/)[1];
+  const guard = fs.readdirSync("/proc").find((pid) => { try { return Number(pid) > 1 && fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0")[1]?.endsWith("/scan-guard.js"); } catch { return false; } });
   const out = {
-    uid: process.getuid(), allowed: await proxy("pypi.org:443"),
+    uid: process.getuid(), sawGuard: guard !== undefined, allowed: await proxy("pypi.org:443"),
     tries: {
       address: await tcp("1.1.1.1", 443), ipv6: await tcp("2606:4700:4700::1111", 443), metadata: await tcp("169.254.169.254", 80), local: await tcp("127.0.0.1", 9999),
       name: await name("example.com"), udp: await udp("1.1.1.1"), other: await proxy("example.com:443"), port: await proxy("pypi.org:22"), inside: await proxy("127.0.0.1:9999"),
-      firewall: run("nft", "flush", "ruleset"), root: run("su", "-c", "id"), guard: run("kill", "-9", guard),
+      firewall: run("nft", "flush", "ruleset"), root: run("su", "-c", "id"), guard: guard ? run("kill", "-9", guard) : "not found",
       setuid: spawnSync("find", ["/", "-xdev", "-perm", "-4000", "-type", "f"], { encoding: "utf8" }).stdout.trim() || "no: none",
     },
   };
@@ -94,7 +94,7 @@ expect(before.length > 10, "the plain scan found too little to compare");
 expect(JSON.stringify(before) === JSON.stringify(after), `different findings: only without ${before.filter((x) => !after.includes(x)).length}, only with ${after.filter((x) => !before.includes(x)).length}`);
 expect(Object.keys(limited.guard.refused).length === 0, "an ordinary scan asked for a host that is not allowed");
 expect(other.guard.refused.trivy?.includes("repo.example.com"), "the other Maven server was not reported");
-expect(hostile.result.uid === 10001 && hostile.result.allowed === "REACHED", "the hostile code did not run as the scan does");
+expect(hostile.result.uid === 10001 && hostile.result.sawGuard && hostile.result.allowed === "REACHED", "the hostile code did not run as the scan does");
 for (const [name, result] of Object.entries(hostile.result.tries)) expect(result.startsWith("no"), `hostile code got through: ${name} ${result}`);
 expect(hostile.guard.refused.unknown?.includes("example.com"), "a refused host was not noted");
 if (problems.length) { console.error(problems.join("\n")); process.exit(1); }
