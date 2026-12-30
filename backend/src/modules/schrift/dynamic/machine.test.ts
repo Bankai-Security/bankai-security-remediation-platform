@@ -7,7 +7,7 @@ const { withMachine } = await import("./machine.js");
 let sandbox: Record<string, any>;
 beforeEach(() => {
   vi.unstubAllEnvs();
-  sandbox = { id: "box", networkIsolation: "ISOLATED", files: { write: vi.fn(async () => undefined) }, exec: vi.fn(async () => ({ exitCode: 3, stdout: "a", stderr: "b", timedOut: false })), destroy: vi.fn(async () => undefined) };
+  sandbox = { id: "box", networkIsolation: "ISOLATED", files: { write: vi.fn(async () => undefined), stat: vi.fn(async () => ({ size: 9 })), read: vi.fn(async () => "text") }, exec: vi.fn(async () => ({ exitCode: 3, stdout: "a", stderr: "b", timedOut: false })), destroy: vi.fn(async () => undefined) };
   api.create.mockReset().mockResolvedValue(sandbox);
   api.list.mockReset().mockResolvedValue([]);
 });
@@ -28,6 +28,12 @@ describe("the machine of a live test", () => {
     expect(sandbox.exec.mock.calls[0][1]).not.toHaveProperty("env");
     await expect(withMachine(async () => { throw new Error("boom"); })).rejects.toThrow("boom");
     expect(sandbox.destroy).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads no file that is too large", async () => {
+    configure();
+    expect(await withMachine((machine) => machine.read("/a", 9))).toBe("text");
+    await expect(withMachine((machine) => machine.read("/a", 8))).rejects.toThrow("too large");
   });
 
   it.each([

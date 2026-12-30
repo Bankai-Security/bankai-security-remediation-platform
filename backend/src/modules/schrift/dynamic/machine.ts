@@ -10,6 +10,8 @@ export interface Machine {
   /** Runs a shell command as root. Output of both streams, cut at 64 KB. */
   run(command: string, seconds: number): Promise<{ code: number; output: string }>;
   write(path: string, text: string): Promise<void>;
+  /** Fails when the file is larger than `limit` bytes. */
+  read(path: string, limit: number): Promise<string>;
   upload(path: string, file: string): Promise<void>;
 }
 
@@ -30,6 +32,10 @@ export async function withMachine<T>(use: (machine: Machine) => Promise<T>): Pro
         return { code: result.exitCode, output: `${result.stdout}${result.stderr}` };
       },
       write: async (path, text) => { await sandbox.files.write(path, text); },
+      read: async (path, limit) => {
+        if ((await sandbox.files.stat(path)).size > limit) throw new Error("A file of the live test is too large.");
+        return await sandbox.files.read(path, { length: limit });
+      },
       upload: async (path, file) => { await sandbox.files.write(path, () => Readable.toWeb(createReadStream(file)) as ReadableStream<Uint8Array>); },
     });
   } finally {

@@ -1,14 +1,16 @@
-// Installs, starts, checks and stops approved apps, one after the other, in Docker containers on a machine that is destroyed
+// Installs, starts, tests and stops approved apps, one after the other, in Docker containers on a machine that is destroyed
 // afterwards. Their code is hostile until shown otherwise. An app's own container has no way out of its network; during an
 // install, only the package registries can be reached. Before any of its code runs, the runner tries both networks itself.
 import { posix } from "node:path";
-import { ESCAPE, PROBE, PROXY } from "./guest-scripts.js";
+import { ESCAPE, PROBE, PROXY, VISIT } from "./guest-scripts.js";
 import type { Machine } from "./machine.js";
+import { requestsFor } from "./requests.js";
 import { connectionSettings, service } from "./services.js";
-import type { AppRun, AppToRun, LiveRun, RunStep } from "./types.js";
+import type { AppRun, AppToRun, LiveRun, RunStep, TestRun } from "./types.js";
+import { readReport, scanEnded, ZAP_IMAGE, ZAP_VERSION, zapPlan } from "./zap.js";
 
 /** Seconds each part may take. */
-export const LIMITS = { total: 20 * 60, install: 8 * 60, build: 5 * 60, services: 90, start: 120 };
+export const LIMITS = { total: 20 * 60, install: 8 * 60, build: 5 * 60, services: 90, start: 120, test: 7 * 60 };
 export type Limits = typeof LIMITS;
 
 const HELPER = "node:22-alpine";
@@ -19,6 +21,8 @@ const LOG_BYTES = 6_000;
 const LOCKED = "--label bankai --init --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --cpus 2 --read-only --tmpfs /tmp:size=1g --dns 127.0.0.1";
 /** For Bankai's own scripts. */
 const HELPERS = "--label bankai --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --memory 256m --read-only -v /job/bankai:/bankai:ro";
+/** ZAP comes from a pinned image and runs only on the app's closed network. */
+const SCANNER = "--label bankai --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --pids-limit 1024 --cpus 3 --memory 2g --dns 127.0.0.1 --log-driver none";
 /** Database images start as root and then change to their own user. */
 const SERVICE = "--label bankai --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETGID --cap-add SETUID --security-opt no-new-privileges --pids-limit 512 --memory 1g";
 
@@ -40,13 +44,13 @@ class CouldNotTest extends Error {
 }
 
 /** Runs each app of one commit. It rejects when the machine fails; an app that fails is reported as could not be tested. */
-export async function runApps(machine: Machine, input: { archive: string; commitSha: string; apps: AppToRun[] }, limits: Limits = LIMITS): Promise<LiveRun> {
+export async function runApps(machine: Machine, input: { archive: string; commitSha: string; apps: AppToRun[]; test: boolean }, limits: Limits = LIMITS): Promise<LiveRun> {
   const began = Date.now();
-  await prepare(machine, input.archive, input.apps);
+  await prepare(machine, input);
   const apps: AppRun[] = [];
   for (const app of input.apps) {
     const left = () => limits.total - seconds(began);
-    apps.push(await runApp(machine, app, limits, left));
+    apps.push(await runApp(machine, app, input.test, limits, left));
   }
   return { commitSha: input.commitSha, apps, seconds: seconds(began) };
 }
@@ -59,13 +63,13 @@ async function must(machine: Machine, command: string, limit: number, problem: s
 
 const image = (app: AppToRun) => `${app.ecosystem}:${app.version}`;
 
-async function prepare(machine: Machine, archive: string, apps: AppToRun[]): Promise<void> {
+async function prepare(machine: Machine, { archive, apps, test }: { archive: string; apps: AppToRun[]; test: boolean }): Promise<void> {
   await must(machine, "mkdir -p /job/bankai && for i in $(seq 30); do docker info >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1", 60, "The machine has no working Docker.");
   await machine.upload("/job/repo.tar.gz", archive);
-  for (const [name, text] of Object.entries({ "proxy.js": PROXY, "escape.js": ESCAPE, "probe.js": PROBE, firewall: FIREWALL })) await machine.write(`/job/bankai/${name}`, text);
+  for (const [name, text] of Object.entries({ "proxy.js": PROXY, "escape.js": ESCAPE, "probe.js": PROBE, "visit.js": VISIT, firewall: FIREWALL })) await machine.write(`/job/bankai/${name}`, text);
   await must(machine, "chmod -R a+rX /job/bankai && nft -f /job/bankai/firewall && nft list table inet bankai", 20, "The machine's firewall could not be set.");
   await must(machine, "docker network create --label bankai bankai-out", 30, "The machine's network could not be set.");
-  const images = new Set([HELPER, ...apps.filter(canRun).flatMap((app) => [image(app), ...app.services.flatMap((name) => service(name)?.image ?? [])])]);
+  const images = new Set([HELPER, ...(test && apps.some(canRun) ? [ZAP_IMAGE] : []), ...apps.filter(canRun).flatMap((app) => [image(app), ...app.services.flatMap((name) => service(name)?.image ?? [])])]);
   // A missing image fails its own app later.
   const pull = (name: string) => `{ timeout 240 docker pull -q ${quote(name)} || timeout 240 docker pull -q ${quote(name)}; } >/dev/null 2>&1 &`;
   await machine.run(`${[...images].map(pull).join(" ")} wait`, 540);
@@ -74,16 +78,17 @@ async function prepare(machine: Machine, archive: string, apps: AppToRun[]): Pro
 
 const canRun = (app: AppToRun) => app.version !== null && /^\d{1,2}(\.\d{1,2})?$/.test(app.version);
 
-async function runApp(machine: Machine, app: AppToRun, limits: Limits, left: () => number): Promise<AppRun> {
+async function runApp(machine: Machine, app: AppToRun, wantsTest: boolean, limits: Limits, left: () => number): Promise<AppRun> {
   const began = Date.now();
   const filled = fillIn(app);
   const report = { root: app.root, ecosystem: app.ecosystem, version: app.version, filledIn: Object.keys(filled).sort() };
   try {
     const { httpStatus, log } = await installAndStart(machine, app, filled, limits, left);
-    return { ...report, outcome: "ran", step: null, reason: null, httpStatus, log, seconds: seconds(began) };
+    const test = wantsTest ? await testApp(machine, app, Math.min(limits.test, left())) : null;
+    return { ...report, outcome: "ran", step: null, reason: null, httpStatus, log, test, seconds: seconds(began) };
   } catch (error) {
     if (!(error instanceof CouldNotTest)) throw error;
-    return { ...report, outcome: "could_not_test", step: error.step, reason: error.message, httpStatus: null, log: error.log, seconds: seconds(began) };
+    return { ...report, outcome: "could_not_test", step: error.step, reason: error.message, httpStatus: null, log: error.log, test: null, seconds: seconds(began) };
   } finally {
     await stop(machine);
   }
@@ -235,6 +240,46 @@ async function waitForAnswer(machine: Machine, app: AppToRun, limit: number): Pr
   throw new CouldNotTest("start", local
     ? `The app listens on port ${app.port} only for itself. It has to listen on 0.0.0.0.`
     : `The app did not answer on port ${app.port} within ${limit} seconds.`, await log());
+}
+
+const MAX_REPORT_BYTES = 32 * 1024 * 1024;
+
+/** Lets ZAP attack the running app. A test that does not finish says so, and keeps what it found until then. */
+async function testApp(machine: Machine, app: AppToRun, limit: number): Promise<TestRun> {
+  const requests = requestsFor(app.routes);
+  const result = (status: TestRun["status"], reason: string | null, more: Partial<TestRun> = {}): TestRun => ({ tool: "zap", version: ZAP_VERSION, status, reason, routes: { known: app.routes.length, answered: 0, behindLogin: 0 }, problems: [], ...more });
+  // ZAP needs a while to start and to write its report.
+  const scanMinutes = Math.floor((limit - 120) / 60);
+  if (scanMinutes < 1) return result("failed", OUT_OF_TIME);
+  if ((await machine.run(`docker image inspect ${quote(ZAP_IMAGE)} >/dev/null 2>&1`, 20)).code !== 0) return result("failed", "Bankai could not download ZAP.");
+
+  await must(machine, "mkdir -p /job/app/zap", 20, "ZAP's folder could not be made.");
+  await machine.write("/job/app/zap/requests.json", JSON.stringify(requests));
+  await machine.write("/job/app/zap/plan.yaml", zapPlan(`http://app:${app.port}`, requests, app.services, scanMinutes));
+  await must(machine, "chown -R 1000:1000 /job/app/zap", 20, "ZAP's folder could not be made.");
+  const visit = await machine.run(`docker run --rm ${HELPERS} -v /job/app/zap:/zap:ro --network bankai-app ${HELPER} node /bankai/visit.js /zap/requests.json app ${app.port} 60`, 100);
+  const statuses = json(visit.output);
+  const statusOf = (route: number) => requests.flatMap((request, index) => (request.route === route && Array.isArray(statuses) && typeof statuses[index] === "number" ? [statuses[index] as number] : []));
+  const seen = app.routes.map((_route, index) => statusOf(index));
+  const routes = {
+    known: app.routes.length,
+    answered: seen.filter((codes) => codes.some((code) => code !== 404 && code !== 405)).length,
+    behindLogin: seen.filter((codes) => codes.length > 0 && codes.every((code) => code === 401 || code === 403)).length,
+  };
+
+  await machine.run(`timeout -s KILL ${limit} docker run --name bankai-zap ${SCANNER} --network bankai-app -v /job/app/zap:/zap/wrk ${ZAP_IMAGE} zap.sh -Xmx1400m -silent -cmd -autorun /zap/wrk/plan.yaml >/job/app/zap.log 2>&1; docker rm -f bankai-zap >/dev/null 2>&1`, limit + 60);
+  const log = (await machine.run("grep -a '^Job ' /job/app/zap.log | tail -c 4000", 20)).output;
+  if ((await machine.run("test -s /job/app/zap/report.json", 20)).code !== 0) return result("failed", "ZAP ended without a report.", { routes });
+  let report: ReturnType<typeof readReport>;
+  try { report = readReport(await machine.read("/job/app/zap/report.json", MAX_REPORT_BYTES), app.root, app.routes); } catch (error) {
+    return result("failed", error instanceof Error ? error.message : "ZAP's report could not be read.", { routes });
+  }
+  const alive = (await machine.run("docker inspect -f '{{.State.Running}}' bankai-start", 20)).output.trim() === "true";
+  const reason = !alive ? "The app stopped during the test."
+    : !scanEnded(log, scanMinutes) ? "ZAP ran out of time before it had tried everything."
+    : report.cut ? "ZAP reported more problems than Bankai keeps."
+    : null;
+  return result(reason ? "partial" : "complete", reason, { routes, problems: report.problems });
 }
 
 function json(output: string): unknown {

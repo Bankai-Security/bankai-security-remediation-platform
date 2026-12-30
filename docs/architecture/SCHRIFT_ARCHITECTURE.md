@@ -9,7 +9,7 @@ Schrift scans one exact commit of a repository and returns findings. It lives in
 | `static/` | Semgrep, Bandit, Gitleaks (and a reader for CodeQL results, which Bankai does not run) |
 | `dependency/` | Trivy, npm audit, pip-audit, OSV, and the safe reading of Python requirements |
 | `profiling/` | How the repository is built and run (`profile.ts`). Reads files only |
-| `dynamic/` | Installs, starts, checks and stops approved apps in a sandbox. It finds no vulnerabilities yet |
+| `dynamic/` | Installs, starts, tests with ZAP and stops approved apps in a sandbox |
 | `reporting/` | The scan comment on a pull request. The only part that uses the database and GitHub |
 
 ## Rules
@@ -75,7 +75,7 @@ Comparing a scan with earlier findings and updating tickets is not Schrift's wor
 
 ## Running an app
 
-`dynamic/` starts what a person approved, for exactly the commit they approved. `orchestration/live-run.ts` reads the approval. Nothing calls it yet.
+`dynamic/` starts what a person approved, for exactly the commit they approved. `orchestration/live-run.ts` reads the approval and saves the result in `live_tests`. Nothing calls it yet.
 
 1. `machine.ts` creates a Railway sandbox for this one run, with the scan sandboxes' project and token, and always destroys it. Without those settings it fails: an app never runs in the backend.
 2. Each app gets its own copy of the code, one app after the other. Its containers have no privileges, their own user, and limits on memory, processor, processes and time.
@@ -88,5 +88,14 @@ Before any code of the app runs, the runner itself tries to leave both networks.
 **Results:** `ran` means installed, started, answered and stopped, and nothing about security. Everything else is `could_not_test`, with the step and the reason. When the machine itself fails there is no result at all. An app's output is untrusted text.
 
 **Limits:** 20 minutes per run. Apps of one repository cannot reach each other, databases start empty, and Kafka and Elasticsearch are not supported. Packages from other places than npm and PyPI, such as a Git address, cannot be installed.
+
+### Testing with ZAP
+
+ZAP is pinned to one exact image and runs on the app's closed network, so it can reach the app and nothing else. It gets the routes the profile found, with a harmless value for every input; it follows links only when no route is known. Rules that send attacks are a fixed list in `zap.ts`.
+
+- A test is `complete` only when ZAP finished in time, the app was still running, and every problem was kept. Otherwise it is `partial` or `failed`, with a reason. Complete does not mean safe.
+- The result says how many known routes answered and how many asked for a login, because those behind a login were not tested.
+- A problem's fingerprint covers the app, rule, method, route and input, not the attack, so it is the same in a later test.
+- Results are not findings. They make no tickets.
 
 `npm run test:runner` tries it with made-up apps, one of them hostile. It changes the firewall and needs root, so only the `app-runner` job on GitHub runs it.

@@ -1,3 +1,5 @@
+import type { Route } from "./requests.js";
+
 // What the runner is asked to run, and what it reports. It never says that an app is safe, or that a test passed.
 
 /** One approved app. Everything in it comes from a person's approval, never from a profile's guesses. */
@@ -16,6 +18,8 @@ export interface AppToRun {
   settings: Array<{ name: string; value: string }>;
   /** Names of all settings the code reads, so that database addresses can be filled in. */
   reads: string[];
+  /** Addresses from the profile. They only become requests to the app itself. */
+  routes: Route[];
 }
 
 export type RunStep = "prepare" | "services" | "install" | "build" | "start";
@@ -24,7 +28,7 @@ export interface AppRun {
   root: string;
   ecosystem: "node" | "python";
   version: string | null;
-  /** "ran": it was installed, started, answered over HTTP, and was stopped. Nothing else is known about it. */
+  /** "ran": it was installed, started, answered over HTTP, and was stopped. What was tested is in `test`. */
   outcome: "ran" | "could_not_test";
   /** Where it ended. Null when it ran. */
   step: RunStep | null;
@@ -36,7 +40,43 @@ export interface AppRun {
   log: string;
   /** Settings Bankai filled in itself. Names only. */
   filledIn: string[];
+  /** Null when it did not run, or no test was asked for. */
+  test: TestRun | null;
   seconds: number;
+}
+
+export interface TestRun {
+  tool: "zap";
+  version: string;
+  /** "complete" means that ZAP finished, not that the app is safe. "partial" and "failed" always have a reason. */
+  status: "complete" | "partial" | "failed";
+  reason: string | null;
+  /** How much of the app was reached: routes known from the code, those that answered, and those that asked for a login. */
+  routes: { known: number; answered: number; behindLogin: number };
+  problems: Problem[];
+}
+
+/** Something ZAP reported. Its texts quote the app and are untrusted. */
+export interface Problem {
+  /** The same for the same rule, address and input, also in a later test. */
+  fingerprint: string;
+  rule: string;
+  title: string;
+  severity: "High" | "Medium" | "Low";
+  confidence: "High" | "Medium" | "Low";
+  cwe: string | null;
+  method: string;
+  path: string;
+  input: string | null;
+  attack: string | null;
+  evidence: string | null;
+  description: string;
+  solution: string;
+  /** Where the route is written, when it is known. */
+  file: string | null;
+  line: number | null;
+  /** How often it was seen. */
+  places: number;
 }
 
 export interface LiveRun { commitSha: string; apps: AppRun[]; seconds: number }

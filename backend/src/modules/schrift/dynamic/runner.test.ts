@@ -1,13 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { runApps } from "./runner.js";
+import { LIMITS, runApps } from "./runner.js";
 import { connectionSettings } from "./services.js";
 import type { AppToRun } from "./types.js";
+import { ZAP_IMAGE } from "./zap.js";
 
-const app = (extra: Partial<AppToRun> = {}): AppToRun => ({ root: ".", ecosystem: "node", version: "22", install: "npm ci", build: null, start: "npm start", port: 3000, services: [], settings: [], reads: [], ...extra });
+const app = (extra: Partial<AppToRun> = {}): AppToRun => ({ root: ".", ecosystem: "node", version: "22", install: "npm ci", build: null, start: "npm start", port: 3000, services: [], settings: [], reads: [], routes: [], ...extra });
 const CLOSED = JSON.stringify({ networks: 1, reached: [] });
 
 let commands: string[];
 let files: Record<string, string>;
+let report: string;
 let answers: Array<[RegExp, { code?: number; output?: string }]>;
 const machine = {
   run: vi.fn(async (command: string) => {
@@ -20,10 +22,12 @@ const machine = {
     return { code: 0, output: "" };
   }),
   write: async (path: string, text: string) => { files[path] = text; },
+  read: async () => report,
   upload: async (path: string, file: string) => { files[path] = file; },
 };
-beforeEach(() => { commands = []; files = {}; answers = []; });
-const run = (...apps: AppToRun[]) => runApps(machine, { archive: "code.tar.gz", commitSha: "a".repeat(40), apps });
+beforeEach(() => { report = "{}"; commands = []; files = {}; answers = []; });
+const run = (...apps: AppToRun[]) => runApps(machine, { archive: "code.tar.gz", commitSha: "a".repeat(40), apps, test: false });
+const test = async (extra: Partial<AppToRun> = {}, limits = LIMITS) => (await runApps(machine, { archive: "code.tar.gz", commitSha: "a".repeat(40), apps: [app(extra)], test: true }, limits)).apps[0]!;
 const ran = (text: string) => commands.findIndex((command) => command.includes(text));
 
 describe("running an approved app", () => {
@@ -114,6 +118,43 @@ describe("running an approved app", () => {
   it("removes control characters from the app's output", async () => {
     answers = [[/docker logs bankai-start/, { output: "\u001b[31mred\u001b[0m\u0000 ok\u0007\nnext" }]];
     expect((await run(app())).apps[0]!.log).toBe("red ok\nnext");
+  });
+});
+
+describe("testing an app with ZAP", () => {
+  const route = (path: string) => ({ method: "GET", path, file: "a.js", line: 1, inputs: [] });
+  const finished: [RegExp, { output: string }] = [/grep -a '\^Job/, { output: "Job activeScan finished, time taken: 00:01:10" }];
+  const alive: [RegExp, { output: string }] = [/State\.Running}}' bankai-start/, { output: "true" }];
+
+  it("attacks only the running app, on its closed network, and says how much it reached", async () => {
+    answers = [finished, alive, [/visit\.js/, { output: "[200,404,401,500]" }]];
+    const result = await test({ routes: [route("/gone"), route("/admin"), route("/x")] });
+    expect(result).toMatchObject({ outcome: "ran", test: { status: "complete", reason: null, version: "2.17.1", routes: { known: 3, answered: 2, behindLogin: 1 }, problems: [] } });
+    const zap = commands.find((command) => command.includes("--name bankai-zap"))!;
+    expect(zap).toContain("--network bankai-app");
+    expect(zap).toContain("@sha256:");
+    expect(ran("--name bankai-zap")).toBeGreaterThan(ran("npm start"));
+    expect(ran("--name bankai-zap")).toBeLessThan(ran("docker rm -fv"));
+    expect(files["/job/app/zap/plan.yaml"]).toContain('"urls":["http://app:3000"]');
+  });
+
+  it.each([
+    ["ZAP is cut off", () => { answers = [alive]; }, "partial", "ran out of time"],
+    ["the app falls over", () => { answers = [finished, [/State\.Running}}' bankai-start/, { output: "false" }]]; }, "partial", "stopped during the test"],
+    ["ZAP leaves no report", () => { answers = [[/report\.json/, { code: 1 }]]; }, "failed", "without a report"],
+    ["the report is broken", () => { report = "{"; }, "failed", "could not be read"],
+    ["ZAP cannot be downloaded", () => { answers = [[new RegExp(`inspect '${ZAP_IMAGE}`), { code: 1 }]]; }, "failed", "could not download ZAP"],
+  ])("never calls a test complete when %s", async (_name, arrange, status, reason) => {
+    arrange();
+    const { outcome, test: result } = await test();
+    expect(outcome).toBe("ran");
+    expect(result).toMatchObject({ status, reason: expect.stringContaining(reason) });
+  });
+
+  it("does not start a test it has no time for, and tests nothing that did not run", async () => {
+    expect((await test({}, { ...LIMITS, test: 60 })).test).toMatchObject({ status: "failed" });
+    expect(ran("--name bankai-zap")).toBe(-1);
+    expect((await test({ version: null })).test).toBeNull();
   });
 });
 
