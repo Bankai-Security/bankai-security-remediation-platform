@@ -34,9 +34,9 @@ Except where noted, none of this exists yet. Create a folder when there is code 
 | Work | Place | Joins at |
 |---|---|---|
 | A new scanner | `schrift/static` or `schrift/dependency` | `core/normalize.ts` and `core/scan.ts` |
-| Dynamic or interactive scanning | `schrift/dynamic`, `schrift/interactive` | `schrift/dynamic` tests an app with ZAP and Schemathesis and returns its own results, kept apart from findings until the two can be matched |
-| Matching static and dynamic findings | `schrift/correlation` | Between scanning and `orchestration`. Must keep fingerprints |
-| Comparing scans before and after a fix | `quincy/differential` | Exists for the original finding. Comparing whole scans does not. Does not start a scan |
+| Dynamic or interactive scanning | `schrift/dynamic`, `schrift/interactive` | `schrift/dynamic` tests an app with ZAP and Schemathesis and returns its own results, kept apart from findings |
+| Matching static and dynamic findings | `schrift/correlation` | Exists. `orchestration/live-result.ts` calls it when a live test ends. It only adds links to the result |
+| Comparing scans before and after a fix | `quincy/differential` | Exists for the original finding. Two live tests are compared in `schrift/correlation/compare.ts`. Comparing whole scans does not exist. Does not start a scan |
 | Policy rules | `quincy/policy` | Before a fix is called ready, beside `verification/pipeline-readiness.ts` |
 | Security immunity: tests that stop a fixed vulnerability from returning | `quincy/immunity` | Needs a new table, an approval step, and an isolated runner |
 | Dependency graph | `modules/dependency-graph` | Reads findings and lockfiles; used by `remediation`. Needs new tables |

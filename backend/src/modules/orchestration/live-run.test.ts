@@ -2,9 +2,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApprovedApp, StoredProfile } from "./repository-profile.js";
 
-const { runCommit, loadGithubCreds, profileById } = vi.hoisted(() => ({ runCommit: vi.fn(), loadGithubCreds: vi.fn(), profileById: vi.fn() }));
+const { runCommit, linkResult, loadGithubCreds, profileById } = vi.hoisted(() => ({ runCommit: vi.fn(), linkResult: vi.fn(), loadGithubCreds: vi.fn(), profileById: vi.fn() }));
 vi.mock("../schrift/index.js", () => ({ runCommit }));
 vi.mock("../integrations/github/credentials.js", () => ({ loadGithubCreds }));
+vi.mock("./live-result.js", () => ({ linkResult }));
 vi.mock("./repository-profile.js", () => ({ profileById }));
 const { approvedApps, carryOutLiveTest, carryOutNextLiveTest, endInterruptedLiveTests, MONTHLY_TESTS } = await import("./live-run.js");
 
@@ -53,6 +54,7 @@ describe("carrying out a live test", () => {
     row = { id: "t", status: "queued", project_id: "x", profile_id: "p", repository: "o/r", commit_sha: SHA, created_at: new Date().toISOString() };
     rows = [row];
     runCommit.mockReset().mockResolvedValue({ commitSha: SHA, seconds: 1, apps: [{ log: "a\0b\ud83d" }] });
+    linkResult.mockReset().mockImplementation(async (_supabase: unknown, _test: unknown, run: object) => ({ ...run, linked: true }));
     loadGithubCreds.mockReset().mockResolvedValue({ creds: { repo: "o/r", token: "t" } });
     profileById.mockReset().mockResolvedValue(stored());
   });
@@ -60,8 +62,15 @@ describe("carrying out a live test", () => {
   it("saves the result in a form the database takes", async () => {
     await carryOutLiveTest(supabase, "t");
     expect(runCommit).toHaveBeenCalledWith({ repo: "o/r", token: "t" }, SHA, [expect.objectContaining({ start: "node other.js" })]);
-    expect(row).toMatchObject({ status: "done", result: { apps: [{ log: "ab\ufffd" }] } });
+    expect(row).toMatchObject({ status: "done", result: { linked: true, apps: [{ log: "ab\ufffd" }] } });
     expect(row.finished_at).toBeTruthy();
+    expect(linkResult.mock.calls[0]![1]).toEqual({ id: "t", projectId: "x", repository: "o/r", commitSha: SHA });
+  });
+
+  it("does not lose a result that could not be linked", async () => {
+    linkResult.mockRejectedValue(new Error("odd"));
+    await carryOutLiveTest(supabase, "t");
+    expect(row).toMatchObject({ status: "done", result: { apps: [{ log: "ab\ufffd" }] } });
   });
 
   it.each([

@@ -95,3 +95,16 @@ it.each([
 ])('reads a report type of %s as %s', (findingType, kind) => {
   expect(findingKind({ source: 'csv', findingType })).toBe(kind);
 });
+
+it('opens the finding behind a live problem, and shows there what was seen in the running app', async () => {
+  listFindings.mockResolvedValue({ findings: [finding('code-one')] });
+  const match = { reason: null, links: [{ findingId: 'code-one', title: 'Title of code-one', file: 'a.js', line: 3, confidence: 'High', why: 'Same route.' }] };
+  const problem = { fingerprint: 'f', title: 'Command injection', severity: 'High', confidence: 'High', cwe: null, method: 'GET', path: '/ping', input: 'host', attack: 'x', evidence: null, description: '', solution: '', file: 'a.js', line: 1, places: 1, match };
+  const test = { version: '2', status: 'complete', reason: null, routes: { known: 1, answered: 1, behindLogin: 0 }, problems: [problem] };
+  const result = { id: 't', commitSha: 'c'.repeat(40), status: 'done', createdAt: '2026-12-30T10:00:00Z', startedAt: null, finishedAt: null, error: null, result: { apps: [{ root: '.', ecosystem: 'node', outcome: 'ran', reason: null, log: '', test }] } };
+  getLiveTests.mockResolvedValue({ repository: 'o/r', scannedCommit: 'c'.repeat(40), approved: null, latest: result, lastResult: result, left: 20, monthly: 20 });
+  show('?type=dynamic');
+  fireEvent.click(await screen.findByRole('button', { name: 'Title of code-one', hidden: true }));
+  expect(await screen.findByText('SEEN IN THE RUNNING APP')).toBeTruthy();
+  expect(screen.getByText(/Likely the cause. Same route./)).toBeTruthy();
+});

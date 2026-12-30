@@ -1,6 +1,11 @@
-import type { Bucket, Finding, Severity } from '../../lib/api';
+import type { Bucket, Finding, LiveLink, LiveProblem, LiveTest, Severity } from '../../lib/api';
 
 export type FindingKind = 'static' | 'dynamic';
+
+export const liveProblems = (test: LiveTest | null): LiveProblem[] => test?.result?.apps.flatMap((app) => [...app.test?.problems ?? [], ...app.api?.problems ?? []]) ?? [];
+
+/** How sure Bankai is that a problem of the running app comes from a finding in the code. */
+export const LINK_LABEL: Record<LiveLink['confidence'], string> = { High: 'Likely the cause', Medium: 'Possibly the cause', Low: 'Perhaps related' };
 
 /** Scanners that test a running app, and how reports name that kind of test. A category such as "dynamic code evaluation" is not one. */
 const DYNAMIC_TYPE = /\b(?:dast|zap|zaproxy|burp|nuclei|schemathesis|nikto|wapiti|acunetix|invicti|netsparker|stackhawk)\b|^dynamic$|\bdynamic (?:application|analysis|scan|scanner|scanning|test|testing)\b/i;

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { LiveAppRun, LiveProblem, LiveTest, LiveTestsResponse, ProjectRole } from '../../lib/api';
+import { liveProblems } from './finding-rules';
 
 const { getLiveTests, startLiveTest } = vi.hoisted(() => ({ getLiveTests: vi.fn(), startLiveTest: vi.fn() }));
 vi.mock('../../lib/api', async (original) => ({ ...await original<object>(), getLiveTests, startLiveTest }));
@@ -20,16 +21,17 @@ const tested = (extra: Partial<NonNullable<LiveAppRun['test']>> = {}): LiveAppRu
 const test = (status: LiveTest['status'], extra: Partial<LiveTest> = {}): LiveTest => ({ id: 't', commitSha: SHA, status, createdAt: '2026-12-30T10:00:00Z', startedAt: null, finishedAt: null, result: null, error: null, ...extra });
 const done = (...apps: LiveAppRun[]) => test('done', { finishedAt: '2026-12-30T10:10:00Z', result: { apps } });
 const answer = (extra: Partial<LiveTestsResponse> = {}): LiveTestsResponse => ({ repository: 'o/r', scannedCommit: SHA, approved: { profileId: 'p', commitSha: SHA }, latest: null, lastResult: null, left: 20, monthly: 20, ...extra });
-const onProblems = vi.fn();
+const onResult = vi.fn();
+const opened = vi.fn();
 const show = async (extra: Partial<LiveTestsResponse> = {}, role: ProjectRole = 'owner') => {
   getLiveTests.mockResolvedValue(answer(extra));
-  const view = render(<MemoryRouter><LiveTestPanel projectId="x" role={role} onProblems={onProblems} /></MemoryRouter>);
+  const view = render(<MemoryRouter><LiveTestPanel projectId="x" role={role} onResult={onResult} openFinding={(id) => (id === 'gone' ? null : () => opened(id))} /></MemoryRouter>);
   await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
   return view;
 };
 const button = () => screen.getByRole('button', { name: /live test|Test running/ }) as HTMLButtonElement;
 
-beforeEach(() => { getLiveTests.mockReset(); startLiveTest.mockReset().mockResolvedValue({}); onProblems.mockReset(); });
+beforeEach(() => { getLiveTests.mockReset(); startLiveTest.mockReset().mockResolvedValue({}); onResult.mockReset(); opened.mockReset(); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 it('starts a test of what was approved, and looks again until it has ended', async () => {
@@ -88,7 +90,33 @@ it('shows what unexpected values did, and is only as good as the weaker test', a
   expect(screen.getByText('Partly tested')).toBeTruthy();
   expect(screen.getByText(/tried 3 of 5 known routes. 1 gave a server error/)).toBeTruthy();
   expect(screen.getByText('Server error on an unexpected value')).toBeTruthy();
-  expect(onProblems).toHaveBeenLastCalledWith(2);
+  expect(liveProblems(onResult.mock.lastCall![0])).toHaveLength(2);
+});
+
+it('links a problem to findings in the code, says how sure it is, and why there is no link', async () => {
+  const link = (findingId: string, confidence: 'High' | 'Low') => ({ findingId, title: `Finding ${findingId}`, file: 'routes.js', line: 5, confidence, why: `Why ${findingId}` });
+  await show({ lastResult: done(tested({ problems: [
+    { ...problem, match: { links: [link('one', 'High'), link('gone', 'Low')], reason: null } },
+    { ...problem, fingerprint: 'g', match: { links: [], reason: 'Nothing is in this code.' } },
+  ] })) });
+  expect(screen.getByText(/Likely the cause/)).toBeTruthy();
+  expect(screen.getByText('Not matched. Nothing is in this code.')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Finding one', hidden: true }));
+  expect(opened).toHaveBeenCalledWith('one');
+  expect(screen.queryByRole('button', { name: 'Finding gone', hidden: true })).toBeNull();
+});
+
+it('says what changed since the test before, without calling anything fixed', async () => {
+  const commitSha = 'b'.repeat(40);
+  await show({ lastResult: done({ ...tested({ problems: [problem] }), since: { test: { commitSha, comparable: true, added: ['f'], missing: ['x'], same: [] } } }) });
+  expect(screen.getByText('New')).toBeTruthy();
+  expect(screen.getByText(/1 new, 1 not seen again. Not seen again does not mean fixed/)).toBeTruthy();
+  cleanup();
+  await show({ lastResult: done({ ...tested({ status: 'partial', reason: 'x' }), since: { test: { commitSha, comparable: true, added: [], missing: null, same: [] } } }) });
+  expect(screen.getByText(/what is gone cannot be told/)).toBeTruthy();
+  cleanup();
+  await show({ lastResult: done({ ...tested(), since: { test: { commitSha, comparable: false, reason: 'The two tests differ in the login.' } } }) });
+  expect(screen.getByText(/Not compared with the test of/)).toBeTruthy();
 });
 
 it('says what a login opened, and offers one when it is missing', async () => {
@@ -113,7 +141,7 @@ it('shows a problem with its place in the code, and the app\'s own text only as 
   expect(screen.getByText('<img src=x>')).toBeTruthy();
   expect(container.querySelector('img')).toBeNull();
   expect(screen.getByText(/a newer commit was scanned/)).toBeTruthy();
-  expect(onProblems).toHaveBeenLastCalledWith(1);
+  expect(liveProblems(onResult.mock.lastCall![0])).toHaveLength(1);
 });
 
 it('keeps the last result when a later test failed, and says so', async () => {

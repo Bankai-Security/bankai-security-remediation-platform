@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { logger } from "../../lib/logger.js";
 import { loadGithubCreds } from "../integrations/github/credentials.js";
 import { runCommit, type AppToRun } from "../schrift/index.js";
+import { linkResult } from "./live-result.js";
 import { profileById, type StoredProfile } from "./repository-profile.js";
 
 /** The approved apps, or an error when there is nothing approved to run. */
@@ -75,7 +76,10 @@ export async function carryOutLiveTest(supabase: SupabaseClient, liveTestId: str
     const github = await loadGithubCreds(supabase, row.project_id);
     if (!github) throw new Error("GitHub is not connected.");
     if (github.creds.repo !== row.repository) throw new Error("The project's repository has changed since it was approved.");
-    await save({ status: "done", result: storable(await runCommit(github.creds, row.commit_sha, apps)) });
+    const run = await runCommit(github.creds, row.commit_sha, apps);
+    const test = { id: row.id, projectId: row.project_id, repository: row.repository, commitSha: row.commit_sha };
+    const result = await linkResult(supabase, test, run, apps, stored!.profile).catch((cause: unknown) => { logger.error({ err: cause, liveTestId }, "Could not link a live test's result"); return run; });
+    await save({ status: "done", result: storable(result) });
   } catch (cause) {
     logger.error({ err: cause, liveTestId }, "Live test failed");
     await save({ status: "failed", error: storable(cause instanceof Error ? cause.message : "The live test failed.").slice(0, 1_000) || "The live test failed." });

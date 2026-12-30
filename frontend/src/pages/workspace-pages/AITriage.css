@@ -512,3 +512,27 @@
 .triage-action-notice-close:hover { background: var(--color-fill); color: var(--color-text); }
 .triage-action-notice-close:focus-visible,
 .triage-action-notice-link:focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; }
+
+.triage-drawer-live {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.triage-drawer-live li {
+  padding: 4px 0 8px;
+  overflow-wrap: anywhere;
+}
+
+.triage-drawer-live li > span {
+  display: block;
+  color: var(--color-text-subtle);
+}
+
+.triage-drawer-live-note {
+  margin: 4px 0 0;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}

@@ -563,7 +563,14 @@ export interface LiveProblem {
   file: string | null;
   line: number | null;
   places: number;
+  /** Findings in the code that may be the cause, or why there are none. Missing in results from before they were matched. */
+  match?: { links: LiveLink[]; reason: string | null };
 }
+
+export interface LiveLink { findingId: string; title: string; file: string; line: number | null; confidence: "High" | "Medium" | "Low"; why: string }
+
+/** What changed since the test before. A list is null when it cannot be told. */
+export type LiveSince = { commitSha: string } & ({ comparable: false; reason: string } | { comparable: true; added: string[] | null; missing: string[] | null; same: string[] });
 
 export interface LiveAppRun {
   root: string;
@@ -583,6 +590,8 @@ export interface LiveAppRun {
   } | null;
   /** What unexpected values did. Missing in results from before it was tested. */
   api?: { version: string; status: "complete" | "partial" | "failed"; reason: string | null; routes: { known: number; tested: number }; problems: LiveProblem[] } | null;
+  /** Missing when there was no earlier test. */
+  since?: { test?: LiveSince; api?: LiveSince };
 }
 
 export interface LiveTest {
