@@ -1,11 +1,13 @@
 import type { Request, Response } from "express";
 import { HttpError } from "../lib/http-error.js";
 import { requireRole } from "../lib/roles.js";
-import { isReplaced } from "../modules/findings/replaced.js";
+import { isOpen, isReplaced } from "../modules/findings/replaced.js";
 import { computeSlaStatus, type SlaPolicyDays } from "../modules/findings/sla.js";
 import { createUserScopedSupabaseClient } from "../lib/supabase.js";
 import type { Bucket, Severity, TicketStatus } from "../modules/findings/finding-types.js";
 import { repairPrematureDoneTickets } from "../modules/tickets/lifecycle.js";
+import { toSarif, type SarifFinding } from "../modules/schrift/reporting/sarif.js";
+import type { ScannerRun } from "../modules/schrift/index.js";
 import type { UpdateFindingInput } from "../schemas/finding.schema.js";
 
 function userScopedClient(req: Request) {
@@ -91,6 +93,7 @@ const SELECT_FINDING =
   "id, external_id, title, service, severity, cvss_score, cwe, component, file_path, finding_type, bucket, confidence, rationale, description, fix_available, source_url, date_found, sla_due_date, first_seen_at, created_at, last_seen_at, source, source_status, remediation_guidance, line_start, line_end, commit_sha, tickets ( id, key, status )";
 
 export async function listFindings(req: Request, res: Response): Promise<void> {
+  if (req.query.format === "sarif") return exportSarif(req, res);
   const supabase = userScopedClient(req);
   await repairPrematureDoneTickets(supabase, req.project!.id);
   let query = supabase
@@ -133,6 +136,35 @@ export async function listFindings(req: Request, res: Response): Promise<void> {
   }
 
   res.status(200).json({ findings });
+}
+
+const SARIF_COLUMNS = "id, fingerprint, external_id, title, severity, cvss_score, cwe, component, file_path, finding_type, description, remediation_guidance, fix_available, source_url, line_start, line_end, commit_sha, scanner_provenance, bucket, source, source_status";
+const PAGE = 1_000;
+
+/** The open findings of Bankai's own scans, for other security tools. Uploaded findings and live tests are not in it. */
+async function exportSarif(req: Request, res: Response): Promise<void> {
+  const supabase = userScopedClient(req);
+  const projectId = req.project!.id;
+  const findings: SarifFinding[] = [];
+  // The database returns at most 1,000 rows at a time, and a report must not leave any out silently.
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase.from("findings").select(SARIF_COLUMNS).eq("project_id", projectId).eq("source", "github_ai")
+      .order("id", { ascending: true }).range(from, from + PAGE - 1);
+    if (error) throw new HttpError(500, "Could not load findings.");
+    findings.push(...(data as unknown as Array<SarifFinding & { bucket: string; source: string; source_status: string | null }>).filter(isOpen));
+    if (data.length < PAGE) break;
+  }
+  const [project, scans] = await Promise.all([
+    supabase.from("projects").select("github_repo").eq("id", projectId).maybeSingle(),
+    supabase.from("scans").select("commit_sha, scanner_runs, scan_complete").eq("project_id", projectId).eq("source", "github_ai").eq("status", "Done")
+      .neq("scan_type", "pull_request").order("created_at", { ascending: false }).limit(1),
+  ]);
+  if (project.error || scans.error) throw new HttpError(500, "Could not load the last repository scan.");
+  const last = scans.data?.[0] as { commit_sha: string | null; scanner_runs: ScannerRun[] | null; scan_complete: boolean | null } | undefined;
+  if (!last?.commit_sha) throw new HttpError(409, "Scan the repository first. There is nothing to export yet.");
+  res.status(200).json(toSarif(findings, {
+    repository: (project.data?.github_repo as string | null | undefined) ?? null, commitSha: last.commit_sha, scanners: last.scanner_runs ?? [], complete: last.scan_complete === true,
+  }));
 }
 
 export async function updateFinding(req: Request, res: Response): Promise<void> {
