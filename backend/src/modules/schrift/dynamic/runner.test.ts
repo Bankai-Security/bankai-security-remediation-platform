@@ -164,10 +164,11 @@ describe("testing an app with ZAP", () => {
     const routes = [route("/open"), route("/mine"), route("/logout")];
     /** The visits answer in this order; the last one repeats. */
     const visits = (...outputs: string[]) => { let next = 0; answers.push([/visit\.js/, { get output() { return outputs[Math.min(next++, outputs.length - 1)]!; } }]); };
-    const signedIn: [RegExp, { output: string }] = [/login\.js/, { output: JSON.stringify({ ok: true, signup: 201, login: 200, headers: { Cookie: "s=1", "X-Other": "no" } }) }];
+    const signedIn: [RegExp, { output: string }] = [/login\.js/, { output: JSON.stringify({ ok: true, signup: 201, login: 200, headers: { Cookie: "a=1; s=secret-session", "X-Other": "no" } }) }];
 
     it("signs in, tells ZAP, and says what it opened", async () => {
       answers = [finished, alive, signedIn];
+      report = JSON.stringify({ site: [{ alerts: [{ pluginid: "40012", alert: "XSS", riskcode: "3", confidence: "2", instances: [{ uri: "http://app:3000/mine", method: "GET", param: "q", attack: "x", evidence: "id secret-session" }] }] }] });
       visits("[200,200,401,302]", "[200,200,200]", "[200]");
       const { test: result } = await test({ routes, login: setup });
       expect(result).toMatchObject({ status: "complete", login: { ok: true, opened: 1 }, routes: { known: 3, answered: 2, behindLogin: 0 } });
@@ -175,7 +176,7 @@ describe("testing an app with ZAP", () => {
       expect(plan).toContain('"matchString":"Cookie"');
       expect(plan).not.toContain("X-Other");
       expect(plan).not.toContain("http://app:3000/logout");
-      expect(JSON.stringify(result)).not.toContain("s=1");
+      expect(result!.problems).toMatchObject([{ evidence: "id [session]" }]);
     });
 
     it("is not complete when the login failed or ended", async () => {

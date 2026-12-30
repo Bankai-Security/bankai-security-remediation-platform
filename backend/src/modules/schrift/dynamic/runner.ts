@@ -6,7 +6,7 @@ import { ESCAPE, LOGIN, PROBE, PROXY, VISIT } from "./guest-scripts.js";
 import type { Machine } from "./machine.js";
 import { LOGOUT, requestsFor, type TestRequest } from "./requests.js";
 import { connectionSettings, service } from "./services.js";
-import type { AppRun, AppToRun, LiveRun, LoginSetup, RunStep, TestRun } from "./types.js";
+import type { AppRun, AppToRun, LiveRun, LoginSetup, Problem, RunStep, TestRun } from "./types.js";
 import { readReport, scanEnded, ZAP_IMAGE, ZAP_VERSION, zapPlan } from "./zap.js";
 
 /** Seconds each part may take. */
@@ -271,6 +271,13 @@ async function visit(machine: Machine, app: AppToRun, requests: TestRequest[], s
   return requests.map((_request, index) => (Array.isArray(statuses) && typeof statuses[index] === "number" ? statuses[index] : null));
 }
 
+/** An app may repeat the session in its answers, and reports quote those. */
+function withoutSession(problems: Problem[], session: Session): Problem[] {
+  const secrets = Object.values(session).flatMap((value) => value.split("; ").map((part) => part.replace(/^(Bearer |[^=]*=)/, ""))).filter((value) => value.length > 5);
+  const clean = (value: string | null) => value && secrets.reduce((text, secret) => text.replaceAll(secret, "[session]"), value);
+  return problems.map((problem) => ({ ...problem, attack: clean(problem.attack), evidence: clean(problem.evidence) }));
+}
+
 const refused = (code: number | null) => code === 401 || code === 403;
 
 function reached(app: AppToRun, requests: TestRequest[], statuses: Array<number | null>) {
@@ -334,7 +341,7 @@ async function testApp(machine: Machine, app: AppToRun, limit: number): Promise<
     routes.known > 0 && routes.answered === 0 && "None of the known routes answered properly.",
   ].filter(Boolean);
   const reason = reasons.join(" ") || null;
-  return result(reason ? "partial" : "complete", reason, { routes, login, problems: report.problems });
+  return result(reason ? "partial" : "complete", reason, { routes, login, problems: withoutSession(report.problems, session) });
 }
 
 function json(output: string): unknown {
