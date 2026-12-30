@@ -19,7 +19,8 @@ echo '{"name":"shop","version":"1.0.0","dependencies":{"lodash":"4.17.4"}}' > pa
 echo '{"name":"shop","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"shop","version":"1.0.0","dependencies":{"lodash":"4.17.4"}},"node_modules/lodash":{"version":"4.17.4","resolved":"https://registry.npmjs.org/lodash/-/lodash-4.17.4.tgz"}}}' > package-lock.json
 # A repository cannot choose another proxy, or go around this one.
 printf 'https-proxy=http://proxy.example.com:1\nnoproxy=registry.npmjs.org\n' > .npmrc
-pom() { printf '<project><modelVersion>4.0.0</modelVersion><groupId>t</groupId><artifactId>%s</artifactId><version>1</version><parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId><version>2.5.0</version></parent>%s<dependencies><dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId></dependency>%s</dependencies></project>' "$1" "$2" "$3"; }
+# A small project: Maven Central stops answering when it is asked for too much.
+pom() { printf '<project><modelVersion>4.0.0</modelVersion><groupId>t</groupId><artifactId>%s</artifactId><version>1</version>%s<dependencies><dependency><groupId>org.apache.commons</groupId><artifactId>commons-text</artifactId><version>1.9</version></dependency>%s</dependencies></project>' "$1" "$2" "$3"; }
 mkdir java
 pom shop '' '' > java/pom.xml
 cd ..
@@ -88,6 +89,7 @@ console.log("without the guard", status(plain), "\nwith it", status(limited), li
 expect(limited.result.complete, "a scanner failed behind the guard");
 const found = (scan) => [...new Set(scan.result.findings.map((item) => item.fingerprint))].sort();
 const [before, after] = [found(plain), found(limited)];
+expect(limited.result.findings.some((item) => item.filePath === "java/pom.xml"), "nothing was found in the Maven project");
 expect(before.length > 10, "the plain scan found too little to compare");
 expect(JSON.stringify(before) === JSON.stringify(after), `different findings: only without ${before.filter((x) => !after.includes(x)).length}, only with ${after.filter((x) => !before.includes(x)).length}`);
 expect(Object.keys(limited.guard.refused).length === 0, "an ordinary scan asked for a host that is not allowed");

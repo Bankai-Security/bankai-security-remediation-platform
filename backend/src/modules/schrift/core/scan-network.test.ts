@@ -51,7 +51,7 @@ describe("a scan's network settings", () => {
 
   it("names the scanner, wins over an .npmrc, and changes nothing outside a sandbox", () => {
     expect(proxySettings("osv-scanner", "127.0.0.1:3128")).toMatchObject({ HTTPS_PROXY: "http://osv:scan@127.0.0.1:3128" });
-    expect(proxySettings("npm", "127.0.0.1:3128")).toMatchObject({ NPM_CONFIG_HTTPS_PROXY: "http://npm-audit:scan@127.0.0.1:3128", NPM_CONFIG_NOPROXY: "" });
+    expect(proxySettings("npm", "127.0.0.1:3128")).toMatchObject({ NPM_CONFIG_HTTPS_PROXY: "http://npm-audit:scan@127.0.0.1:3128", NPM_CONFIG_NOPROXY: "localhost" });
     expect(proxySettings("trivy", undefined)).toEqual({});
   });
 });

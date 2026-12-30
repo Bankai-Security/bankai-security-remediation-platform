@@ -33,8 +33,8 @@ export function proxySettings(command: string, address = process.env.BANKAI_SCAN
   const proxy = `http://${scannerOf(command)}:scan@${address}`;
   return {
     HTTP_PROXY: proxy, HTTPS_PROXY: proxy, http_proxy: proxy, https_proxy: proxy,
-    // These also win over an .npmrc in the repository.
-    ...(command === "npm" ? { NPM_CONFIG_PROXY: proxy, NPM_CONFIG_HTTPS_PROXY: proxy, NPM_CONFIG_NOPROXY: "" } : {}),
+    // These also win over an .npmrc in the repository. npm ignores a setting that is empty.
+    ...(command === "npm" ? { NPM_CONFIG_PROXY: proxy, NPM_CONFIG_HTTPS_PROXY: proxy, NPM_CONFIG_NOPROXY: "localhost" } : {}),
   };
 }
 
