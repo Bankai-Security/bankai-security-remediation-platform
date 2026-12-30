@@ -158,7 +158,7 @@
 .tickets-kanban-card-title pre { overflow-x: auto; padding: 7px; border-radius: 6px; background: var(--color-fill); font-size: 11px; }
 .tickets-kanban-card-title blockquote { margin: 4px 0; padding-left: 9px; border-left: 2px solid var(--color-border-strong); color: var(--color-text-subtle); }
 .tickets-kanban-card-title code,
-.tickets-table-title-markdown code { padding: 1px 3px; border-radius: 3px; background: var(--color-fill); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em; }
+.tickets-table-title-markdown code { padding: 1px 3px; border-radius: 3px; background: var(--color-fill); font-family: var(--font-mono); font-size: .92em; }
 
 .tickets-kanban-card-meta {
   font-size: 11.5px;
