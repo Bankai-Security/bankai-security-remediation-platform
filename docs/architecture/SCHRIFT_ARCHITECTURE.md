@@ -43,13 +43,15 @@ When a rule goes away, its findings can never be proven fixed. If a rule of toda
 
 ## Repository profile
 
-Each scan also works out how the repository is built and run: its Node.js and Python apps, their framework, commands, port, language version, routes, the databases they need and the settings they read. It is worked out by reading files. Nothing is installed, built or started.
+Each scan also works out how the repository is built and run: its Node.js and Python apps, their framework, commands, port, language version, routes with the names they read from a request, the databases they need and the settings they read. It is worked out by reading files. Nothing is installed, built or started.
 
 - **Supported:** Express, Fastify, NestJS, Next.js, FastAPI, Flask and Django. Anything else is listed as not supported, with the reason.
 - **No values:** a profile holds the names of settings, never their values, and never the text of a script. Commands are put together from fixed words and checked names, because the repository is untrusted.
-- **A guess:** every item says which file or rule it comes from. What was not found is empty, never assumed. The one exception is a framework's default port, which says so.
+- **One version:** a repository often states a range, or a version its own packages cannot use. `versions.ts` picks one that fits everything it knows, and says so when none does.
+- **Full addresses:** `routes.ts` follows routers to where they are mounted. When it cannot, the route is marked, because a prefix may be missing.
+- **A guess:** every item says which file or rule it comes from. What was not found is empty, never assumed. The exceptions are a framework's default port and Bankai's default version, which say so.
 - **One commit:** a profile belongs to one commit and never changes. Bankai only shows the one of the last scanned commit on the default branch.
-- **Approval:** an owner or admin approves commands, port, databases and internet access per app, in the project's settings. An approval counts for its commit only. For a later commit it only fills in the form.
+- **Approval:** an owner or admin approves the version, commands, port and databases per app, in the project's settings, and can add made-up values for settings. Everyone in the project can read those, so what looks like a real key is refused. An approval counts for its commit only. For a later commit it only fills in the form.
 
 A profile that cannot be worked out or saved never fails a scan. `modules/orchestration/repository-profile.ts` saves it. Nothing runs from a profile yet; what does later must use the approval, not the guess. Raise `PROFILER_VERSION` when the same commit would give a different profile.
 

@@ -11,7 +11,7 @@ describe("saving a repository profile", () => {
     const upsert = vi.fn(async (_row: unknown, _options: unknown) => ({ error: null }));
     await saveRepositoryProfile({ from: () => ({ upsert }) } as unknown as SupabaseClient, { ...input, profile });
     expect(upsert.mock.calls[0]).toEqual([
-      { project_id: "p", repository: "o/r", commit_sha: input.commitSha, profiler_version: 1, profile: { ...profile, apps: [{ name: "ab" }] } },
+      { project_id: "p", repository: "o/r", commit_sha: input.commitSha, profiler_version: 2, profile: { ...profile, apps: [{ name: "ab" }] } },
       { onConflict: "project_id,repository,commit_sha,profiler_version", ignoreDuplicates: true },
     ]);
   });

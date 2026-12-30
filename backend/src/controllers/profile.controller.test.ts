@@ -12,9 +12,9 @@ const SHA = "a".repeat(40);
 const found = (root: string, extra: Row = {}): Row => ({
   root, ecosystem: "node", name: root, supported: true, reason: null, framework: { value: "Express", from: "package.json: express" }, runtime: null,
   install: { value: "npm ci", from: "package-lock.json" }, build: null, start: { value: "npm start", from: "package.json: scripts.start" }, test: null,
-  port: { value: 3000, from: "app.js" }, services: [{ name: "Redis", from: "package.json: redis" }], settings: [], routes: [], missing: [], ...extra,
+  port: { value: 3000, from: "app.js" }, services: [{ name: "Redis", from: "package.json: redis" }], settings: [{ name: "DB_HOST", from: "a.js", optional: false, secret: false }], routes: [{ method: "GET", path: "/a", file: "a.js", line: 1 }], missing: [], ...extra,
 });
-const approved = { root: ".", ecosystem: "node", install: "npm ci", build: "", start: "npm start", test: null, port: 3000, services: ["Redis"], network: false };
+const approved = { root: ".", ecosystem: "node", install: "npm ci", build: "", start: "npm start", test: null, port: 3000, version: "22", services: ["Redis"], settings: [{ name: "DB_HOST", value: "db" }] };
 let server: Server;
 let url: string;
 let role: string;
@@ -63,6 +63,17 @@ describe("the repository profile", () => {
     expect(await get()).toMatchObject({ current: { commitSha: "b".repeat(40), approval: null }, suggested: [{ root: ".", start: "npm start" }] });
   });
 
+  it("reads a profile and an approval from before versions and settings existed", async () => {
+    row().approval = { apps: [{ root: ".", ecosystem: "node", install: null, build: null, start: "npm start", test: null, port: 3000, services: [], network: true }] };
+    row().approved_at = "2026-12-30T00:00:00Z";
+    const { current } = await get();
+    expect(current.profile.apps[0]).toMatchObject({ version: null, versionProblem: null, routes: [{ path: "/a", mounted: false, inputs: [] }] });
+    expect(current.approval.apps[0]).toEqual({ root: ".", ecosystem: "node", version: null, install: null, build: null, start: "npm start", test: null, port: 3000, services: [], settings: [] });
+    // The same commit, read again by a newer profiler: what was approved is only a suggestion.
+    table("repository_profiles").unshift({ ...row(), id: "33333333-3333-4333-8333-333333333333", profiler_version: 2, approval: null, approved_by: null, approved_at: null });
+    expect(await get()).toMatchObject({ current: { approval: null }, suggested: [{ start: "npm start" }] });
+  });
+
   it("ignores pull request scans, and says when there is no repository", async () => {
     table("scans")[0]!.scan_type = "pull_request";
     expect(await get()).toMatchObject({ scannedCommit: null, current: null });
@@ -73,7 +84,7 @@ describe("the repository profile", () => {
   it("records who approved what, and withdraws it again", async () => {
     const [status, body] = await approve([approved]);
     expect([status, body.approval.apps[0].build]).toEqual([200, null]);
-    expect(row()).toMatchObject({ approved_by: "user-1", approval: { apps: [{ root: ".", services: ["Redis"], network: false }] }, profile: { version: 1 } });
+    expect(row()).toMatchObject({ approved_by: "user-1", approval: { apps: [{ root: ".", version: "22", services: ["Redis"], settings: [{ name: "DB_HOST", value: "db" }] }] }, profile: { version: 1 } });
     expect(await get()).toMatchObject({ current: { approval: { apps: [{ start: "npm start" }] } } });
     expect((await approve([]))[0]).toBe(200);
     expect(row()).toMatchObject({ approval: null, approved_by: null, approved_at: null });
@@ -84,6 +95,9 @@ describe("the repository profile", () => {
     ["an app that is not there", [{ ...approved, root: "other" }]], ["an app that is not supported", [{ ...approved, root: "web" }]],
     ["the same app twice", [approved, approved]], ["a service nobody found", [{ ...approved, services: ["MongoDB"] }]],
     ["no start command", [{ ...approved, start: " " }]], ["a command of two lines", [{ ...approved, test: "npm test\ncurl x" }]], ["a wrong port", [{ ...approved, port: 70_000 }]],
+    ["no version", [{ ...approved, version: undefined }]], ["a version Bankai does not offer", [{ ...approved, version: "22; id" }]], ["a Python version for Node.js", [{ ...approved, version: "3.12" }]],
+    ["a setting the code does not read", [{ ...approved, settings: [{ name: "PATH", value: "/x" }] }]], ["a setting twice", [{ ...approved, settings: [approved.settings[0]!, approved.settings[0]!] }]],
+    ["a value of two lines", [{ ...approved, settings: [{ name: "DB_HOST", value: "a\nb" }] }]], ["what looks like a real key", [{ ...approved, settings: [{ name: "DB_HOST", value: `sk_${"live"}_0123456789abcdef` }] }]],
   ])("does not approve %s", async (_name, apps) => {
     expect((await approve(apps))[0]).toBe(422);
     expect(row().approval).toBeNull();

@@ -3,7 +3,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { logger } from "../../lib/logger.js";
-import { PROFILER_VERSION, repoProfileSchema, type ProfiledApp, type RepoProfile } from "../schrift/index.js";
+import { OFFERED_VERSIONS, PROFILER_VERSION, repoProfileSchema, type ProfiledApp, type RepoProfile } from "../schrift/index.js";
 
 /** One line, so that it is what the person saw. */
 const command = z.string().trim().max(300).regex(/^[^\u0000-\u001f\u007f]*$/, "Must be a single line").transform((text) => text || null).nullable();
@@ -11,6 +11,8 @@ const command = z.string().trim().max(300).regex(/^[^\u0000-\u001f\u007f]*$/, "M
 export const approvedAppSchema = z.object({
   root: z.string().min(1).max(300),
   ecosystem: z.enum(["node", "python"]),
+  /** The language version. Null only in approvals from before it was asked for. */
+  version: z.string().max(20).nullable().default(null),
   install: command,
   build: command,
   start: z.string().trim().min(1, "Needs a start command").max(300).regex(/^[^\u0000-\u001f\u007f]*$/, "Must be a single line"),
@@ -18,8 +20,8 @@ export const approvedAppSchema = z.object({
   port: z.number().int().min(1).max(65_535),
   /** Databases and queues Bankai may start beside the app. */
   services: z.array(z.string().max(300)).max(20),
-  /** Whether the running app may reach the internet. */
-  network: z.boolean(),
+  /** Made-up values for a test run. Every member of the project can read them. */
+  settings: z.array(z.object({ name: z.string().min(1).max(300), value: z.string().min(1).max(500).regex(/^[^\u0000-\u001f\u007f]*$/, "Must be a single line") })).max(200).default([]),
 });
 export const approvalSchema = z.object({ profileId: z.uuid(), apps: z.array(approvedAppSchema).max(50) });
 export type ApprovedApp = z.infer<typeof approvedAppSchema>;
@@ -65,12 +67,15 @@ export async function currentProfile(supabase: SupabaseClient, projectId: string
   return { repository, scannedCommit, current: data?.[0] ? stored(data[0] as Row) : null };
 }
 
-/** What was approved last for an earlier commit. Only a starting point for the form: it approves nothing. */
-export async function earlierApproval(supabase: SupabaseClient, projectId: string, repository: string, commitSha: string): Promise<ApprovedApp[]> {
-  const { data } = await supabase.from("repository_profiles").select(COLUMNS).eq("project_id", projectId).eq("repository", repository).neq("commit_sha", commitSha)
+/** What was approved last for an earlier commit, or for an earlier profile of this one. Only a starting point for the form: it approves nothing. */
+export async function earlierApproval(supabase: SupabaseClient, projectId: string, repository: string, currentId: string): Promise<ApprovedApp[]> {
+  const { data } = await supabase.from("repository_profiles").select(COLUMNS).eq("project_id", projectId).eq("repository", repository).neq("id", currentId)
     .not("approval", "is", null).order("approved_at", { ascending: false }).limit(1);
   return data?.[0] ? stored(data[0] as Row)?.approval?.apps ?? [] : [];
 }
+
+/** The shapes of well-known keys. It catches a mistake, not every secret. */
+const REAL_SECRET = /-----BEGIN |\b(AKIA|ASIA)[A-Z0-9]{16}\b|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_\w{30,}|\b[sr]k_live_\w{10,}|\bxox[abprs]-[\w-]{10,}|\bAIza[\w-]{30,}|\bsk-[\w-]{20,}|\beyJ[\w-]{10,}\.[\w-]{10,}\./;
 
 /** Why these apps cannot be approved, or null. */
 export function approvalProblem(profile: RepoProfile, apps: ApprovedApp[]): string | null {
@@ -84,6 +89,12 @@ export function approvalProblem(profile: RepoProfile, apps: ApprovedApp[]): stri
     seen.add(key);
     const unknown = app.services.find((name) => !found.services.some((service) => service.name === name));
     if (unknown) return `${unknown} was not found in ${app.root}.`;
+    if (!app.version || !(OFFERED_VERSIONS[app.ecosystem] as readonly string[]).includes(app.version)) return `Choose a language version for ${app.root}.`;
+    const names = app.settings.map((setting) => setting.name);
+    const unread = names.find((name, index) => !found.settings.some((setting) => setting.name === name) || names.indexOf(name) !== index);
+    if (unread) return `${unread} is not a setting of ${app.root}, or is listed twice.`;
+    const real = app.settings.find((setting) => REAL_SECRET.test(setting.value));
+    if (real) return `The value of ${real.name} looks like a real secret. Use a made-up value.`;
   }
   return null;
 }

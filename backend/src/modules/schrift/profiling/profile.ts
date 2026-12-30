@@ -100,7 +100,7 @@ const depth = (path: string) => (path === "." ? 0 : path.split("/").length);
 
 export function unsupported(root: string, ecosystem: ProfiledApp["ecosystem"], reason: string, name = root === "." ? "Repository" : posix.basename(root)): ProfiledApp {
   return {
-    root: root.slice(0, 300), ecosystem, name: name.slice(0, 300), supported: false, reason, framework: null, runtime: null,
+    root: root.slice(0, 300), ecosystem, name: name.slice(0, 300), supported: false, reason, framework: null, runtime: null, version: null, versionProblem: null,
     install: null, build: null, start: null, test: null, port: null, services: [], settings: [], routes: [], missing: [],
   };
 }

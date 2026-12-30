@@ -3,10 +3,11 @@
 import { z } from "zod";
 
 /** Goes up when the same commit would give a different profile. */
-export const PROFILER_VERSION = 1;
+export const PROFILER_VERSION = 2;
 export const MAX_APPS = 50;
 export const MAX_ROUTES = 200;
 export const MAX_SETTINGS = 200;
+export const MAX_INPUTS = 20;
 
 const short = z.string().max(300);
 /** A value and the file or rule it comes from. */
@@ -22,7 +23,11 @@ const appSchema = z.object({
   /** Why it is not supported. */
   reason: short.nullable(),
   framework: inferred(short).nullable(),
+  /** The language version, as the repository writes it. Often a range. */
   runtime: inferred(short).nullable(),
+  /** One version Bankai would run it with. Null when none fits, and then `versionProblem` says why. */
+  version: inferred(short).nullable().default(null),
+  versionProblem: short.nullable().default(null),
   install: command,
   build: command,
   start: command,
@@ -32,8 +37,13 @@ const appSchema = z.object({
   services: z.array(z.object({ name: short, from: short })).max(20),
   /** Settings the code reads. Only their names. */
   settings: z.array(z.object({ name: short, from: short, optional: z.boolean(), secret: z.boolean() })).max(MAX_SETTINGS),
-  /** Paths as written in the code. A prefix added where a router is mounted is not known. */
-  routes: z.array(z.object({ method: short, path: short, file: short, line: z.number().int().min(1) })).max(MAX_ROUTES),
+  routes: z.array(z.object({
+    method: short, path: short, file: short, line: z.number().int().min(1),
+    /** Whether `path` is the full address. If not, a prefix may be missing in front of it. */
+    mounted: z.boolean().default(false),
+    /** Names the code reads from the request. Not their values, and not every one. */
+    inputs: z.array(z.object({ name: short, in: z.enum(["query", "body"]) })).max(MAX_INPUTS).default([]),
+  })).max(MAX_ROUTES),
   /** What a person has to add before it could run. */
   missing: z.array(z.enum(["start", "port", "lockfile", "runtime"])).max(4),
 });
