@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { findingKind } from '../../components/triage/finding-rules';
 
 const finding = (id: string, extra = {}) => ({
   id, externalId: id, title: `Title of ${id}`, service: 'web', severity: 'High', cvssScore: null, sla: 'On track', slaDueDate: null, bucket: 'In Progress', notDetectedInLatestScan: false, replaced: false,
@@ -9,12 +10,20 @@ const finding = (id: string, extra = {}) => ({
   createdAt: '2026-01-01', source: 'github_ai', remediationGuidance: null, lineStart: null, lineEnd: null, commitSha: null, ...extra,
 });
 vi.mock('../../lib/project-context', () => ({ useProject: () => ({ project: { id: 'p1', services: [], myRole: 'owner' } }) }));
+const { listFindings, createTickets } = vi.hoisted(() => ({ listFindings: vi.fn(), createTickets: vi.fn() }));
 vi.mock('../../lib/api', async (original) => ({
   ...await original<object>(),
-  listFindings: async () => ({ findings: [finding('open-one'), finding('old-one', { replaced: true }), finding('ticketed-one', { replaced: true, ticketId: 't1', ticketKey: 'VP-1', ticketStatus: 'In Progress' })] }),
+  listFindings, createTickets,
 }));
 const { default: AITriage } = await import('./AITriage');
 
+const show = (path = '/') => render(<MemoryRouter initialEntries={[path]}><AITriage /></MemoryRouter>);
+const dynamic = (id: string, extra = {}) => finding(id, { source: 'csv', findingType: 'DAST', ...extra });
+
+beforeEach(() => {
+  createTickets.mockReset();
+  listFindings.mockResolvedValue({ findings: [finding('open-one'), finding('old-one', { replaced: true }), finding('ticketed-one', { replaced: true, ticketId: 't1', ticketKey: 'VP-1', ticketStatus: 'In Progress' })] });
+});
 afterEach(cleanup);
 
 it('keeps a replaced finding out of the active list, and shows it as replaced and not as resolved', async () => {
@@ -34,4 +43,54 @@ it('keeps a replaced finding out of the active list, and shows it as replaced an
   fireEvent.click(screen.getByText('Title of old-one'));
   expect(screen.getByText(/does not count as fixed/)).toBeTruthy();
   expect(screen.queryByText('Assign & remediate')).toBeNull();
+});
+
+it('keeps static and dynamic findings in separate lists', async () => {
+  listFindings.mockResolvedValue({ findings: [finding('code-one'), dynamic('live-one')] });
+  show();
+  const code = await screen.findByRole('tabpanel', { name: /Static/ });
+  expect(within(code).getByText('Title of code-one')).toBeTruthy();
+  expect(within(code).queryByText('Title of live-one')).toBeNull();
+  expect(screen.getByRole('tab', { name: 'Static 1' }).getAttribute('aria-selected')).toBe('true');
+
+  fireEvent.keyDown(screen.getByRole('tab', { name: 'Static 1' }), { key: 'ArrowRight' });
+  const live = screen.getByRole('tabpanel', { name: /Dynamic/ });
+  expect(within(live).getByText('Title of live-one')).toBeTruthy();
+  expect(within(live).queryByText('Title of code-one')).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Dynamic 1' }));
+});
+
+it('assigns only what was selected in the list on screen', async () => {
+  listFindings.mockResolvedValue({ findings: [finding('code-one'), dynamic('live-one')] });
+  createTickets.mockResolvedValue({ queued: [{}], failed: [] });
+  const { container } = show();
+  await screen.findByText('Title of code-one');
+  for (const box of container.querySelectorAll('.triage-checkbox-cell')) fireEvent.click(box);
+  fireEvent.click(screen.getByRole('tab', { name: /Dynamic/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Assign & remediate 1 ticket(s)' }));
+  await waitFor(() => expect(createTickets).toHaveBeenCalledWith('p1', ['live-one']));
+  fireEvent.click(screen.getByRole('tab', { name: /Static/ }));
+  expect(screen.getByText('1 selected')).toBeTruthy();
+});
+
+it('does not present an untested app as safe', async () => {
+  show('/?type=dynamic');
+  expect(await screen.findByText('No dynamic findings')).toBeTruthy();
+  expect(screen.getByText(/does not mean the running app is safe/)).toBeTruthy();
+});
+
+it('does not take a repository scan as proof that a dynamic finding is gone', async () => {
+  const missing = { notDetectedInLatestScan: true, ticketId: 't1', ticketKey: 'VP-1', ticketStatus: 'Done' };
+  listFindings.mockResolvedValue({ findings: [finding('code-one', missing), dynamic('live-one', missing)] });
+  show('/?type=dynamic');
+  expect(await screen.findByText('Title of live-one')).toBeTruthy();
+  expect(screen.queryByText('Not detected')).toBeNull();
+  expect(screen.queryByText('Title of code-one')).toBeNull();
+});
+
+it.each([
+  ['DAST', 'dynamic'], ['OWASP ZAP', 'dynamic'], ['burp_suite', 'dynamic'], ['Dynamic Analysis', 'dynamic'], ['dynamic', 'dynamic'],
+  ['SAST', 'static'], ['Dynamic code evaluation', 'static'], ['Dependency', 'static'], [null, 'static'],
+])('reads a report type of %s as %s', (findingType, kind) => {
+  expect(findingKind({ source: 'csv', findingType })).toBe(kind);
 });
