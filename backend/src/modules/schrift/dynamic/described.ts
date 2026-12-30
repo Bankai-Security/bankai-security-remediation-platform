@@ -34,26 +34,34 @@ export function readDescriptions(output: unknown, code: Route[]): Descriptions |
   const parsed = outputSchema.safeParse(output);
   if (!parsed.success) return null;
   const { documents, unreadable, cut } = parsed.data;
+  const items = documents.flatMap(({ base, routes: described }) => described.map(({ method, path, query, body }) => {
+    // The base is often that of another installation, so the address without it counts too.
+    const prefix = base.startsWith("/") && usable(base, 200) ? base.replace(/\/+$/, "") : "";
+    return { method, paths: [...new Set([`${prefix}${path}`, path])], query, body };
+  }));
+  const { routes, candidates, cut: more } = addTo(code, items, sameRoute);
+  return { from: documents.map((document) => document.from.slice(0, 300)), unreadable: unreadable.map((item) => item.slice(0, 300)), routes, candidates, cut: cut || more };
+}
+
+/** Sorts what was seen into inputs of known routes, and candidates for new ones. */
+export function addTo(code: Route[], seen: Array<{ method: string; paths: string[]; query: string[]; body: string[] }>, same: (route: Route, method: string, path: string) => boolean) {
   const routes = code.map((route) => ({ ...route, inputs: [...route.inputs] }));
   const candidates = new Map<string, Route[]>();
-  let more = cut;
-  for (const { base, routes: described } of documents) {
-    for (const { method, path, query, body } of described) {
-      if (!METHOD.test(method) || !path.startsWith("/") || !usable(path, 300)) continue;
-      const inputs: Route["inputs"] = [...query.map((name) => ({ name, in: "query" as const })), ...body.map((name) => ({ name, in: "body" as const }))].filter(({ name }) => usable(name, 100));
-      // The base is often that of another installation, so the address without it counts too.
-      const prefix = base.startsWith("/") && usable(base, 200) ? base.replace(/\/+$/, "") : "";
-      const paths = [...new Set([`${prefix}${path}`, path])];
-      const known = routes.filter((route) => paths.some((item) => sameRoute(route, method, item)));
-      for (const route of known) for (const input of inputs) if (!route.inputs.some((item) => item.in === input.in && item.name === input.name)) route.inputs.push(input);
-      if (known.length) continue;
-      const key = `${method} ${openPath(paths[0]!).path}`;
-      if (candidates.has(key)) continue;
-      if (candidates.size >= MAX_CANDIDATES) { more = true; continue; }
-      candidates.set(key, paths.map((item) => ({ method, path: item, file: null, line: null, inputs })));
-    }
+  let cut = false;
+  for (const { method, paths, query, body } of seen) {
+    if (!METHOD.test(method) || !paths.every((path) => path.startsWith("/") && usable(path, 500))) continue;
+    const inputs: Route["inputs"] = [...query.map((name) => ({ name, in: "query" as const })), ...body.map((name) => ({ name, in: "body" as const }))].filter(({ name }) => usable(name, 100));
+    const join = (route: Route) => { for (const input of inputs) if (!route.inputs.some((item) => item.in === input.in && item.name === input.name)) route.inputs.push(input); };
+    const known = routes.filter((route) => paths.some((path) => same(route, method, path)));
+    known.forEach(join);
+    if (known.length) continue;
+    const key = `${method} ${openPath(paths[0]!).path}`;
+    const earlier = candidates.get(key);
+    if (earlier) { earlier.forEach(join); continue; }
+    if (candidates.size >= MAX_CANDIDATES) { cut = true; continue; }
+    candidates.set(key, paths.map((path) => ({ method, path, file: null, line: null, inputs: [...inputs] })));
   }
-  return { from: documents.map((document) => document.from.slice(0, 300)), unreadable: unreadable.map((item) => item.slice(0, 300)), routes, candidates: [...candidates.values()], cut: more };
+  return { routes, candidates: [...candidates.values()], cut };
 }
 
 /** An address beside this one that no app has. What answers there answers for every address, and proves no route. */

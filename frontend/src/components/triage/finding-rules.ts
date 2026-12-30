@@ -2,7 +2,7 @@ import type { Bucket, Finding, LiveLink, LiveProblem, LiveTest, Severity } from 
 
 export type FindingKind = 'static' | 'dynamic';
 
-export const liveProblems = (test: LiveTest | null): LiveProblem[] => test?.result?.apps.flatMap((app) => [...app.test?.problems ?? [], ...app.api?.problems ?? []]) ?? [];
+export const liveProblems = (test: LiveTest | null): LiveProblem[] => test?.result?.apps.flatMap((app) => [...app.test?.problems ?? [], ...app.browser?.problems ?? [], ...app.api?.problems ?? []]) ?? [];
 
 /** How sure Bankai is that a problem of the running app comes from a finding in the code. */
 export const LINK_LABEL: Record<LiveLink['confidence'], string> = { High: 'Likely the cause', Medium: 'Possibly the cause', Low: 'Perhaps related' };

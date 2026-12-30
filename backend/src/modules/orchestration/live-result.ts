@@ -5,7 +5,7 @@ import { logger } from "../../lib/logger.js";
 import { isOpen } from "../findings/replaced.js";
 import { compare, matchProblems, type AppToRun, type CodeFinding, type Comparison, type LiveRun, type Match, type Problem, type ProfiledApp } from "../schrift/index.js";
 
-type Tested = "test" | "api";
+type Tested = "test" | "api" | "browser";
 type Since = Comparison & { commitSha: string };
 export interface LinkedRun extends Omit<LiveRun, "apps"> {
   apps: Array<LiveRun["apps"][number] & {
@@ -19,7 +19,7 @@ type LinkedProblem = Problem & { match?: Match };
 
 const PAGE = 1_000;
 /** Bankai's ways to find routes. A new way finds problems that were there before, so a change makes two tests not comparable. */
-const ROUTE_SOURCES = "code, OpenAPI";
+const ROUTE_SOURCES = "code, OpenAPI, browser";
 
 /** Findings of one project and one commit. */
 async function findingsOf(supabase: SupabaseClient, projectId: string, commitSha: string): Promise<CodeFinding[]> {
@@ -68,7 +68,7 @@ export async function linkResult(supabase: SupabaseClient, test: { id: string; p
       const scope = { services: [...setup?.services ?? []].sort().join(", ") || "none", login: setup?.login ? "yes" : "no", routes: ROUTE_SOURCES };
       const earlier = before?.result.apps?.find((item) => item.root === app.root && item.ecosystem === app.ecosystem);
       const since: Partial<Record<Tested, Since>> = {};
-      for (const part of ["test", "api"] as const) {
+      for (const part of ["test", "api", "browser"] as const) {
         const [old, now] = [earlier?.[part], app[part]];
         if (!before || !old || !now || old.status === "failed" || now.status === "failed") continue;
         const observed = (tested: typeof now, allowed: Partial<typeof scope> | undefined) => ({
@@ -81,6 +81,8 @@ export async function linkResult(supabase: SupabaseClient, test: { id: string; p
         ...app, scope, ...(Object.keys(since).length ? { since } : {}),
         test: app.test && { ...app.test, problems: linked(app, app.test.problems) },
         api: app.api && { ...app.api, problems: linked(app, app.api.problems) },
+        // Missing in runs from before there was a browser.
+        browser: app.browser && { ...app.browser, problems: linked(app, app.browser.problems) },
       };
     }),
   };

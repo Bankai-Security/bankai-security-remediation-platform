@@ -59,7 +59,22 @@ export interface AppRun {
   api: ApiRun | null;
   /** Null when the app was not tested, or has no OpenAPI description. */
   described: Described | null;
+  /** What a real browser saw. Null when the app was not tested. */
+  browser: BrowserRun | null;
   seconds: number;
+}
+
+export interface BrowserRun {
+  tool: "playwright";
+  version: string;
+  /** As for ZAP: "complete" means that it finished, not that the app is safe. */
+  status: "complete" | "partial" | "failed";
+  reason: string | null;
+  /** Pages that opened. An app may have none. */
+  pages: number;
+  /** Routes that only the pages' own requests showed. They count as known. */
+  added: number;
+  problems: Problem[];
 }
 
 /** What the app's own OpenAPI description added to the routes known from the code. */

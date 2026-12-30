@@ -61,7 +61,7 @@ export default function LiveTestPanel({ projectId, role, onResult, openFinding }
       <div className="ws-header-row">
         <div className="triage-panel-intro">
           <h3 id="live-test-title" className="triage-panel-title">Found in the running app</h3>
-          <p className="triage-panel-hint">Bankai starts the approved app in a sandbox without internet access and attacks it with ZAP. Then Schemathesis sends its routes values they do not expect. This takes up to 20 minutes.</p>
+          <p className="triage-panel-hint">Bankai starts the approved app in a sandbox without internet access opens its pages in a browser and attacks it with ZAP. Then Schemathesis sends its routes values they do not expect. This takes up to 20 minutes.</p>
         </div>
         <button type="button" className="ws-btn ws-btn-primary" disabled={!data || running || starting || blocked !== null} onClick={() => void start()}>
           {running ? 'Test running…' : starting ? 'Starting…' : 'Run live test'}
@@ -107,10 +107,10 @@ const STATUS = {
   failed: ['Could not test', 'ws-badge--medium'],
 } as const;
 
-/** Only as good as the weaker of the two tests. */
-function statusOf({ test, api }: LiveAppRun): keyof typeof STATUS {
+/** Only as good as the weakest of the tests. */
+function statusOf({ test, api, browser }: LiveAppRun): keyof typeof STATUS {
   if (!test) return 'failed';
-  return !api || api.status === test.status ? test.status : 'partial';
+  return [api, browser].every((part) => !part || part.status === test.status) ? test.status : 'partial';
 }
 
 /** A problem that is missing now is not called fixed: a test cannot show that. */
@@ -143,7 +143,7 @@ function DescribedRoutes({ of: { from, unreadable, added, unconfirmed, cut } }: 
 const ANY_ADDRESS = 'any address';
 
 function AppResult({ app, openFinding }: { app: LiveAppRun; openFinding: OpenFinding }) {
-  const { test, api } = app;
+  const { test, api, browser } = app;
   const [label, badge] = STATUS[statusOf(app)];
   const ofRoutes = api?.problems.filter((problem) => problem.path !== ANY_ADDRESS).length ?? 0;
   const reason = test ? test.reason : app.reason ?? 'It was not tested.';
@@ -175,6 +175,20 @@ function AppResult({ app, openFinding }: { app: LiveAppRun; openFinding: OpenFin
             <Problems of={test.problems} since={app.since?.test} openFinding={openFinding} />
           </>
         ))}
+      {browser && (
+        <div className="live-test-part">
+          <h5>In a browser</h5>
+          {browser.reason && <p className="live-test-note is-warning">{browser.reason}</p>}
+          {browser.status !== 'failed' && (
+            <p className="live-test-reach">
+              {browser.pages === 0 ? 'No address opened as a page, so there was nothing to test in a browser.' : `Bankai opened ${browser.pages} ${browser.pages === 1 ? 'page' : 'pages'} and put a marker into the inputs of their addresses. ${browser.problems.length === 0 ? 'None ran as code.' : `${browser.problems.length} ran as code.`} It clicked nothing.`}
+              {browser.added > 0 && ` The pages use ${browser.added} ${browser.added === 1 ? 'route' : 'routes'} that Bankai did not know.`}
+            </p>
+          )}
+          {browser.status !== 'failed' && <Since since={app.since?.browser} />}
+          {browser.problems.length > 0 && <Problems of={browser.problems} since={app.since?.browser} openFinding={openFinding} />}
+        </div>
+      )}
       {api && (
         <div className="live-test-part">
           <h5>Unexpected values</h5>

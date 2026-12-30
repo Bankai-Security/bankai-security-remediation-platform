@@ -2,17 +2,18 @@
 // afterwards. Their code is hostile until shown otherwise. An app's own container has no way out of its network; during an
 // install, only the package registries can be reached. Before any of its code runs, the runner tries both networks itself.
 import { posix } from "node:path";
-import { besideAddress, readDescriptions } from "./described.js";
-import { ESCAPE, FAILURES, LOGIN, PROBE, PROXY, SPEC, VISIT } from "./guest-scripts.js";
+import { answers, BROWSER_IMAGE, BROWSER_VERSION, browserProblems, readBrowser, type BrowserResult } from "./browser.js";
+import { addTo, besideAddress, readDescriptions } from "./described.js";
+import { BROWSE, ESCAPE, FAILURES, LOGIN, PROBE, PROXY, SPEC, VISIT } from "./guest-scripts.js";
 import type { Machine } from "./machine.js";
 import { LOGOUT, openPath, requestsFor, type Route, type TestRequest } from "./requests.js";
 import { connectionSettings, service } from "./services.js";
 import { ANSWER_LIMIT, LONG_HEADERS, openApi, problemsOf, readSchemathesis, type Failure, SCHEMATHESIS_CONFIG, SCHEMATHESIS_IMAGE, SCHEMATHESIS_VERSION } from "./schemathesis.js";
-import type { ApiRun, AppRun, AppToRun, Described, LiveRun, LoginSetup, Problem, RunStep, TestRun } from "./types.js";
+import type { ApiRun, AppRun, AppToRun, BrowserRun, Described, LiveRun, LoginSetup, Problem, RunStep, TestRun } from "./types.js";
 import { readReport, scanEnded, ZAP_IMAGE, ZAP_VERSION, zapPlan } from "./zap.js";
 
 /** Seconds each part may take. */
-export const LIMITS = { total: 20 * 60, install: 8 * 60, build: 5 * 60, services: 90, start: 120, test: 7 * 60, api: 3 * 60 };
+export const LIMITS = { total: 20 * 60, install: 8 * 60, build: 5 * 60, services: 90, start: 120, test: 7 * 60, api: 3 * 60, browser: 2 * 60 };
 export type Limits = typeof LIMITS;
 
 const HELPER = "node:22-alpine";
@@ -27,6 +28,8 @@ const HELPERS = "--label bankai --user 1000:1000 --cap-drop ALL --security-opt n
 const SCANNER = "--label bankai --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --pids-limit 1024 --cpus 3 --memory 2g --dns 127.0.0.1 --log-driver none";
 /** The same for Schemathesis. */
 const API_TESTER = "--label bankai --init --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --pids-limit 256 --cpus 2 --memory 1g --dns 127.0.0.1 --log-driver none -e HOME=/tmp -w /tmp";
+/** The same for the browser, which runs the app's own pages. */
+const BROWSER = "--label bankai --init --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --cpus 3 --memory 2g --shm-size 512m --dns 127.0.0.1 --log-driver none -e HOME=/tmp -w /tmp";
 /** Database images start as root and then change to their own user. */
 const SERVICE = "--label bankai --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETGID --cap-add SETUID --security-opt no-new-privileges --pids-limit 512 --memory 1g";
 
@@ -70,10 +73,10 @@ const image = (app: AppToRun) => `${app.ecosystem}:${app.version}`;
 async function prepare(machine: Machine, { archive, apps, test }: { archive: string; apps: AppToRun[]; test: boolean }): Promise<void> {
   await must(machine, "mkdir -p /job/bankai && for i in $(seq 30); do docker info >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1", 60, "The machine has no working Docker.");
   await machine.upload("/job/repo.tar.gz", archive);
-  for (const [name, text] of Object.entries({ "proxy.js": PROXY, "escape.js": ESCAPE, "probe.js": PROBE, "visit.js": VISIT, "login.js": LOGIN, "failures.js": FAILURES, "spec.py": SPEC, firewall: FIREWALL })) await machine.write(`/job/bankai/${name}`, text);
+  for (const [name, text] of Object.entries({ "proxy.js": PROXY, "escape.js": ESCAPE, "probe.js": PROBE, "visit.js": VISIT, "login.js": LOGIN, "failures.js": FAILURES, "spec.py": SPEC, "browse.js": BROWSE, firewall: FIREWALL })) await machine.write(`/job/bankai/${name}`, text);
   await must(machine, "chmod -R a+rX /job/bankai && nft -f /job/bankai/firewall && nft list table inet bankai", 20, "The machine's firewall could not be set.");
   await must(machine, "docker network create --label bankai bankai-out", 30, "The machine's network could not be set.");
-  const images = new Set([HELPER, ...(test && apps.some(canRun) ? [ZAP_IMAGE, SCHEMATHESIS_IMAGE] : []), ...apps.filter(canRun).flatMap((app) => [image(app), ...app.services.flatMap((name) => service(name)?.image ?? [])])]);
+  const images = new Set([HELPER, ...(test && apps.some(canRun) ? [ZAP_IMAGE, SCHEMATHESIS_IMAGE, BROWSER_IMAGE] : []), ...apps.filter(canRun).flatMap((app) => [image(app), ...app.services.flatMap((name) => service(name)?.image ?? [])])]);
   // A missing image fails its own app later.
   const pull = (name: string) => `{ timeout 240 docker pull -q ${quote(name)} || timeout 240 docker pull -q ${quote(name)}; } >/dev/null 2>&1 &`;
   await machine.run(`${[...images].map(pull).join(" ")} wait`, 540);
@@ -88,11 +91,11 @@ async function runApp(machine: Machine, app: AppToRun, wantsTest: boolean, limit
   const report = { root: app.root, ecosystem: app.ecosystem, version: app.version, filledIn: Object.keys(filled).sort() };
   try {
     const { httpStatus, log } = await installAndStart(machine, app, filled, limits, left);
-    const tested = wantsTest ? await testApp(machine, app, Math.min(limits.test, left()), () => Math.min(limits.api, left())) : { test: null, api: null, described: null };
+    const tested = wantsTest ? await testApp(machine, app, limits, left) : { test: null, api: null, described: null, browser: null };
     return { ...report, outcome: "ran", step: null, reason: null, httpStatus, log, ...tested, seconds: seconds(began) };
   } catch (error) {
     if (!(error instanceof CouldNotTest)) throw error;
-    return { ...report, outcome: "could_not_test", step: error.step, reason: error.message, httpStatus: null, log: error.log, test: null, api: null, described: null, seconds: seconds(began) };
+    return { ...report, outcome: "could_not_test", step: error.step, reason: error.message, httpStatus: null, log: error.log, test: null, api: null, described: null, browser: null, seconds: seconds(began) };
   } finally {
     await stop(machine);
   }
@@ -334,6 +337,37 @@ async function withDescribed(machine: Machine, app: AppToRun): Promise<{ app: Ap
   return { app: { ...app, routes: [...found.routes, ...added] }, described: { from, unreadable, added: added.length, unconfirmed: found.candidates.length - confirmed.size, cut } };
 }
 
+/** Opens the pages in a real browser. Requests that only their code sends become routes for the other tests. */
+async function browse(machine: Machine, app: AppToRun, limit: number): Promise<{ app: AppToRun; browser: BrowserRun }> {
+  const result = (status: BrowserRun["status"], reason: string | null, extra: Partial<BrowserRun> = {}): BrowserRun => ({ tool: "playwright", version: BROWSER_VERSION, status, reason, pages: 0, added: 0, problems: [], ...extra });
+  if (limit < 45) return { app, browser: result("failed", OUT_OF_TIME) };
+  if ((await machine.run(`docker image inspect ${quote(BROWSER_IMAGE)} >/dev/null 2>&1`, 20)).code !== 0) return { app, browser: result("failed", "Bankai could not download the browser.") };
+  const first = app.login ? await signIn(machine, app, app.login) : null;
+  const session = first && "session" in first ? first.session : {};
+  const paths = requestsFor(app.routes).filter((request) => request.method === "GET" && !LOGOUT.test(request.path)).map((request) => request.path);
+  await machine.write("/job/app/browser/setup.json", JSON.stringify({ origin: `http://app:${app.port}`, paths, session, seconds: limit - 30 }));
+  await must(machine, "chown -R 1000:1000 /job/app/browser", 20, "The browser's folder could not be made.");
+  await machine.run(`timeout -s KILL ${limit} docker run --rm --name bankai-browser ${BROWSER} --network bankai-app -v /job/bankai:/bankai:ro -v /job/app/browser:/work --entrypoint node ${BROWSER_IMAGE} /bankai/browse.js /work/setup.json >/job/app/browser.log 2>&1; docker rm -f bankai-browser >/dev/null 2>&1`, limit + 60);
+  let seen: BrowserResult;
+  try {
+    if ((await machine.run("test -s /job/app/browser/result.json", 20)).code !== 0) return { app, browser: result("failed", "The browser ended without a report.") };
+    seen = readBrowser(await machine.read("/job/app/browser/result.json", MAX_REPORT_BYTES));
+  } catch (error) { return { app, browser: result("failed", error instanceof Error ? error.message : "The browser's report could not be read.") }; }
+  const { routes, candidates, cut } = addTo(app.routes, seen.requests.map(({ method, path, query, body }) => ({ method, paths: [path], query, body })), answers);
+  const confirmed = [...(await confirm(machine, app, candidates, session)).values()];
+  const reason = [
+    !await isAlive(machine) ? STOPPED : !seen.finished && "The browser ran out of time before it had opened and tried everything.",
+    (seen.cut || cut) && "The app has more pages, requests or inputs than Bankai tries.",
+    seen.silent > 0 && `${seen.silent} ${seen.silent === 1 ? "address" : "addresses"} did not open.`,
+    seen.scripts.length > 0 && `Pages load code from ${seen.scripts.slice(0, 5).join(", ")}, which the sandbox does not allow, so they may not have worked.`,
+    first && "problem" in first && "Bankai could not log in, so pages behind the login were not opened.",
+  ].filter(Boolean).join(" ") || null;
+  return {
+    app: { ...app, routes: [...routes, ...confirmed] },
+    browser: result(reason ? "partial" : "complete", reason, { pages: seen.pages, added: confirmed.length, problems: withoutSession(browserProblems(seen.found, app.root, app.routes), session) }),
+  };
+}
+
 /** `crashed`: those of the opened routes that answer with a server error, not with a refusal, when nobody is logged in. */
 interface Explored { requests: TestRequest[]; session: Session; opened: number[]; crashed: number[]; loginProblem: string | null; seen: ReturnType<typeof reached>; login: TestRun["login"]; routes: TestRun["routes"] }
 
@@ -411,21 +445,23 @@ const STOPPED = "The app stopped during the test.";
 const LOGIN_ENDED = "The login ended during the test, so what is behind it was tested only in part.";
 
 /** Attacks the running app with ZAP, and then sends its routes unexpected values with Schemathesis. */
-async function testApp(machine: Machine, approved: AppToRun, limit: number, apiLimit: () => number): Promise<{ test: TestRun; api: ApiRun; described: Described | null }> {
-  const began = Date.now();
-  await must(machine, "mkdir -p /job/app/zap /job/app/api && chown -R 1000:1000 /job/app/zap /job/app/api", 20, "The tests' folders could not be made.");
-  if (limit < 180) {
+async function testApp(machine: Machine, approved: AppToRun, limits: Limits, left: () => number): Promise<Pick<AppRun, "described" | "browser"> & { test: TestRun; api: ApiRun }> {
+  await must(machine, "mkdir -p /job/app/zap /job/app/api /job/app/browser && chown -R 1000:1000 /job/app/zap /job/app/api /job/app/browser", 20, "The tests' folders could not be made.");
+  if (Math.min(limits.test, left()) < 180) {
     const none = { version: "", status: "failed" as const, reason: OUT_OF_TIME, problems: [] };
     return {
-      described: null,
+      described: null, browser: { ...none, tool: "playwright", version: BROWSER_VERSION, pages: 0, added: 0 },
       test: { ...none, tool: "zap", version: ZAP_VERSION, routes: { known: approved.routes.length, answered: 0, behindLogin: 0, failing: 0 }, login: null },
       api: { ...none, tool: "schemathesis", version: SCHEMATHESIS_VERSION, routes: { known: approved.routes.length, tested: 0 } },
     };
   }
-  const { app, described } = await withDescribed(machine, approved);
+  const { app: described, described: description } = await withDescribed(machine, approved);
+  // The other tests come first when there is not enough time for all.
+  const { app, browser } = await browse(machine, described, Math.min(limits.browser, left() - limits.test - limits.api));
+  const began = Date.now(), limit = Math.min(limits.test, left());
   const explored = await explore(machine, app);
   const test = await attack(machine, app, explored, limit - seconds(began));
-  return { test, api: await sendUnexpected(machine, app, explored, apiLimit()), described };
+  return { test, api: await sendUnexpected(machine, app, explored, Math.min(limits.api, left())), described: description, browser };
 }
 
 /** A test that does not finish says so, and keeps what it found until then. */

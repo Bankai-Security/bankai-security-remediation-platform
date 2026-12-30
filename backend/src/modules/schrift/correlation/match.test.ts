@@ -35,6 +35,13 @@ describe("matching a problem of the running app with findings in the code", () =
     expect(ids(problem({ fingerprint: "schemathesis:1", cwe: "CWE-755" }), both)).toEqual([["eval", "Low"], ["command", "Low"]]);
   });
 
+  it("looks through the app for a weakness of the page's own code, and claims little", () => {
+    const seen = problem({ fingerprint: "playwright:1", rule: "dom_marker_ran", title: "Cross-site scripting", cwe: "CWE-79", file: null, line: null });
+    expect(ids(seen, [finding("page", "react-dangerouslysetinnerhtml", "web/page.js", 3), finding("other", "B602", "web/page.js", 4)])).toEqual([["page", "Low"]]);
+    expect(match(seen, []).links).toEqual([]);
+    expect(match(problem({ file: null, line: null }), [finding("a", "B602", "routes.js", 11)]).reason).toContain("does not know which code");
+  });
+
   it("keeps several candidates apart instead of choosing one", () => {
     expect(ids(problem(), [finding("a", "B602", "routes.js", 11), finding("b", "B605", "routes.js", 13)])).toEqual([["a", "High"], ["b", "High"]]);
   });

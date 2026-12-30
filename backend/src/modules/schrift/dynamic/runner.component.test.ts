@@ -91,6 +91,15 @@ paths:
   /gone: { get: {} }
 components: { parameters: { Name: { name: name, in: query } } }
 `,
+  // The page's own code is weak, and asks an address that the profile does not know. "/quiet" does the same as "/", but correctly.
+  "page/server.js": `
+require("http").createServer((request, response) => {
+  const url = new URL(request.url, "http://x"), page = (script) => { response.setHeader("Content-Type", "text/html"); response.end("<!doctype html><p id=out></p><script>" + script + "</script>"); };
+  if (url.pathname === "/") return page('out.innerHTML = decodeURIComponent(location.hash.slice(1)); fetch("/data" + "?kind=1")');
+  if (url.pathname === "/quiet") return page('out.textContent = decodeURIComponent(location.hash.slice(1)) + new URLSearchParams(location.search).get("q")');
+  if (url.pathname === "/data") return response.end("[]");
+  response.statusCode = 404; response.end();
+}).listen(3000);`,
   // Falls over ("crash") or never answers ("hang") when a value is null.
   "fragile/server.js": `
 require("http").createServer((request, response) => {
@@ -233,6 +242,19 @@ describe("the runner with real Docker", () => {
     expect(apps[0]!.described, all).toEqual({ from: ["docs/openapi.yaml"], unreadable: [], added: 2, unconfirmed: 1, cut: false });
     expect(apps[0]!.test!.routes, all).toMatchObject({ known: 2, answered: 2 });
     expect(apps[0]!.test!.problems, all).toContainEqual(expect.objectContaining({ rule: "40012", path: "/v1/greet", input: "name", file: null }));
+  });
+
+  it("finds a weakness that only runs in the browser, the same one twice, and a route that only a page uses", async () => {
+    await clean();
+    const page = app({ root: "page", start: "node server.js", routes: [{ method: "GET", path: "/quiet", file: "page/server.js", line: 5, inputs: [{ name: "q", in: "query" }] }] });
+    const { apps } = await run([page, page], {}, true);
+    const all = JSON.stringify(apps, null, 1).slice(0, 12_000);
+    for (const { browser, test } of apps) {
+      expect(browser, all).toMatchObject({ status: "complete", reason: null, pages: 2, added: 1 });
+      expect(browser!.problems.map(({ path, input }) => [path, input]), all).toEqual([["/", "the part after #"]]);
+      expect(test!.routes.known, all).toBe(2);
+    }
+    expect(apps[0]!.browser!.problems[0]!.fingerprint).toBe(apps[1]!.browser!.problems[0]!.fingerprint);
   });
 
   it("does not call unexpected values a complete test when the app fell over or time ran out", async () => {
