@@ -5,7 +5,7 @@ import { openApi, problemsOf, readSchemathesis } from "./schemathesis.js";
 const route = (method: string, path: string, inputs: Route["inputs"] = [], line = 1): Route => ({ method, path, file: "a.js", line, inputs });
 const summary = (extra: object = {}) => JSON.stringify({ stop_reason: "completed", complete: true, operations: { selected: 2, tested: 2 }, errors: [], ...extra });
 const failure = (method: string, path: string, url: string, body = "") => ({ method, path, url, contentType: null, body, status: 500, answer: "TypeError\u0000" });
-const report = (...failures: object[]) => JSON.stringify({ cut: false, failures });
+const report = (...failures: object[]) => JSON.stringify({ cut: false, errors: [], failures });
 
 describe("the description of an app's routes", () => {
   it("names each address, its placeholders and its inputs once", () => {
@@ -20,7 +20,7 @@ describe("the description of an app's routes", () => {
 describe("Schemathesis's reports", () => {
   const routes = [route("GET", "/users/:id", [], 7), route("POST", "/orders", [], 9)];
   const read = (ended: string, found: string, isShared: (body: string) => boolean = () => false) => {
-    const { failures, unfinished } = readSchemathesis(ended, found);
+    const { failures, unfinished } = readSchemathesis(ended, found, routes);
     return { unfinished, ...problemsOf(failures, new Set(failures.filter((failure) => isShared(failure.body))), ".", routes) };
   };
 
@@ -51,8 +51,16 @@ describe("Schemathesis's reports", () => {
     expect(read(summary(extra), report()).unfinished).toContain(reason);
   });
 
+  it("names the routes that gave no answer, and says how", () => {
+    const missing = (...errors: Array<[string, string]>) => read(summary({ errors: [{ title: "Network Error" }] }), JSON.stringify({ cut: false, errors: errors.map(([label, type]) => ({ label, type })), failures: [] })).unfinished;
+    expect(missing(["GET /users/{p1}", "ReadTimeout"], ["GET /users/{p1}", "ReadTimeout"], ["POST /orders", "ConnectionError"]))
+      .toBe("Some requests got no answer within 5 seconds: GET /users/:id. Some requests got no answer, because the app broke off the connection: POST /orders.");
+    expect(missing(...Array.from({ length: 7 }, (_item, index): [string, string] => [`GET /${index}`, "ReadTimeout"]))).toMatch(/GET \/4 and 2 more\.$/);
+    expect(missing(["GET /a", "SomethingElse"])).toContain("could not be sent or read: GET /a");
+  });
+
   it("says when a part of the record could not be read", () => {
-    expect(read(summary(), JSON.stringify({ cut: true, failures: [] })).unfinished).toContain("could not be read");
+    expect(read(summary(), JSON.stringify({ cut: true, errors: [], failures: [] })).unfinished).toContain("could not be read");
   });
 
   it("refuses a report it does not understand", () => {

@@ -132,14 +132,15 @@ function attempt() {
 attempt();
 `;
 
-/** Keeps the requests that got a server error from Schemathesis's record of all requests, which can be large. Its short
+/** Keeps the requests that got a server error, and the routes where a request got no answer, from Schemathesis's record of all requests, which can be large. Its short
  *  report has only the first one of each route. Usage: failures.js FILE */
 export const FAILURES = `
 const text = (part) => Buffer.from((part && part.$base64) || "", "base64").toString("utf8");
-const failures = [], seen = new Set(); let cut = false;
+const failures = [], errors = [], seen = new Set(); let cut = false;
 const read = (line) => {
   if (!line.trim()) return;
   let event; try { event = JSON.parse(line); } catch { cut = true; return; }
+  if (event.NonFatalError) { const { label, value } = event.NonFatalError; errors.push({ label: String(label), type: String(value && value.type) }); }
   const recorder = event.ScenarioFinished && event.ScenarioFinished.recorder; if (!recorder) return;
   const label = String(recorder.label), path = label.slice(label.indexOf(" ") + 1);
   for (const { request, response } of Object.values(recorder.interactions || {})) {
@@ -150,5 +151,5 @@ const read = (line) => {
     if (!seen.has(key)) { seen.add(key); failures.push(failure); }
   }
 };
-require("readline").createInterface({ input: require("fs").createReadStream(process.argv[2]) }).on("line", read).on("close", () => console.log(JSON.stringify({ cut, failures })));
+require("readline").createInterface({ input: require("fs").createReadStream(process.argv[2]) }).on("line", read).on("close", () => console.log(JSON.stringify({ cut, errors, failures })));
 `;

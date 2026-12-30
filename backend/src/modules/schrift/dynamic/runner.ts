@@ -6,7 +6,7 @@ import { ESCAPE, FAILURES, LOGIN, PROBE, PROXY, VISIT } from "./guest-scripts.js
 import type { Machine } from "./machine.js";
 import { LOGOUT, requestsFor, type TestRequest } from "./requests.js";
 import { connectionSettings, service } from "./services.js";
-import { openApi, problemsOf, readSchemathesis, type Failure, SCHEMATHESIS_CONFIG, SCHEMATHESIS_IMAGE, SCHEMATHESIS_VERSION } from "./schemathesis.js";
+import { ANSWER_LIMIT, openApi, problemsOf, readSchemathesis, type Failure, SCHEMATHESIS_CONFIG, SCHEMATHESIS_IMAGE, SCHEMATHESIS_VERSION } from "./schemathesis.js";
 import type { ApiRun, AppRun, AppToRun, LiveRun, LoginSetup, Problem, RunStep, TestRun } from "./types.js";
 import { readReport, scanEnded, ZAP_IMAGE, ZAP_VERSION, zapPlan } from "./zap.js";
 
@@ -438,12 +438,12 @@ async function sendUnexpected(machine: Machine, app: AppToRun, explored: Explore
   // The interrupt goes to the container itself, because it got lost on its way through `docker run`. It lets the tool write
   // its report. The timeout ends it if it does not.
   await machine.run(`(sleep ${limit - 30}; docker kill -s INT bankai-api) >/dev/null 2>&1 & waiting=$!
-timeout -s KILL ${limit} docker run --name bankai-api ${API_TESTER} --ulimit fsize=${MAX_RECORD_BYTES} --network bankai-app -v /job/app/api:/work ${SCHEMATHESIS_IMAGE} --config-file /work/schemathesis.toml run /work/openapi.json -u http://app:${app.port} -c not_a_server_error --phases coverage,fuzzing -n 30 --generation-deterministic --continue-on-failure --request-timeout 5 --max-redirects 0 --no-color --warnings off ${headers} --report ndjson,json --report-ndjson-path /work/record.ndjson --report-json-path /work/summary.json >/job/app/api.log 2>&1
+timeout -s KILL ${limit} docker run --name bankai-api ${API_TESTER} --ulimit fsize=${MAX_RECORD_BYTES} --network bankai-app -v /job/app/api:/work ${SCHEMATHESIS_IMAGE} --config-file /work/schemathesis.toml run /work/openapi.json -u http://app:${app.port} -c not_a_server_error --phases coverage,fuzzing -n 30 --generation-deterministic --continue-on-failure --request-timeout ${ANSWER_LIMIT} --max-redirects 0 --no-color --warnings off ${headers} --report ndjson,json --report-ndjson-path /work/record.ndjson --report-json-path /work/summary.json >/job/app/api.log 2>&1
 kill $waiting 2>/dev/null; docker rm -f bankai-api >/dev/null 2>&1`, limit + 60);
   if ((await machine.run("test -s /job/app/api/record.ndjson && test -s /job/app/api/summary.json", 20)).code !== 0) return result("failed", "Schemathesis ended without a report.");
   if ((await machine.run(`docker run --rm ${HELPERS} --memory 1g --network none -v /job/app/api:/api:ro ${HELPER} node --max-old-space-size=800 /bankai/failures.js /api/record.ndjson >/job/app/failures.json`, 90)).code !== 0) return result("failed", "Schemathesis's report could not be read.");
   let report: ReturnType<typeof readSchemathesis>;
-  try { report = readSchemathesis(await machine.read("/job/app/api/summary.json", MAX_REPORT_BYTES), await machine.read("/job/app/failures.json", MAX_REPORT_BYTES)); } catch (error) {
+  try { report = readSchemathesis(await machine.read("/job/app/api/summary.json", MAX_REPORT_BYTES), await machine.read("/job/app/failures.json", MAX_REPORT_BYTES), routes); } catch (error) {
     return result("failed", error instanceof Error ? error.message : "Schemathesis's report could not be read.");
   }
   const alive = await isAlive(machine);

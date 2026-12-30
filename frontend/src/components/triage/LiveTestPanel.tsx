@@ -127,9 +127,13 @@ function Since({ since }: { since: LiveSince | undefined }) {
   );
 }
 
+/** What the backend writes instead of an address when a problem is not about one route. */
+const ANY_ADDRESS = 'any address';
+
 function AppResult({ app, openFinding }: { app: LiveAppRun; openFinding: OpenFinding }) {
   const { test, api } = app;
   const [label, badge] = STATUS[statusOf(app)];
+  const ofRoutes = api?.problems.filter((problem) => problem.path !== ANY_ADDRESS).length ?? 0;
   const reason = test ? test.reason : app.reason ?? 'It was not tested.';
   return (
     <div className="live-test-app">
@@ -164,7 +168,8 @@ function AppResult({ app, openFinding }: { app: LiveAppRun; openFinding: OpenFin
           {api.reason && <p className="live-test-note is-warning">{api.reason}</p>}
           {api.status !== 'failed' && (
             <p className="live-test-reach">
-              Schemathesis tried {api.routes.tested} of {api.routes.known} known routes. {api.problems.length === 0 ? 'It reported no server errors.' : `${api.problems.length} gave a server error.`}
+              Schemathesis tried {api.routes.tested} of {api.routes.known} known routes. {api.problems.length === 0 ? 'It reported no server errors.' : `${ofRoutes || 'None'} gave a server error.`}
+              {api.problems.length > ofRoutes && ' The app also gives one at any address, so that one is not about a route.'}
             </p>
           )}
           {api.status !== 'failed' && <Since since={app.since?.api} />}
