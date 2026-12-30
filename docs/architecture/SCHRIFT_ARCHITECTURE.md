@@ -8,6 +8,7 @@ Schrift scans one exact commit of a repository and returns findings. It lives in
 | `core/` | Fetching the commit, running the scanners, turning results into findings, fingerprints, and what a scan proves (`evidence.ts`) |
 | `static/` | Semgrep, Bandit, Gitleaks (and a reader for CodeQL results, which Bankai does not run) |
 | `dependency/` | Trivy, npm audit, pip-audit, OSV, and the safe reading of Python requirements |
+| `profiling/` | How the repository is built and run (`profile.ts`). Reads files only |
 | `reporting/` | The scan comment on a pull request. The only part that uses the database and GitHub |
 
 ## Rules
@@ -40,6 +41,18 @@ Bankai scans with its own copy in [`backend/semgrep-rules/`](../../backend/semgr
 
 When a rule goes away, its findings can never be proven fixed. If a rule of today reports the same weakness (CWE) on the same line of the commit where the finding was last seen, the finding is marked as replaced: `source_status` is `replaced-by-newer-rule` and its bucket stays. `modules/findings/replaced.ts` decides what counts as open. A replaced finding is neither open nor fixed, and it is not counted. A finding with a ticket is never marked. `static/retired-semgrep-rules.ts` holds the weakness of the old rules, so removing a rule means adding it there.
 
+## Repository profile
+
+Each scan also works out how the repository is built and run: its Node.js and Python apps, their framework, commands, port, language version, routes, the databases they need and the settings they read. It is worked out by reading files. Nothing is installed, built or started.
+
+- **Supported:** Express, Fastify, NestJS, Next.js, FastAPI, Flask and Django. Anything else is listed as not supported, with the reason.
+- **No values:** a profile holds the names of settings, never their values, and never the text of a script. Commands are put together from fixed words and checked names, because the repository is untrusted.
+- **A guess:** every item says which file or rule it comes from. What was not found is empty, never assumed. The one exception is a framework's default port, which says so.
+- **One commit:** a profile belongs to one commit and never changes. Bankai only shows the one of the last scanned commit on the default branch.
+- **Approval:** an owner or admin approves commands, port, databases and internet access per app, in the project's settings. An approval counts for its commit only. For a later commit it only fills in the form.
+
+A profile that cannot be worked out or saved never fails a scan. `modules/orchestration/repository-profile.ts` saves it. Nothing runs from a profile yet; what does later must use the approval, not the guess. Raise `PROFILER_VERSION` when the same commit would give a different profile.
+
 ## Adding a scanner
 
 1. Add a file to `static/` or `dependency/` with the scanner's arguments and a function that reads its output.
@@ -52,7 +65,7 @@ A scanner must never run the repository's code or read its settings as instructi
 
 ## Not done yet
 
-- Turning on scan sandboxes, which is a hosting change ([RAILWAY_COMPATIBILITY.md](RAILWAY_COMPATIBILITY.md)).
+- Starting an app from its approved profile.
 - Dynamic scanning, interactive scanning and matching findings between them. [MODULE_DEPENDENCIES.md](MODULE_DEPENDENCIES.md) says where they go.
 
 Comparing a scan with earlier findings and updating tickets is not Schrift's work. That is `modules/orchestration/`.

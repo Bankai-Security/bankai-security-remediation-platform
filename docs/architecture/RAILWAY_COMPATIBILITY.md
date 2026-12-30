@@ -23,12 +23,13 @@ The restructuring changes no Railway setting, variable, service or domain. The s
 | Change | Why |
 |---|---|
 | Separate services for the API and the workers | One restart or crash stops both today |
-| Turning on a sandbox for every scan (below) | The code is ready, but it needs a Railway project, a token and three variables, and it costs money per scan |
 | An isolated runner for Kido's tests | [Decision 4](ARCHITECTURE_DECISIONS.md) |
 | A volume for Kido | A deployment loses unfinished runs |
 | Health checks for Kido and the lockfile runner | Their `railway.toml` asks for one, but the live settings do not show it |
 
-## Turning on scan sandboxes
+## Scan sandboxes
+
+On in staging and production since 2026-12-30. A new environment needs these steps:
 
 1. `.github/workflows/scan-image.yml` publishes the backend's image for every commit on `staging` and `main`. Make the package public once, in its settings on GitHub.
 2. Create a separate Railway project with nothing in it, and an environment for staging and one for production. The backend refuses its own environment.

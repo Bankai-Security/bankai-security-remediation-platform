@@ -1,5 +1,6 @@
 import type { NormalizedFinding } from "../../findings/csv-ingest.js";
 import type { PartialPythonAudits } from "../dependency/python-requirements.js";
+import type { RepoProfile } from "../profiling/types.js";
 import type { Silencers } from "./silencers.js";
 
 export interface ScannerRun {
@@ -32,6 +33,8 @@ export interface RepositoryScan {
   filesRead?: Record<string, string[]>;
   /** Set when some Python packages could not be checked; see absenceIsEvidence. */
   partialPythonAudits?: PartialPythonAudits;
+  /** How the repository seems to be built and run. Missing when that could not be worked out. */
+  profile?: RepoProfile;
   /** npm lockfiles in subfolders that npm could not read; see npmLockfileWasRead. */
   unreadNpmLockfiles?: string[];
 }

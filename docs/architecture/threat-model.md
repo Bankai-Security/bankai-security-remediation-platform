@@ -18,7 +18,7 @@ Scope: Bankai's API, workers, Kido, the lockfile runner, Bankai Desktop and the 
 |---|---|---|
 | Browser → API | Session, project membership checks, row-level security | Cross-project tests with the job model |
 | API ↔ workers | Separate modules | Two services (decision 2) |
-| Workers → customer repositories | Scanners get a reduced environment, a time limit and an output limit | A sandbox per scan (decision 4): built, not turned on |
+| Workers → customer repositories | Scanners get a reduced environment, a time limit and an output limit | A sandbox per scan (decision 4): turned on in staging and production |
 | Bankai → Kido | Service token, pinned commit, versioned contract, change set checked file by file | Isolated runner (decision 4) |
 | Bankai → lockfile runner | Own service, no Bankai secrets | Refuse unsupported lockfiles |
 | Desktop → Jenkins | Loopback address, generated password, credentials in the OS store | Run only on computers whose owner accepts that; hosted runner later |

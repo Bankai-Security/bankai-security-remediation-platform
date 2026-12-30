@@ -13,6 +13,7 @@ import { osvArgs } from "../dependency/osv.js";
 import { isPipAuditAdvisoryServiceFailure, parsePipAuditOutput, pipAuditArgs } from "../dependency/pip-audit.js";
 import { manifestPath, readRequirements, removeEscapingLinks, resolveRequirements, type PartialPythonAudits } from "../dependency/python-requirements.js";
 import { trivyArgs } from "../dependency/trivy.js";
+import { profileRepository } from "../profiling/profile.js";
 import { banditArgs } from "../static/bandit.js";
 import { gitleaksArgs } from "../static/gitleaks.js";
 import { SEMGREP_RULES, semgrepArgs } from "../static/semgrep.js";
@@ -156,7 +157,13 @@ async function scanDirectory(root: string, workspace: string, repo: string, sha:
     const settings = silencers.settings[item.scanner];
     if (settings) item.settings = settings;
   }
+  // A profile is extra: without one, the scan is still whole.
+  const profile = await profileRepository(root, paths).catch((error: unknown) => {
+    logger.warn({ reason: error instanceof Error ? error.message : "unknown" }, "Could not profile the repository");
+    return undefined;
+  });
   return { findings, files: paths, silencers, scanners: runs, complete: runs.every(run => run.status !== "failed"), filesScanned: names.length, filesRead: read,
+    ...(profile ? { profile } : {}),
     ...(Object.keys(partialPythonAudits).length ? { partialPythonAudits } : {}),
     ...(unreadNpmLockfiles.length ? { unreadNpmLockfiles } : {}) };
 }

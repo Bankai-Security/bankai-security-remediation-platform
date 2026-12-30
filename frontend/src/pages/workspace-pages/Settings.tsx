@@ -5,6 +5,7 @@ import GithubIcon from '../../components/GithubIcon';
 import JiraIcon from '../../components/JiraIcon';
 import RepoPicker from '../../components/RepoPicker';
 import WorkspaceBreadcrumb from '../../components/WorkspaceBreadcrumb';
+import RepositoryProfile from '../../components/RepositoryProfile';
 import VerificationSetup from '../../components/VerificationSetup';
 import {
   ApiError,
@@ -1010,6 +1011,8 @@ export default function Settings() {
       </section>
 
       {project && <VerificationSetup projectId={project.id} role={project.myRole} />}
+
+      {project && <RepositoryProfile key={project.id} projectId={project.id} role={project.myRole} />}
 
       <section className="ws-card settings-section">
         <div className="ws-card-eyebrow">Remediation</div>

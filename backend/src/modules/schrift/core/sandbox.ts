@@ -6,6 +6,7 @@ import type { ReadableStream } from "node:stream/web";
 import { Sandbox, SandboxFailedError } from "railway";
 import { z } from "zod";
 import { logger } from "../../../lib/logger.js";
+import { repoProfileSchema } from "../profiling/types.js";
 import type { RepositoryScan } from "./types.js";
 
 const SCAN_MINUTES = 30;
@@ -105,6 +106,8 @@ function resultSchema(commitSha: string) {
     filesRead: z.record(z.string(), strings),
     partialPythonAudits: z.record(z.string(), strings).optional(),
     unreadNpmLockfiles: strings.optional(),
+    // A profile in an unexpected form is left out. It never fails the scan.
+    profile: repoProfileSchema.optional().catch(undefined),
   });
 }
 
