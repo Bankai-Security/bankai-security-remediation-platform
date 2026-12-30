@@ -161,13 +161,14 @@ export default function RepositoryProfile({ projectId, role }: { projectId: stri
               </li>
             ))}
           </ul>
+          {/* The keys keep these buttons apart. As one button, "Change approval" became the submit button while it was clicked, and saved at once. */}
           {editing ? (
-            <div className="settings-jira-actions">
+            <div key="editing" className="settings-jira-actions">
               <button type="submit" className="ws-btn ws-btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Approve for this commit'}</button>
               <button type="button" className="ws-btn ws-btn-secondary" disabled={busy} onClick={() => { setEditing(false); setError(null); }}>Cancel</button>
             </div>
           ) : supported.length > 0 && (
-            <div className="settings-jira-actions">
+            <div key="reading" className="settings-jira-actions">
               <button type="button" className="ws-btn ws-btn-secondary" disabled={!mayApprove || busy} onClick={startEditing}>{approval ? 'Change approval' : 'Review and approve'}</button>
               {approval && <button type="button" className="settings-jira-toggle-link" disabled={!mayApprove || busy} onClick={() => void save([])}>Withdraw approval</button>}
               {!mayApprove && <span className="settings-jira-synced">Only owners and admins can approve this.</span>}

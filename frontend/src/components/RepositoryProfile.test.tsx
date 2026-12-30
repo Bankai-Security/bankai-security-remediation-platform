@@ -87,6 +87,18 @@ describe('RepositoryProfile', () => {
     } }]);
   });
 
+  it.each([['Change approval', { apps: [approved], approvedAt: '2026-12-30T00:00:00Z' }], ['Review and approve', null]])('does not turn "%s" into the button that saves', async (name, approval) => {
+    get.mockResolvedValue(answer([app()], {}, approval));
+    show();
+    const open = await screen.findByRole('button', { name });
+    await userEvent.setup().click(open);
+    // A browser submits the form when the clicked button is a submit button by the end of the click.
+    expect(open).not.toBeInTheDocument();
+    expect(open).toHaveAttribute('type', 'button');
+    expect(screen.getByRole('button', { name: 'Approve for this commit' })).toBeInTheDocument();
+    expect(put).not.toHaveBeenCalled();
+  });
+
   it('records which code runs only when a person switches it on', async () => {
     get.mockResolvedValue(answer([app()]));
     show();
