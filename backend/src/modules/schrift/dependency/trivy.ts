@@ -2,7 +2,7 @@ import { advisoryAliases, type AddFinding } from "../core/finding.js";
 import { arr, object, str } from "../core/json.js";
 
 const MAVEN_CENTRAL = "https://repo.maven.apache.org/maven2/";
-/** Where Trivy looks up the packages of a pom.xml. Maven Central refuses a computer that asks a lot; then its copy at Google answers. */
+/** Goes into a `trivy.yaml` in the folder that Trivy runs in: where it looks up the packages of a pom.xml. Maven Central refuses a computer that asks a lot; then its copy at Google answers. */
 export const TRIVY_CONFIG = `scan:
   maven:
     mirrors:
@@ -16,7 +16,7 @@ export const TRIVY_CONFIG = `scan:
 export const refusingMavenServer = (error: unknown): string | null =>
   (error instanceof Error && /remote Maven repository returned 429 .{0,40}? for https?:\/\/([a-z0-9.-]+)/i.exec(error.message)?.[1]?.toLowerCase()) || null;
 
-export const trivyArgs = (root: string, ignoreFile: string | null, configFile: string): string[] => ["fs", "--config", configFile, "--scanners", "vuln,misconfig,secret", "--format", "json", "--quiet", ...(ignoreFile ? ["--ignorefile", ignoreFile] : []), root];
+export const trivyArgs = (root: string, ignoreFile: string | null): string[] => ["fs", "--scanners", "vuln,misconfig,secret", "--format", "json", "--quiet", ...(ignoreFile ? ["--ignorefile", ignoreFile] : []), root];
 
 export function normalizeTrivy(data: unknown, add: AddFinding): void {
   const root = object(data);

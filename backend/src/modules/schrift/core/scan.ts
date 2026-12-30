@@ -103,9 +103,8 @@ async function scanDirectory(root: string, workspace: string, repo: string, sha:
   const files = await readdir(root, { recursive: true });
   const names = files.map(String);
   const ignoreFile = await access(join(root, ".trivyignore")).then(() => join(root, ".trivyignore"), () => null);
-  const trivyConfig = join(workspace, "trivy-config.yaml");
-  await writeFile(trivyConfig, TRIVY_CONFIG);
-  await invoke("trivy", "trivy", trivyArgs(root, ignoreFile, trivyConfig), false, undefined, undefined, workspace);
+  await writeFile(join(workspace, "trivy.yaml"), TRIVY_CONFIG);
+  await invoke("trivy", "trivy", trivyArgs(root, ignoreFile), false, undefined, undefined, workspace);
   await invoke("semgrep", "semgrep", semgrepArgs(root), true, undefined, undefined, SEMGREP_RULES);
   await invoke("gitleaks", "gitleaks", gitleaksArgs(root));
   const addSkipped = (name: string, reason: string) => runs.push({ scanner: name, version: "not-run", findings: 0, status: "skipped", reason });
