@@ -83,6 +83,10 @@
   line-height: 1.6;
 }
 
+.repo-profile-problem {
+  padding-left: 13px;
+}
+
 .repo-profile-more {
   margin-top: 10px;
   font-size: 12.5px;

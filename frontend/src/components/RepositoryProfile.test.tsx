@@ -5,16 +5,17 @@ import * as api from '../lib/api';
 import RepositoryProfile from './RepositoryProfile';
 
 const app = (extra: Partial<api.ProfiledApp> = {}): api.ProfiledApp => ({
-  root: '.', ecosystem: 'node', name: 'shop', supported: true, reason: null, framework: { value: 'Express', from: 'package.json: express' }, runtime: { value: '22', from: '.nvmrc' },
+  root: '.', ecosystem: 'node', name: 'shop', supported: true, reason: null, framework: { value: 'Express', from: 'package.json: express' }, runtime: { value: '>=20', from: 'package.json: engines' },
+  version: { value: '22', from: 'package.json: engines' }, versionProblem: null,
   install: { value: 'npm ci', from: 'package-lock.json' }, build: null, start: { value: 'npm start', from: 'package.json: scripts.start' }, test: { value: 'npm test', from: 'package.json: scripts.test' },
   port: { value: 3000, from: 'Dockerfile' }, services: [{ name: 'Redis', from: 'package.json: redis' }], settings: [{ name: 'API_KEY', from: 'a.js', optional: false, secret: true }],
-  routes: [{ method: 'GET', path: '/users', file: 'a.js', line: 3 }], missing: [], ...extra,
+  routes: [{ method: 'GET', path: '/users', file: 'a.js', line: 3, mounted: true, inputs: [{ name: 'q', in: 'query' }] }], missing: [], ...extra,
 });
 const answer = (apps: api.ProfiledApp[], extra: Partial<api.RepositoryProfileResponse> = {}, approval: api.ProfileApproval | null = null): api.RepositoryProfileResponse => ({
-  repository: 'acme/shop', scannedCommit: 'a'.repeat(40), suggested: [],
+  repository: 'acme/shop', scannedCommit: 'a'.repeat(40), suggested: [], versions: { node: ['22', '24', '20'], python: ['3.12', '3.9'] },
   current: { id: 'p1', commitSha: 'a'.repeat(40), createdAt: '', approval, profile: { version: 1, monorepo: false, incomplete: null, apps } }, ...extra,
 });
-const approved: api.ApprovedApp = { root: '.', ecosystem: 'node', install: 'npm ci', build: null, start: 'node server.js', test: null, port: 3000, services: ['Redis'], network: false };
+const approved: api.ApprovedApp = { root: '.', ecosystem: 'node', install: 'npm ci', build: null, start: 'node server.js', test: null, port: 3000, version: '22', services: ['Redis'], settings: [] };
 const get = vi.spyOn(api, 'getRepositoryProfile');
 const put = vi.spyOn(api, 'approveRepositoryProfile');
 const show = (role: api.ProjectRole = 'owner') => render(<RepositoryProfile projectId="p" role={role} />);
@@ -41,7 +42,7 @@ describe('RepositoryProfile', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Include api' }));
     const first = within(screen.getByRole('group', { name: 'Setup of shop' }));
     expect(first.getByRole('checkbox', { name: /Redis/ })).not.toBeChecked();
-    expect(first.getByRole('checkbox', { name: /internet/ })).not.toBeChecked();
+    expect(first.queryByRole('checkbox', { name: /internet/ })).not.toBeInTheDocument();
     await user.type(first.getByLabelText('Start command'), 'node server.js');
     await user.click(first.getByRole('checkbox', { name: /Redis/ }));
     await user.click(screen.getByRole('button', { name: 'Approve for this commit' }));
@@ -49,6 +50,40 @@ describe('RepositoryProfile', () => {
     expect(await screen.findByText('Approved')).toBeInTheDocument();
     expect(screen.getByText('Not part of the approval.')).toBeInTheDocument();
     expect(screen.getByText('Approved, differs from what was found')).toBeInTheDocument();
+  });
+
+  it('sends the chosen version and only the test values that were filled in', async () => {
+    const setting = (name: string, optional: boolean) => ({ name, from: 'a.js', optional, secret: false });
+    get.mockResolvedValue(answer([app({ settings: [setting('LOG_LEVEL', true), setting('DB_HOST', false)] })]));
+    put.mockImplementation(async (_project, _id, apps) => ({ approval: { apps, approvedAt: '2026-12-30T00:00:00Z' } }));
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Review and approve' }));
+    expect(screen.getByLabelText('Node.js version')).toHaveValue('22');
+    await user.selectOptions(screen.getByLabelText('Node.js version'), '20');
+    await user.type(screen.getByLabelText('DB_HOST (no default found)'), 'database');
+    await user.click(screen.getByRole('button', { name: 'Approve for this commit' }));
+    expect(put.mock.calls[0]![2]).toMatchObject([{ version: '20', settings: [{ name: 'DB_HOST', value: 'database' }] }]);
+    expect(await screen.findByText('Node.js 20')).toBeInTheDocument();
+  });
+
+  it('says when no version fits, leaves that app out, and makes the person choose', async () => {
+    const versionProblem = 'No Python version fits its packages: A needs 3.10 or later, and B needs 3.9 or earlier.';
+    get.mockResolvedValue(answer([app({ ecosystem: 'python', version: null, versionProblem })]));
+    show();
+    expect(await screen.findByText(new RegExp(versionProblem))).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Review and approve' }));
+    expect(screen.queryByLabelText('Python version')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Include shop' }));
+    expect(screen.getByLabelText('Python version')).toHaveValue('');
+    await userEvent.click(screen.getByRole('button', { name: 'Approve for this commit' }));
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('shows what a route reads, and which addresses are not complete', async () => {
+    get.mockResolvedValue(answer([app({ routes: [{ method: 'GET', path: '/a', file: 'a.js', line: 1, mounted: false, inputs: [{ name: 'q', in: 'query' }] }] })]));
+    show();
+    expect(await screen.findByText(/part of the address · reads q/)).toBeInTheDocument();
   });
 
   it('offers an earlier approval as a start, without counting it', async () => {

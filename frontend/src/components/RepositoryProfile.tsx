@@ -12,19 +12,20 @@ const MISSING = {
 };
 const keyOf = (app: { root: string; ecosystem: string }) => `${app.ecosystem}:${app.root}`;
 
-interface Draft { include: boolean; install: string; build: string; start: string; test: string; port: string; services: string[]; network: boolean }
+interface Draft { include: boolean; install: string; build: string; start: string; test: string; port: string; version: string; services: string[]; settings: Record<string, string> }
 
-/** Starts from an approval when there is one, else from the guess. Services and internet access are never switched on by a guess. */
+/** Starts from an approval when there is one, else from the guess. Services are never switched on by a guess. */
 function draftOf(app: ProfiledApp, approved: ApprovedApp | undefined, include: boolean): Draft {
   if (approved) {
     return {
       include, install: approved.install ?? '', build: approved.build ?? '', start: approved.start, test: approved.test ?? '', port: String(approved.port),
-      services: approved.services.filter((name) => app.services.some((service) => service.name === name)), network: approved.network,
+      version: approved.version ?? app.version?.value ?? '', services: approved.services.filter((name) => app.services.some((service) => service.name === name)),
+      settings: Object.fromEntries(approved.settings.filter((setting) => app.settings.some((item) => item.name === setting.name)).map((setting) => [setting.name, setting.value])),
     };
   }
   return {
     include, install: app.install?.value ?? '', build: app.build?.value ?? '', start: app.start?.value ?? '', test: app.test?.value ?? '', port: String(app.port?.value ?? ''),
-    services: [], network: false,
+    version: app.version?.value ?? '', services: [], settings: {},
   };
 }
 
@@ -52,7 +53,7 @@ export default function RepositoryProfile({ projectId, role }: { projectId: stri
     const known = approval?.apps ?? data?.suggested ?? [];
     setDrafts(Object.fromEntries(supported.map((app) => {
       const approved = known.find((item) => keyOf(item) === keyOf(app));
-      return [keyOf(app), draftOf(app, approved, known.length === 0 || Boolean(approved))];
+      return [keyOf(app), draftOf(app, approved, approved ? true : known.length === 0 && !app.versionProblem)];
     })));
     setError(null);
     setEditing(true);
@@ -80,7 +81,8 @@ export default function RepositoryProfile({ projectId, role }: { projectId: stri
       const draft = drafts[keyOf(app)]!;
       return {
         root: app.root, ecosystem: app.ecosystem as ApprovedApp['ecosystem'], install: draft.install.trim() || null, build: draft.build.trim() || null, start: draft.start.trim(),
-        test: draft.test.trim() || null, port: Number(draft.port), services: draft.services, network: draft.network,
+        test: draft.test.trim() || null, port: Number(draft.port), version: draft.version, services: draft.services,
+        settings: Object.entries(draft.settings).flatMap(([name, value]) => (value.trim() ? [{ name, value: value.trim() }] : [])),
       };
     }));
   };
@@ -118,7 +120,7 @@ export default function RepositoryProfile({ projectId, role }: { projectId: stri
               <li key={keyOf(app)} className="repo-profile-app">
                 <AppSummary app={app} />
                 {app.supported && (editing && drafts[keyOf(app)]
-                  ? <AppForm app={app} draft={drafts[keyOf(app)]!} onChange={(part) => change(keyOf(app), part)} />
+                  ? <AppForm app={app} versions={data!.versions[app.ecosystem as ApprovedApp['ecosystem']]} draft={drafts[keyOf(app)]!} onChange={(part) => change(keyOf(app), part)} />
                   : <AppFacts app={app} approved={approval?.apps.find((item) => keyOf(item) === keyOf(app))} partly={approval !== null} />)}
               </li>
             ))}
@@ -141,6 +143,8 @@ export default function RepositoryProfile({ projectId, role }: { projectId: stri
   );
 }
 
+const language = (app: ProfiledApp) => (app.ecosystem === 'node' ? 'Node.js' : 'Python');
+
 function AppSummary({ app }: { app: ProfiledApp }) {
   return (
     <div className="repo-profile-head">
@@ -159,6 +163,7 @@ function AppFacts({ app, approved, partly }: { app: ProfiledApp; approved: Appro
     ...COMMANDS.map(([key, label]): [string, string | null | undefined, string | undefined] => [label, approved ? approved[key] : app[key]?.value, app[key]?.from]),
     ['Port', approved ? approved.port : app.port?.value, app.port?.from],
   ];
+  const version = approved?.version ?? app.version?.value;
   const guessed = (label: string) => (label === 'Port' ? app.port?.value : app[label.toLowerCase() as 'install']?.value) ?? null;
   return (
     <>
@@ -173,34 +178,35 @@ function AppFacts({ app, approved, partly }: { app: ProfiledApp; approved: Appro
         ))}
         <div>
           <dt>Version</dt>
-          <dd>{app.runtime ? <code>{app.ecosystem === 'node' ? 'Node.js' : 'Python'} {app.runtime.value}</code> : <span className="repo-profile-none">Not found</span>}</dd>
-          <dd className="repo-profile-from">{app.runtime && `from ${app.runtime.from}`}</dd>
+          <dd>{version ? <code>{language(app)} {version}</code> : <span className="repo-profile-none">{app.versionProblem ? 'None fits' : 'Not found'}</span>}</dd>
+          <dd className="repo-profile-from">{approved?.version ? (approved.version === app.version?.value ? 'Approved as found' : 'Approved, differs from what was found') : app.version && `from ${app.version.from}`}</dd>
         </div>
         <div>
           <dt>Needs</dt>
           <dd>{app.services.length ? app.services.map((service) => service.name).join(', ') : <span className="repo-profile-none">No database or queue found</span>}</dd>
-          <dd className="repo-profile-from">{approved ? `Allowed: ${approved.services.join(', ') || 'none'} · internet ${approved.network ? 'allowed' : 'not allowed'}` : app.services.map((service) => service.from).join(', ')}</dd>
+          <dd className="repo-profile-from">{approved ? `Allowed: ${approved.services.join(', ') || 'none'}` : app.services.map((service) => service.from).join(', ')}</dd>
         </div>
       </dl>
+      {app.versionProblem && <p className="repo-profile-missing repo-profile-problem">{app.versionProblem} It will probably not start until that is fixed in the repository.</p>}
       {!approved && app.missing.length > 0 && <ul className="repo-profile-missing">{app.missing.map((item) => <li key={item}>{MISSING[item]}</li>)}</ul>}
       {app.settings.length > 0 && (
         <details className="repo-profile-more">
           <summary>{app.settings.length} {app.settings.length === 1 ? 'setting' : 'settings'} the code reads ({app.settings.filter((item) => !item.optional).length} without a default)</summary>
-          <ul>{app.settings.map((item) => <li key={item.name}><code>{item.name}</code>{item.secret && ' · looks secret'}{!item.optional && ' · no default found'} <span className="repo-profile-from">{item.from}</span></li>)}</ul>
+          <ul>{app.settings.map((item) => <li key={item.name}><code>{item.name}</code>{item.secret && ' · looks secret'}{!item.optional && ' · no default found'}{approved?.settings.some((setting) => setting.name === item.name) && ' · test value set'} <span className="repo-profile-from">{item.from}</span></li>)}</ul>
         </details>
       )}
       {app.routes.length > 0 && (
         <details className="repo-profile-more">
           <summary>{app.routes.length} {app.routes.length === 1 ? 'route' : 'routes'} found in the code</summary>
-          <p className="ws-card-hint">A prefix added where a router is mounted is not shown.</p>
-          <ul>{app.routes.map((route) => <li key={`${route.file}:${route.line}:${route.method}`}><code>{route.method} {route.path}</code> <span className="repo-profile-from">{route.file}:{route.line}</span></li>)}</ul>
+          {app.routes.some((route) => !route.mounted) && <p className="ws-card-hint">For routes marked “part of the address”, Bankai could not tell what comes in front.</p>}
+          <ul>{app.routes.map((route) => <li key={`${route.file}:${route.line}:${route.method}:${route.path}`}><code>{route.method} {route.path}</code>{!route.mounted && ' · part of the address'}{route.inputs.length > 0 && ` · reads ${route.inputs.map((input) => input.name).join(', ')}`} <span className="repo-profile-from">{route.file}:{route.line}</span></li>)}</ul>
         </details>
       )}
     </>
   );
 }
 
-function AppForm({ app, draft, onChange }: { app: ProfiledApp; draft: Draft; onChange: (part: Partial<Draft>) => void }) {
+function AppForm({ app, versions, draft, onChange }: { app: ProfiledApp; versions: string[]; draft: Draft; onChange: (part: Partial<Draft>) => void }) {
   const id = `repo-profile-${keyOf(app)}`;
   return (
     <fieldset className="repo-profile-form">
@@ -216,18 +222,39 @@ function AppForm({ app, draft, onChange }: { app: ProfiledApp; draft: Draft; onC
               </div>
             ))}
             <div className="settings-jira-field">
+              <label htmlFor={`${id}-version`} className="settings-field-label">{language(app)} version</label>
+              <select id={`${id}-version`} className="settings-jira-input" value={draft.version} required onChange={(event) => onChange({ version: event.target.value })}>
+                {!draft.version && <option value="">Choose…</option>}
+                {[...versions].sort((a, b) => b.localeCompare(a, undefined, { numeric: true })).map((version) => <option key={version} value={version}>{version}</option>)}
+              </select>
+            </div>
+            <div className="settings-jira-field">
               <label htmlFor={`${id}-port`} className="settings-field-label">Port</label>
               <input id={`${id}-port`} type="number" min={1} max={65535} className="settings-jira-input" value={draft.port} required onChange={(event) => onChange({ port: event.target.value })} />
             </div>
           </div>
-          <p className="ws-card-hint repo-profile-warning">Do not put passwords or keys in a command. Everyone in this project can read it.</p>
+          {app.versionProblem && <p className="ws-card-hint repo-profile-warning">{app.versionProblem}</p>}
+          <p className="ws-card-hint repo-profile-warning">Do not put real passwords or keys in this form. Everyone in this project can read it.</p>
           {app.services.map((service) => (
             <label key={service.name} className="repo-profile-check">
               <input type="checkbox" checked={draft.services.includes(service.name)} onChange={(event) => onChange({ services: event.target.checked ? [...draft.services, service.name] : draft.services.filter((name) => name !== service.name) })} />
               Allow an empty test {service.name} beside it
             </label>
           ))}
-          <label className="repo-profile-check"><input type="checkbox" checked={draft.network} onChange={(event) => onChange({ network: event.target.checked })} /> Allow it to reach the internet while it runs</label>
+          {app.settings.length > 0 && (
+            <details className="repo-profile-more" open={app.settings.some((item) => !item.optional)}>
+              <summary>Test values for {app.settings.length} {app.settings.length === 1 ? 'setting' : 'settings'}</summary>
+              <p className="ws-card-hint">Use made-up values only. A setting you leave empty is not set.</p>
+              <div className="repo-profile-inputs">
+                {[...app.settings].sort((a, b) => Number(a.optional) - Number(b.optional)).map((item) => (
+                  <div key={item.name} className="settings-jira-field">
+                    <label htmlFor={`${id}-setting-${item.name}`} className="settings-field-label">{item.name}{!item.optional && ' (no default found)'}</label>
+                    <input id={`${id}-setting-${item.name}`} className="settings-jira-input" value={draft.settings[item.name] ?? ''} maxLength={500} spellCheck={false} autoComplete="off" onChange={(event) => onChange({ settings: { ...draft.settings, [item.name]: event.target.value } })} />
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
         </>
       )}
     </fieldset>

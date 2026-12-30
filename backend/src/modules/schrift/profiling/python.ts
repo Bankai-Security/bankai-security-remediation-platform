@@ -3,6 +3,7 @@ import { parse } from "smol-toml";
 import { unsupported, type Folder } from "./profile.js";
 import { dockerfile, inferred, missing, services, settings, version } from "./shared.js";
 import type { ProfiledApp } from "./types.js";
+import { pickVersion, pythonLimits } from "./versions.js";
 
 type Table = Record<string, unknown>;
 const table = (value: unknown): Table => (value && typeof value === "object" && !Array.isArray(value) ? (value as Table) : {});
@@ -52,12 +53,20 @@ export async function pythonApp(folder: Folder): Promise<ProfiledApp> {
   // Without a lockfile, only exact versions in requirements.txt give the same packages every time.
   const pinned = files.has("requirements.txt") && ((await folder.read("requirements.txt")) ?? "").split(/\r?\n/).map((line) => line.replace(/(^|\s)#.*$/, "").trim()).filter(Boolean).every((line) => /^[\w.[\],-]+\s*===?\s*[\w.!+]+/.test(line));
 
+  const pins = new Map(((await folder.read("requirements.txt")) ?? "").split(/\r?\n/).flatMap((line): Array<[string, string]> => {
+    const exact = /===?\s{0,5}(\d{1,4}(?:\.\d{1,6}){0,3})\s*(?:[;#].*)?$/.exec(line.slice(0, 500))?.[1];
+    const dependency = packageName(line);
+    return exact && dependency ? [[dependency, exact]] : [];
+  }));
   const first = async (file: string) => version((await folder.read(file))?.split(/\r?\n/)[0]?.replace(/^python-/, ""), file);
+  const stated = [await first(".python-version"), await first("runtime.txt"),
+    version(table(project.project)["requires-python"] ?? table(table(table(project.tool).poetry).dependencies).python, "pyproject.toml"), image.image("python")];
+  const picked = pickVersion("python", stated, pythonLimits(pins));
   const app = {
     root, ecosystem: "python" as const, name: name.slice(0, 300), supported: true, reason: null,
     framework: inferred(framework, `${dependencies.get(framework.toLowerCase())}: ${framework.toLowerCase()}`),
-    runtime: await first(".python-version") ?? await first("runtime.txt")
-      ?? version(table(project.project)["requires-python"] ?? table(table(table(project.tool).poetry).dependencies).python, "pyproject.toml") ?? image.image("python"),
+    runtime: stated.find((item) => item !== null) ?? null,
+    version: picked.version, versionProblem: picked.problem,
     install, build: null,
     start: start(folder, framework, port.value, run),
     test: test(folder, framework, dependencies, run),

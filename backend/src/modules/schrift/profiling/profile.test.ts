@@ -68,7 +68,7 @@ describe("what a repository needs to run", () => {
   });
 
   it("finds nothing in a repository without a manifest", async () => {
-    expect(await profile({ "README.md": "hi" })).toEqual({ version: 1, monorepo: false, apps: [], incomplete: null });
+    expect(await profile({ "README.md": "hi" })).toEqual({ version: 2, monorepo: false, apps: [], incomplete: null });
   });
 
   it("finds every app of a monorepo, with the lockfile above it and only its own files", async () => {
@@ -95,8 +95,8 @@ describe("what a repository needs to run", () => {
       "test/a.test.js": "app.get('/only-in-a-test', x); process.env.TEST_ONLY;\n", ".env.example": "# comment\nSMTP_HOST=mail.example.com\nLOG_LEVEL=debug\n",
     });
     expect(app.routes).toEqual([
-      { method: "GET", path: "/users/:id", file: "routes.ts", line: 1 }, { method: "DELETE", path: "/users", file: "routes.ts", line: 3 },
-      { method: "GET", path: "/cats/:id", file: "routes.ts", line: 6 },
+      { method: "GET", path: "/users/:id", file: "routes.ts", line: 1, mounted: false, inputs: [] }, { method: "DELETE", path: "/users", file: "routes.ts", line: 3, mounted: false, inputs: [] },
+      { method: "GET", path: "/cats/:id", file: "routes.ts", line: 6, mounted: true, inputs: [] },
     ]);
     expect(app.services).toEqual([{ name: "PostgreSQL", from: "package.json: pg" }, { name: "Redis", from: "package.json: bullmq" }, { name: "MySQL", from: "docker-compose.yml" }]);
     expect(app.settings).toEqual([
@@ -113,6 +113,63 @@ describe("what a repository needs to run", () => {
     expect(app.routes.map((route) => `${route.method} ${route.path}`)).toEqual(["GET /items", "POST /items", "GET /health"]);
     expect(app.settings.map((item) => [item.name, item.optional, item.secret])).toEqual([["API_KEY", false, true], ["DATABASE_URL", false, true], ["MODE", true, false]]);
     expect(app.services[0]?.name).toBe("PostgreSQL");
+  });
+
+  const addresses = (app: ProfiledApp) => app.routes.map((route) => `${route.mounted ? "" : "?"}${route.method} ${route.path}`);
+  it.each<[string, Record<string, string | object>, string[]]>([
+    ["Express routers, also inside each other", {
+      "package.json": express, "src/server.js": "const users = require('./routes/users');\nconst app = express();\napp.get('/ready', f);\napp.use(express.json());\napp.use('/users', auth, users);\napp.use('/tools', require('./routes/tools'));\n",
+      "src/routes/users.js": "const router = express.Router();\nconst inner = Router();\ninner.get('/all', f);\nrouter.get('/', f);\nrouter.use('/:id/notes', inner);\ninnerRouter.get('/lost', f);\n",
+      "src/routes/tools.js": "const router = require('express').Router();\nrouter.get('/ping', f);\n", "src/routes/orphan.js": "const router = Router();\nrouter.get('/x', f);\n",
+    }, ["?GET /x", "GET /tools/ping", "GET /users/:id/notes/all", "GET /users", "?GET /users/lost", "GET /ready"]],
+    ["TypeScript imports, with a router mounted twice", {
+      "package.json": express, "src/app.ts": "import { shopRouter as shop } from \"./shop.js\";\nconst app: Express = express();\napp.use(\"/v1\", shop);\napp.use(\"/v2\", shop);\n",
+      "src/shop.ts": "export const shopRouter = Router({ mergeParams: true });\nshopRouter.post(\n  \"/buy/\",\n  f);\n",
+    }, ["POST /v1/buy/", "POST /v2/buy/"]],
+    ["a Fastify plugin", { "package.json": { dependencies: { fastify: "5" } }, "index.js": "const app = fastify({});\napp.register(require('./api'), { prefix: '/api' });\napp.register(import2, opts);\n", "api.js": "module.exports = async (fastify) => {\n  fastify.get('/a', f);\n}\n" }, ["GET /api/a"]],
+    ["routers that mount each other", { "package.json": express, "a.js": "const b = require('./b');\nconst router = Router();\nrouter.use('/b', b);\nrouter.get('/a', f);\n", "b.js": "const a = require('./a');\nconst router = Router();\nrouter.use('/a', a);\n" }, ["?GET /b/a/a"]],
+    ["a NestJS prefix", { "package.json": { dependencies: { "@nestjs/core": "11" } }, "main.ts": "app.setGlobalPrefix('api');\n", "cats.ts": "@Controller('cats')\n@Get()\n" }, ["GET /api/cats"]],
+    ["FastAPI routers", {
+      "requirements.txt": "fastapi==1\n", "app/main.py": "from app.routers import users\nfrom .items import router as items\napp = FastAPI()\napp.include_router(users.router, prefix='/users')\napp.include_router(items)\napp.include_router(late, prefix=PREFIX)\n",
+      "app/routers/users.py": "router = APIRouter()\n@router.get('')\n@router.get('/{id}')\n", "app/items.py": "router = APIRouter(prefix=\"/items\", tags=[])\n@router.post('/new')\n", "app/open.py": "router = APIRouter(\n    prefix='/later')\n@router.get('/o')\n",
+    }, ["POST /items/new", "?GET /o", "GET /users", "GET /users/{id}"]],
+    ["Flask blueprints", {
+      "requirements.txt": "flask==3\n", "app.py": "from admin import bp\nfrom shop import shop\napp = Flask(__name__)\napp.register_blueprint(bp, url_prefix='/boss')\napp.register_blueprint(shop)\n",
+      "admin.py": "bp = Blueprint('admin', __name__, url_prefix='/admin')\n@bp.route('/users')\n", "shop.py": "shop = Blueprint('shop', __name__, url_prefix='/shop')\n@shop.route('/cart')\n",
+    }, ["GET /boss/users", "GET /shop/cart"]],
+    ["Django's included files", { "requirements.txt": "django==5.0\n", "manage.py": "", "site/urls.py": "    path('api/', include('shop.urls')),\n    path('about/', about),\n", "shop/urls.py": "    path('cart/<int:id>/', cart),\n" }, ["ALL /api/cart/<int:id>/", "ALL /about/"]],
+  ])("gives the full address of %s", async (_name, files, expected) => {
+    expect(addresses(await only(files))).toEqual(expected);
+  });
+
+  it("lists what a route reads from the request", async () => {
+    const inputs = (app: ProfiledApp) => Object.fromEntries(app.routes.map((route) => [route.path, route.inputs.map((item) => `${item.in}:${item.name}`)]));
+    expect(inputs(await only({ "package.json": express, "a.js": "const app = express();\napp.get('/a', (req, res) => {\n  const { page, size: s } = req.query;\n  use(req.query.q, req.query['sort-by'], req.query.q);\n});\napp.post('/b', (req) => save(req.body.name));\napp.get('/c', f);\n" })))
+      .toEqual({ "/a": ["query:page", "query:size", "query:q", "query:sort-by"], "/b": ["body:name"], "/c": [] });
+    expect(inputs(await only({ "requirements.txt": "flask==3\nfastapi==1\n", "a.py": "app = Flask(__name__)\n@app.route('/a')\ndef a():\n    request.args.get('q'); request.form['f']\n@api.get('/b/{id}')\nasync def b(id: int, q: Optional[str] = None,\n    size: int = 5):\n    x: int = 1\n" })))
+      .toEqual({ "/a": ["query:q", "body:f"], "/b/{id}": ["query:q", "query:size"] });
+  });
+
+  it.each<[string, Record<string, string | object>, string | null, string | null]>([
+    ["a range", { "package.json": { ...express, engines: { node: ">=14" } } }, "22", "package.json: engines"],
+    ["a closed range", { "package.json": { ...express, engines: { node: ">=16.0.0 <19" } } }, "18", "package.json: engines"],
+    ["a choice", { "package.json": { ...express, engines: { node: "^18.17 || ^20" } } }, "20", "package.json: engines"],
+    ["a hyphen range", { "package.json": { ...express, engines: { node: "14 - 16" } } }, "16", "package.json: engines"],
+    ["an exact version", { "package.json": { ...express, engines: { node: ">=18" } }, ".nvmrc": "v20.11.1\n" }, "20", ".nvmrc, package.json: engines"],
+    ["an image that cannot read the lockfile", { "package.json": { ...express, engines: { node: ">=14" } }, "package-lock.json": "{\n  \"lockfileVersion\": 3\n}", Dockerfile: "FROM node:14\n" }, "22", "package-lock.json, package.json: engines"],
+    ["an image that can", { "package.json": express, "package-lock.json": "{\"lockfileVersion\": 2}", Dockerfile: "FROM node:14-slim\n" }, "14", "Dockerfile"],
+    ["a name instead of a number", { "package.json": express, ".nvmrc": "lts/jod\n" }, "22", "Bankai's default"],
+    ["Python's compatible release", { "requirements.txt": "flask==3\n", ".python-version": "3.11.4\n" }, "3.11", ".python-version"],
+    ["Poetry's caret", { "pyproject.toml": "[tool.poetry.dependencies]\npython = '^3.13'\nflask = '3'\n" }, "3.13", "pyproject.toml"],
+    ["a new Django in an old image", { "requirements.txt": "Django==5.2.20\n", Dockerfile: "FROM python:3.6\n" }, "3.12", "Django 5.2.20"],
+  ])("picks a version for %s", async (_name, files, value, from) => {
+    expect((await only(files)).version).toEqual({ value, from });
+  });
+
+  it("says when no version fits the packages, and picks none", async () => {
+    expect(await only({ "requirements.txt": "Flask==0.12.2\nWerkzeug==0.14.1\nDjango==5.2.20  # unused\n", Dockerfile: "FROM python:3.6\n" })).toMatchObject({
+      runtime: { value: "3.6" }, version: null, versionProblem: "No Python version fits its packages: Django 5.2.20 needs 3.10 or later, and Werkzeug 0.14.1 needs 3.9 or earlier.",
+    });
   });
 
   it("keeps no values and copies no commands from the repository", async () => {
@@ -135,7 +192,7 @@ describe("what a repository needs to run", () => {
 
   it("is not slowed down by a hostile file", async () => {
     const line = `${"app".repeat(300)}(\n`;
-    const files = { "package.json": express, "a.js": line.repeat(1_000), "b.js": "process.env.".repeat(80_000), "requirements.txt": `${"a-".repeat(200)}\n`.repeat(2_000) };
+    const files = { "package.json": express, "a.js": line.repeat(1_000), "b.js": "process.env.".repeat(80_000), "c.js": `x.use(${"a,".repeat(400)}\n{${"a".repeat(290)}\nconst ${"a ".repeat(400)}\n`.repeat(500), "d.py": `from ${"a.".repeat(90)} import ${"a,".repeat(140)}\nx = APIRouter(${" ".repeat(900)}\n`.repeat(500), "requirements.txt": `${"a-".repeat(200)}\n`.repeat(2_000) };
     const root = await write(files);
     // Processor time, because a busy computer makes everything take longer.
     const started = process.cpuUsage();

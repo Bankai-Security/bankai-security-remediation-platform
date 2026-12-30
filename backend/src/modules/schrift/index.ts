@@ -4,6 +4,7 @@ export { scanRepository } from "./core/scan.js";
 export type { RepositoryScan, ScannerRun } from "./core/types.js";
 export { fileEvidence, isScannerFinding, sameTools, scannerName, toolsUsed, whyNotChecked, whyNotFixed, type FileEvidence } from "./core/evidence.js";
 export { PROFILER_VERSION, repoProfileSchema, type ProfiledApp, type RepoProfile } from "./profiling/types.js";
+export { OFFERED as OFFERED_VERSIONS } from "./profiling/versions.js";
 export { newerSemgrepRules, semgrepRuleExists } from "./static/semgrep.js";
 export { npmLockfileWasRead } from "./dependency/npm-audit.js";
 export { absenceIsEvidence, type PartialPythonAudits } from "./dependency/python-requirements.js";

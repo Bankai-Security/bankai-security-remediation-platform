@@ -5,6 +5,7 @@ import { HttpError } from "../lib/http-error.js";
 import { requireRole } from "../lib/roles.js";
 import { createUserScopedSupabaseClient } from "../lib/supabase.js";
 import { displayNameFromUser } from "../lib/user-display.js";
+import { OFFERED_VERSIONS } from "../modules/schrift/index.js";
 import { approvalProblem, currentProfile, earlierApproval, type approvalSchema } from "../modules/orchestration/repository-profile.js";
 
 export async function getRepositoryProfile(req: Request, res: Response): Promise<void> {
@@ -12,8 +13,8 @@ export async function getRepositoryProfile(req: Request, res: Response): Promise
   const { repository, scannedCommit, current } = await currentProfile(supabase, req.project!.id).catch((): never => {
     throw new HttpError(503, "Could not load the repository profile.");
   });
-  const suggested = current && !current.approval ? await earlierApproval(supabase, req.project!.id, repository!, current.commitSha) : [];
-  res.status(200).json({ repository, scannedCommit, current, suggested });
+  const suggested = current && !current.approval ? await earlierApproval(supabase, req.project!.id, repository!, current.id) : [];
+  res.status(200).json({ repository, scannedCommit, current, suggested, versions: OFFERED_VERSIONS });
 }
 
 /** Approves the setup for one commit. An empty list withdraws the approval. */

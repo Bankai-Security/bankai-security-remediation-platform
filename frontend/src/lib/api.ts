@@ -471,7 +471,11 @@ export interface ProfiledApp {
   supported: boolean;
   reason: string | null;
   framework: Inferred<string> | null;
+  /** The language version as the repository writes it. */
   runtime: Inferred<string> | null;
+  /** The one version Bankai suggests, or null with the reason. */
+  version: Inferred<string> | null;
+  versionProblem: string | null;
   install: Inferred<string> | null;
   build: Inferred<string> | null;
   start: Inferred<string> | null;
@@ -479,7 +483,8 @@ export interface ProfiledApp {
   port: Inferred<number> | null;
   services: { name: string; from: string }[];
   settings: { name: string; from: string; optional: boolean; secret: boolean }[];
-  routes: { method: string; path: string; file: string; line: number }[];
+  /** `mounted` says whether the path is the full address. */
+  routes: { method: string; path: string; file: string; line: number; mounted: boolean; inputs: { name: string; in: "query" | "body" }[] }[];
   missing: ("start" | "port" | "lockfile" | "runtime")[];
 }
 
@@ -487,13 +492,16 @@ export interface ProfiledApp {
 export interface ApprovedApp {
   root: string;
   ecosystem: "node" | "python";
+  /** Null only in approvals from before it was asked for. */
+  version: string | null;
   install: string | null;
   build: string | null;
   start: string;
   test: string | null;
   port: number;
   services: string[];
-  network: boolean;
+  /** Made-up values for a test run. */
+  settings: { name: string; value: string }[];
 }
 
 export interface ProfileApproval { apps: ApprovedApp[]; approvedAt: string }
@@ -511,6 +519,8 @@ export interface RepositoryProfileResponse {
   } | null;
   /** What was approved for an earlier commit. It approves nothing for this one. */
   suggested: ApprovedApp[];
+  /** Language versions to choose from, best first. */
+  versions: { node: string[]; python: string[] };
 }
 
 export function getRepositoryProfile(projectId: string): Promise<RepositoryProfileResponse> {
