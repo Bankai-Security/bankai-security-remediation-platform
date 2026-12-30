@@ -99,7 +99,7 @@ ZAP is pinned to one exact image and runs on the app's closed network, so it can
 - A test is `complete` only when ZAP finished in time, the app was still running, every problem was kept, every database the code uses was allowed, and at least one known route worked. Otherwise it is `partial` or `failed`, with a reason. Complete does not mean safe.
 - The approval may hold a made-up test account. Bankai then signs up when asked to, signs in, visits every route without and with the session, and gives the session to ZAP. Logout routes are left out. A token in the answer counts as a login; a cookie counts only when a wrong password gets another answer.
 - A login that failed, or that ended during the test, makes the test `partial`. The session is never part of a result.
-- The result says how many known routes answered, how many asked for a login and how many gave only server errors, because the last two were not really tested.
+- The result says how many known routes answered, how many asked for a login and how many gave only server errors, because the last two were not really tested. A route counts as opened by the login when it refused, or twice gave a server error, without one.
 - A problem's fingerprint covers the app, rule, method, route and input, not the attack, so it is the same in a later test.
 - Results are not findings. They make no tickets.
 
@@ -112,6 +112,8 @@ After ZAP, Schemathesis (also one exact image, on the same closed network) sends
 - It gets only routes that work with ordinary values. A route that already fails would say nothing.
 - The values are the same in every test of a commit, and a problem keeps its fingerprint as long as its route does.
 - Its own report says `complete` even after the app crashed. Bankai therefore looks at why it ended, at the routes it tried and at requests without an answer. Anything missing makes it `partial`.
+- A body that causes a server error is sent again to an address no route has. When it fails there too, and an ordinary body does not, the cause is code every request passes. Bankai then reports it once for the app and blames no route.
+- Bankai reads the tool's record of all requests, because its short report has only the first error of each route.
 - An app counts as tested only when both tests are complete.
 
 ### Matching with findings in the code

@@ -2,11 +2,11 @@
 // afterwards. Their code is hostile until shown otherwise. An app's own container has no way out of its network; during an
 // install, only the package registries can be reached. Before any of its code runs, the runner tries both networks itself.
 import { posix } from "node:path";
-import { ESCAPE, LOGIN, PROBE, PROXY, VISIT } from "./guest-scripts.js";
+import { ESCAPE, FAILURES, LOGIN, PROBE, PROXY, VISIT } from "./guest-scripts.js";
 import type { Machine } from "./machine.js";
 import { LOGOUT, requestsFor, type TestRequest } from "./requests.js";
 import { connectionSettings, service } from "./services.js";
-import { openApi, readSchemathesis, SCHEMATHESIS_CONFIG, SCHEMATHESIS_IMAGE, SCHEMATHESIS_VERSION } from "./schemathesis.js";
+import { openApi, problemsOf, readSchemathesis, type Failure, SCHEMATHESIS_CONFIG, SCHEMATHESIS_IMAGE, SCHEMATHESIS_VERSION } from "./schemathesis.js";
 import type { ApiRun, AppRun, AppToRun, LiveRun, LoginSetup, Problem, RunStep, TestRun } from "./types.js";
 import { readReport, scanEnded, ZAP_IMAGE, ZAP_VERSION, zapPlan } from "./zap.js";
 
@@ -69,7 +69,7 @@ const image = (app: AppToRun) => `${app.ecosystem}:${app.version}`;
 async function prepare(machine: Machine, { archive, apps, test }: { archive: string; apps: AppToRun[]; test: boolean }): Promise<void> {
   await must(machine, "mkdir -p /job/bankai && for i in $(seq 30); do docker info >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1", 60, "The machine has no working Docker.");
   await machine.upload("/job/repo.tar.gz", archive);
-  for (const [name, text] of Object.entries({ "proxy.js": PROXY, "escape.js": ESCAPE, "probe.js": PROBE, "visit.js": VISIT, "login.js": LOGIN, firewall: FIREWALL })) await machine.write(`/job/bankai/${name}`, text);
+  for (const [name, text] of Object.entries({ "proxy.js": PROXY, "escape.js": ESCAPE, "probe.js": PROBE, "visit.js": VISIT, "login.js": LOGIN, "failures.js": FAILURES, firewall: FIREWALL })) await machine.write(`/job/bankai/${name}`, text);
   await must(machine, "chmod -R a+rX /job/bankai && nft -f /job/bankai/firewall && nft list table inet bankai", 20, "The machine's firewall could not be set.");
   await must(machine, "docker network create --label bankai bankai-out", 30, "The machine's network could not be set.");
   const images = new Set([HELPER, ...(test && apps.some(canRun) ? [ZAP_IMAGE, SCHEMATHESIS_IMAGE] : []), ...apps.filter(canRun).flatMap((app) => [image(app), ...app.services.flatMap((name) => service(name)?.image ?? [])])]);
@@ -246,6 +246,8 @@ async function waitForAnswer(machine: Machine, app: AppToRun, limit: number): Pr
 }
 
 const MAX_REPORT_BYTES = 32 * 1024 * 1024;
+/** Schemathesis records every answer, and an app can answer with a lot. */
+const MAX_RECORD_BYTES = 2_000_000_000;
 
 type Session = Record<string, string>;
 
@@ -290,25 +292,34 @@ function reached(app: AppToRun, requests: TestRequest[], statuses: Array<number 
   return { answered: which((codes) => codes.some((code) => code < 500)), behindLogin: which((codes) => codes.every(refused)), failing: which((codes) => codes.every((code) => code >= 500)) };
 }
 
-interface Explored { requests: TestRequest[]; session: Session; opened: number[]; loginProblem: string | null; seen: ReturnType<typeof reached>; login: TestRun["login"]; routes: TestRun["routes"] }
+/** `crashed`: those of the opened routes that answer with a server error, not with a refusal, when nobody is logged in. */
+interface Explored { requests: TestRequest[]; session: Session; opened: number[]; crashed: number[]; loginProblem: string | null; seen: ReturnType<typeof reached>; login: TestRun["login"]; routes: TestRun["routes"] }
 
 /** Visits every known route, first without and then with a login, to know what a test can reach at all. */
 async function explore(machine: Machine, app: AppToRun): Promise<Explored> {
   const everything = requestsFor(app.routes);
   const before = reached(app, everything, await visit(machine, app, everything, {}));
-  let requests = everything, session: Session = {}, seen = before, loginProblem: string | null = null, opened: number[] = [];
+  let requests = everything, session: Session = {}, seen = before, loginProblem: string | null = null, opened: number[] = [], crashed: number[] = [];
   if (app.login) {
     const first = await signIn(machine, app, app.login);
     if ("problem" in first) loginProblem = first.problem;
     else {
       requests = everything.filter((request) => !LOGOUT.test(request.path));
       seen = reached(app, requests, await visit(machine, app, requests, first.session));
-      opened = before.behindLogin.filter((route) => seen.answered.includes(route) && !seen.behindLogin.includes(route));
+      const works = (route: number) => seen.answered.includes(route) && !seen.behindLogin.includes(route);
+      // Some routes fall over without a login instead of refusing. A second look without one shows that it was not chance.
+      const suspects = before.failing.filter(works);
+      if (suspects.length) {
+        const again = requests.filter((request) => request.route !== null && suspects.includes(request.route));
+        const { failing } = reached(app, again, await visit(machine, app, again, {}));
+        crashed = suspects.filter((route) => failing.includes(route));
+      }
+      opened = [...before.behindLogin.filter(works), ...crashed];
       session = await renew(machine, app, first.session);
     }
   }
   return {
-    requests, session, opened, loginProblem, seen, login: app.login ? { ok: loginProblem === null, opened: opened.length } : null,
+    requests, session, opened, crashed, loginProblem, seen, login: app.login ? { ok: loginProblem === null, opened: opened.length } : null,
     routes: { known: app.routes.length, answered: seen.answered.length, behindLogin: seen.behindLogin.length, failing: seen.failing.length },
   };
 }
@@ -322,10 +333,36 @@ async function renew(machine: Machine, app: AppToRun, session: Session): Promise
 
 const isAlive = async (machine: Machine) => (await machine.run("docker inspect -f '{{.State.Running}}' bankai-start", 20)).output.trim() === "true";
 
-/** Whether the routes the login had opened refuse again. */
-async function signedOut(machine: Machine, app: AppToRun, { requests, opened }: Explored, session: Session): Promise<boolean> {
+/** Whether the routes the login had opened answer again as they do without one. */
+async function signedOut(machine: Machine, app: AppToRun, { requests, opened, crashed }: Explored, session: Session): Promise<boolean> {
   const again = requests.filter((request) => request.method === "GET" && request.route !== null && opened.includes(request.route));
-  return again.length > 0 && (await visit(machine, app, again, session)).every(refused);
+  const statuses = again.length ? await visit(machine, app, again, session) : [];
+  return again.length > 0 && again.every((request, index) => refused(statuses[index]!) || (crashed.includes(request.route!) && (statuses[index] ?? 0) >= 500));
+}
+
+/** An address that no route has. */
+const NOWHERE = "/bankai/no-such-address/1";
+/** More different bodies than this are not looked at again. Their errors stay with their routes. */
+const MAX_REPLAYS = 300;
+
+/** The failures that are not the route's own: the same body gets a server error at an address without a route, where an
+ *  ordinary body does not. Then the cause is code that every request passes. */
+async function causedAnywhere(machine: Machine, app: AppToRun, failures: Failure[], session: Session): Promise<Set<Failure>> {
+  const kinds = [["application/json", "{}"], ["application/x-www-form-urlencoded", "a=1"]] as const;
+  const requests: TestRequest[] = [], index = new Map<string, number>();
+  const send = (method: string, type: string, body: string): number => {
+    const key = JSON.stringify([method, type, body]);
+    if (!index.has(key)) index.set(key, requests.push({ method, path: NOWHERE, headers: { "Content-Type": type }, body, route: null }) - 1);
+    return index.get(key)!;
+  };
+  const pairs = failures.flatMap((failure) => {
+    const kind = kinds.find(([type]) => failure.contentType?.startsWith(type));
+    if (!kind || !failure.body || requests.length >= MAX_REPLAYS) return [];
+    return [{ failure, ordinary: send(failure.method, kind[0], kind[1]), same: send(failure.method, kind[0], failure.body) }];
+  });
+  if (!pairs.length) return new Set();
+  const statuses = await visit(machine, app, requests, session);
+  return new Set(pairs.filter(({ ordinary, same }) => (statuses[ordinary] ?? 500) < 500 && (statuses[same] ?? 0) >= 500).map(({ failure }) => failure));
 }
 
 const STOPPED = "The app stopped during the test.";
@@ -401,16 +438,18 @@ async function sendUnexpected(machine: Machine, app: AppToRun, explored: Explore
   // The interrupt goes to the container itself, because it got lost on its way through `docker run`. It lets the tool write
   // its report. The timeout ends it if it does not.
   await machine.run(`(sleep ${limit - 30}; docker kill -s INT bankai-api) >/dev/null 2>&1 & waiting=$!
-timeout -s KILL ${limit} docker run --name bankai-api ${API_TESTER} --network bankai-app -v /job/app/api:/work ${SCHEMATHESIS_IMAGE} --config-file /work/schemathesis.toml run /work/openapi.json -u http://app:${app.port} -c not_a_server_error --phases coverage,fuzzing -n 30 --generation-deterministic --continue-on-failure --request-timeout 5 --max-redirects 0 --no-color --warnings off ${headers} --report gitlab,json --report-gitlab-path /work/problems.json --report-json-path /work/summary.json >/job/app/api.log 2>&1
+timeout -s KILL ${limit} docker run --name bankai-api ${API_TESTER} --ulimit fsize=${MAX_RECORD_BYTES} --network bankai-app -v /job/app/api:/work ${SCHEMATHESIS_IMAGE} --config-file /work/schemathesis.toml run /work/openapi.json -u http://app:${app.port} -c not_a_server_error --phases coverage,fuzzing -n 30 --generation-deterministic --continue-on-failure --request-timeout 5 --max-redirects 0 --no-color --warnings off ${headers} --report ndjson,json --report-ndjson-path /work/record.ndjson --report-json-path /work/summary.json >/job/app/api.log 2>&1
 kill $waiting 2>/dev/null; docker rm -f bankai-api >/dev/null 2>&1`, limit + 60);
-  if ((await machine.run("test -s /job/app/api/problems.json && test -s /job/app/api/summary.json", 20)).code !== 0) return result("failed", "Schemathesis ended without a report.");
+  if ((await machine.run("test -s /job/app/api/record.ndjson && test -s /job/app/api/summary.json", 20)).code !== 0) return result("failed", "Schemathesis ended without a report.");
+  if ((await machine.run(`docker run --rm ${HELPERS} --memory 1g --network none -v /job/app/api:/api:ro ${HELPER} node --max-old-space-size=800 /bankai/failures.js /api/record.ndjson >/job/app/failures.json`, 90)).code !== 0) return result("failed", "Schemathesis's report could not be read.");
   let report: ReturnType<typeof readSchemathesis>;
-  try { report = readSchemathesis(await machine.read("/job/app/api/summary.json", MAX_REPORT_BYTES), await machine.read("/job/app/api/problems.json", MAX_REPORT_BYTES), app.root, routes); } catch (error) {
+  try { report = readSchemathesis(await machine.read("/job/app/api/summary.json", MAX_REPORT_BYTES), await machine.read("/job/app/failures.json", MAX_REPORT_BYTES)); } catch (error) {
     return result("failed", error instanceof Error ? error.message : "Schemathesis's report could not be read.");
   }
   const alive = await isAlive(machine);
-  const reason = [!alive ? STOPPED : report.unfinished, alive && await signedOut(machine, app, explored, session) && LOGIN_ENDED].filter(Boolean).join(" ") || null;
-  return result(reason ? "partial" : "complete", reason, withoutSession(report.problems, session));
+  const { problems, cut } = problemsOf(report.failures, alive ? await causedAnywhere(machine, app, report.failures, session) : new Set(), app.root, routes);
+  const reason = [!alive ? STOPPED : report.unfinished ?? (cut ? "Schemathesis reported more problems than Bankai keeps." : null), alive && await signedOut(machine, app, explored, session) && LOGIN_ENDED].filter(Boolean).join(" ") || null;
+  return result(reason ? "partial" : "complete", reason, withoutSession(problems, session));
 }
 
 function json(output: string): unknown {

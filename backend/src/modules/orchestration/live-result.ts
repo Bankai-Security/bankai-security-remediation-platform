@@ -70,7 +70,7 @@ export async function linkResult(supabase: SupabaseClient, test: { id: string; p
         const [old, now] = [earlier?.[part], app[part]];
         if (!before || !old || !now || old.status === "failed" || now.status === "failed") continue;
         const observed = (tested: typeof now, allowed: { services?: string; login?: string } | undefined) => ({
-          scope: { "the tool's version": tested.version, "the allowed databases": allowed?.services ?? "unknown", "the login": allowed?.login ?? "unknown" },
+          scope: { "the tool's version": tested.version, "the allowed databases": allowed?.services ?? null, "the login": allowed?.login ?? null },
           complete: tested.status === "complete", fingerprints: tested.problems.map((problem) => problem.fingerprint),
         });
         since[part] = { ...compare(observed(old, earlier?.scope), observed(now, scope)), commitSha: before.commitSha };

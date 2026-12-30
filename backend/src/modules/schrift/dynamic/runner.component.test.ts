@@ -38,7 +38,8 @@ app.get("/", async (request, response) => {
 app.listen(process.env.PORT, "0.0.0.0");`,
   "reports/requirements.txt": "Flask==3.0.3\n",
   "reports/app.py": "import sqlite3\nfrom flask import Flask\napp = Flask(__name__)\n@app.get('/')\ndef home():\n    db = sqlite3.connect('local.db')\n    db.execute('create table if not exists t (a)')\n    db.commit()\n    return 'ok'\n",
-  // An account exists only after a sign-up. Behind the login is a weakness.
+  // An account exists only after a sign-up. Behind the login is a weakness. "/me" falls over without a login, and a body that is
+  // not JSON fails at every address.
   "members/server.js": `
 const http = require("http"), accounts = {}, sessions = new Set();
 http.createServer((request, response) => {
@@ -52,6 +53,8 @@ http.createServer((request, response) => {
       const id = String(Math.random()).slice(2); sessions.add(id); response.setHeader("Set-Cookie", "sid=" + id); return page(200, "Hello");
     }
     const id = /sid=(\\d+)/.exec(request.headers.cookie || "")?.[1];
+    if (/json/.test(request.headers["content-type"]) && body && !/^\\s*[{[]/.test(body)) return page(500, "Unreadable");
+    if (url.pathname === "/me") return sessions.has(id) ? page(200, "You") : page(500, "No session");
     if (url.pathname === "/logout") { sessions.clear(); return page(200, "Bye"); }
     if (url.pathname === "/mine") return sessions.has(id) ? page(200, "For you: " + (url.searchParams.get("q") || "")) : page(401, "Log in");
     if (url.pathname === "/orders" && request.method === "POST") {
@@ -181,16 +184,19 @@ describe("the runner with real Docker", () => {
   it("finds a weakness behind a login, and nothing there without one", async () => {
     await clean();
     const route = (method: string, path: string, line: number, inputs: AppToRun["routes"][number]["inputs"] = []) => ({ method, path, file: "members/server.js", line, inputs });
-    const members = app({ root: "members", start: "node server.js", routes: [route("GET", "/mine", 1, [{ name: "q", in: "query" }]), route("GET", "/logout", 2), route("POST", "/orders", 3, [{ name: "name", in: "body" }])] });
+    const members = app({ root: "members", start: "node server.js", routes: [route("GET", "/mine", 1, [{ name: "q", in: "query" }]), route("GET", "/logout", 2), route("POST", "/orders", 3, [{ name: "name", in: "body" }]), route("GET", "/me", 4)] });
     const login = { path: "/login", format: "form" as const, fields: [{ name: "user", value: "tester" }, { name: "password", value: "made-up" }], passwordField: "password", signup: { path: "/signup", fields: [] } };
     const { apps } = await run([members, { ...members, login }], {}, true);
     const all = JSON.stringify(apps, null, 1).slice(0, 12_000);
     const found = apps.map(({ test }) => test!.problems.some((problem) => problem.rule === "40012" && problem.path === "/mine"));
     expect(found, all).toEqual([false, true]);
-    expect(apps[0]!.test, all).toMatchObject({ login: null, routes: { behindLogin: 2 } });
+    expect(apps[0]!.test, all).toMatchObject({ login: null, routes: { behindLogin: 2, failing: 1 } });
     expect(apps[0]!.api, all).toMatchObject({ status: "failed", reason: expect.stringContaining("No known route worked") });
-    expect(apps[1]!.test, all).toMatchObject({ status: "complete", login: { ok: true, opened: 2 }, routes: { behindLogin: 0 } });
-    expect(apps[1]!.api, all).toMatchObject({ status: "complete", reason: null, routes: { known: 3, tested: 2 }, problems: [{ method: "POST", path: "/orders", file: "members/server.js", line: 3 }] });
+    expect(apps[1]!.test, all).toMatchObject({ status: "complete", login: { ok: true, opened: 3 }, routes: { behindLogin: 0, failing: 0 } });
+    expect(apps[1]!.api, all).toMatchObject({ status: "complete", reason: null, routes: { known: 4, tested: 3 } });
+    const blamed = apps[1]!.api!.problems.map(({ path, file, line }) => [path, file, line]);
+    expect(blamed, all).toHaveLength(2);
+    expect(blamed, all).toEqual(expect.arrayContaining([["/orders", "members/server.js", 3], ["any address", null, null]]));
   });
 
   it("does not call unexpected values a complete test when the app fell over or time ran out", async () => {

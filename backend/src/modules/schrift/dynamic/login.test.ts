@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
-import { LOGIN, VISIT } from "./guest-scripts.js";
+import { FAILURES, LOGIN, VISIT } from "./guest-scripts.js";
 import type { LoginSetup } from "./types.js";
 
 type Handler = (request: IncomingMessage, response: ServerResponse, body: string) => void;
@@ -75,4 +75,23 @@ it("reads a redirect to the login page as a refusal, and no other redirect", asy
     response.writeHead(request.url === "/c" ? 200 : 302, { Location: request.url === "/a" ? "/users/sign_in?next=/a" : "/blogging" }).end();
   }, "20");
   expect(statuses).toEqual([401, 302, 200]);
+});
+
+describe("reading Schemathesis's record", () => {
+  it("keeps each server error once, and says when a line is broken", async () => {
+    const base64 = (text: string) => ({ $base64: Buffer.from(text).toString("base64") });
+    const answered = (body: string, status: number) => ({ request: { method: "POST", uri: "http://app/a", headers: { "Content-Type": ["application/json"] }, body: base64(body) }, response: { status_code: status, content: base64("Crash") } });
+    const scenario = { ScenarioFinished: { recorder: { label: "POST /a/{p1}", interactions: { a: answered("1", 500), b: answered("2", 200), c: answered("3", 503), d: answered("1", 500), e: { ...answered("4", 500), response: null } } } } };
+    const folder = await mkdtemp(join(tmpdir(), "bankai-script-"));
+    const read = async (...lines: string[]) => {
+      await writeFile(join(folder, "script.js"), FAILURES);
+      await writeFile(join(folder, "record"), lines.join("\n"));
+      return JSON.parse((await promisify(execFile)(process.execPath, [join(folder, "script.js"), join(folder, "record")])).stdout);
+    };
+    try {
+      const failure = (body: string, status: number) => ({ method: "POST", path: "/a/{p1}", url: "http://app/a", contentType: "application/json", body, status, answer: "Crash" });
+      expect(await read('{"Initialize":{}}', JSON.stringify(scenario), "")).toEqual({ cut: false, failures: [failure("1", 500), failure("3", 503)] });
+      expect(await read(JSON.stringify(scenario), '{"ScenarioFin')).toMatchObject({ cut: true, failures: [{}, {}] });
+    } finally { await rm(folder, { recursive: true, force: true }); }
+  });
 });

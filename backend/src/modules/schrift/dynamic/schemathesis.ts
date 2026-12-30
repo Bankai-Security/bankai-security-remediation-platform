@@ -34,39 +34,51 @@ export function openApi(routes: Route[]): string {
 }
 
 const summarySchema = z.object({ stop_reason: z.string(), operations: z.object({ selected: z.number(), tested: z.number() }), errors: z.array(z.unknown()) });
-const reportSchema = z.object({
-  vulnerabilities: z.array(z.object({
-    location: z.object({ method: z.string(), path: z.string() }),
-    evidence: z.object({ request: z.object({ url: z.string(), body: z.string().nullish() }), response: z.object({ status_code: z.number(), body: z.string().nullish() }).nullish() }),
-  })),
+const failuresSchema = z.object({
+  cut: z.boolean(),
+  failures: z.array(z.object({ method: z.string(), path: z.string(), url: z.string(), contentType: z.string().nullable(), body: z.string(), status: z.number(), answer: z.string() })),
 });
+/** One request that got a server error. `path` is written as in the description of the routes. */
+export type Failure = z.infer<typeof failuresSchema>["failures"][number];
 // eslint-disable-next-line no-control-regex
 const plain = (value: string, length: number) => value.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").slice(0, length);
 
 /** `unfinished` says why not everything was tried. The tool's own "complete" is also true after the app crashed, so it is not used. */
-export function readSchemathesis(summary: string, report: string, root: string, routes: Route[]): { problems: Problem[]; unfinished: string | null } {
-  let ended: z.infer<typeof summarySchema>, found: z.infer<typeof reportSchema>;
-  try { ended = summarySchema.parse(JSON.parse(summary)); found = reportSchema.parse(JSON.parse(report)); } catch { throw new Error("Schemathesis's report could not be read."); }
+export function readSchemathesis(summary: string, record: string): { failures: Failure[]; unfinished: string | null } {
+  let ended: z.infer<typeof summarySchema>, found: z.infer<typeof failuresSchema>;
+  try { ended = summarySchema.parse(JSON.parse(summary)); found = failuresSchema.parse(JSON.parse(record)); } catch { throw new Error("Schemathesis's report could not be read."); }
+  const unfinished = ended.stop_reason === "server_unavailable" ? "The app stopped answering while Schemathesis sent it unexpected values."
+    : ended.stop_reason !== "completed" || ended.operations.tested < ended.operations.selected ? "Schemathesis ran out of time before it had tried everything."
+    : ended.errors.length ? "Some requests of Schemathesis got no answer."
+    : found.cut ? "A part of what Schemathesis recorded could not be read." : null;
+  return { failures: found.failures, unfinished };
+}
+
+/** Stands in for the address of a problem that is not about one route. */
+export const ANY_ADDRESS = "any address";
+
+/** One problem for each route, and one for all failures in `anywhere`, which would happen at any address. */
+export function problemsOf(failures: Failure[], anywhere: ReadonlySet<Failure>, root: string, routes: Route[]): { problems: Problem[]; cut: boolean } {
   const problems = new Map<string, Problem>();
-  for (const { location, evidence } of found.vulnerabilities) {
-    const route = routes.find((item) => openPath(item.path).path === location.path && (item.method === location.method || /^(ALL|ANY|USE)$/.test(item.method))) ?? null;
-    const path = route?.path ?? location.path;
-    const fingerprint = `schemathesis:${createHash("sha256").update(JSON.stringify([root, RULE, location.method, path])).digest("hex")}`;
+  for (const failure of failures) {
+    const shared = anywhere.has(failure);
+    const route = shared ? null : routes.find((item) => openPath(item.path).path === failure.path && (item.method === failure.method || /^(ALL|ANY|USE)$/.test(item.method))) ?? null;
+    const path = shared ? ANY_ADDRESS : route?.path ?? failure.path;
+    const fingerprint = `schemathesis:${createHash("sha256").update(JSON.stringify(shared ? [root, RULE, path] : [root, RULE, failure.method, path])).digest("hex")}`;
     const earlier = problems.get(fingerprint);
     if (earlier) { earlier.places++; continue; }
     problems.set(fingerprint, {
-      fingerprint, rule: RULE, title: "Server error on an unexpected value", severity: "Low", confidence: "High", cwe: "CWE-755", method: plain(location.method, 20), path: plain(path, 300), input: null,
-      attack: plain(`${location.method} ${evidence.request.url.replace(/^https?:\/\/[^/]*/, "")}${evidence.request.body ? `\n${evidence.request.body}` : ""}`, 500),
-      evidence: evidence.response ? plain(`${evidence.response.status_code} ${evidence.response.body ?? ""}`, 500).trim() : null,
-      description: "The route answered with a server error, although it works with an ordinary value. The code does not handle a value of this form. Such errors can reveal details about the app, and can hide a more serious problem.",
-      solution: "Check the type and form of every input, and answer with status 400 when it is wrong.",
+      fingerprint, rule: RULE, severity: "Low", confidence: "High", cwe: "CWE-755", method: plain(failure.method, 20), path: plain(path, 300), input: null,
+      title: shared ? "Server error on an unexpected body, at any address" : "Server error on an unexpected value",
+      attack: plain(`${failure.method} ${failure.url.replace(/^https?:\/\/[^/]*/, "")}${failure.body ? `\n${failure.body}` : ""}`, 500),
+      evidence: plain(`${failure.status} ${failure.answer}`, 500).trim(),
+      description: shared
+        ? "The app answers a body of this form with a server error, even at an address that no route has. So the cause is not one route, but code that every request passes, such as what reads the body. Such errors can reveal details about the app."
+        : "The route answered with a server error, although it works with an ordinary value. The code does not handle a value of this form. Such errors can reveal details about the app, and can hide a more serious problem.",
+      solution: shared ? "Answer a body that cannot be read with status 400, for example in the app's error handler." : "Check the type and form of every input, and answer with status 400 when it is wrong.",
       file: route?.file ?? null, line: route?.line ?? null, places: 1,
     });
   }
   const all = [...problems.values()].sort((a, b) => (a.fingerprint < b.fingerprint ? -1 : 1));
-  const unfinished = ended.stop_reason === "server_unavailable" ? "The app stopped answering while Schemathesis sent it unexpected values."
-    : ended.stop_reason !== "completed" || ended.operations.tested < ended.operations.selected ? "Schemathesis ran out of time before it had tried everything."
-    : ended.errors.length ? "Some requests of Schemathesis got no answer."
-    : all.length > MAX_PROBLEMS ? "Schemathesis reported more problems than Bankai keeps." : null;
-  return { problems: all.slice(0, MAX_PROBLEMS), unfinished };
+  return { problems: all.slice(0, MAX_PROBLEMS), cut: all.length > MAX_PROBLEMS };
 }
