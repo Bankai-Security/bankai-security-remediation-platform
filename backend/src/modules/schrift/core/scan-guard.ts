@@ -11,11 +11,13 @@ const PROXY_USER = 10002;
 
 const [limit, ...job] = process.argv.slice(2);
 if (!limit || job.length !== 4) throw new Error("Usage: scan-guard.js SECONDS OWNER/REPO COMMIT ARCHIVE RESULT");
-if (process.getuid?.() !== 0) throw new Error("The scan's network could not be limited: the sandbox does not start commands as root.");
+const stop = (reason: string): never => { console.error(`The scan's network could not be limited: ${reason}`); process.exit(1); };
+if (process.getuid?.() !== 0) stop("the sandbox does not start commands as root.");
 try {
-  execFileSync("nft", ["-f", "-"], { input: scanFirewall(SCAN_USER), stdio: ["pipe", "ignore", "pipe"] });
-  if (!execFileSync("nft", ["list", "table", "inet", "bankai"], { encoding: "utf8" }).includes(`skuid ${SCAN_USER} drop`)) throw new Error("the rule is missing");
-} catch (error) { throw new Error(`The scan's network could not be limited: ${error instanceof Error ? error.message : "unknown"}`, { cause: error }); }
+  // As an argument: some versions of nft refuse to read rules from a pipe.
+  execFileSync("nft", [scanFirewall(SCAN_USER)], { stdio: ["ignore", "ignore", "pipe"] });
+  if (!execFileSync("nft", ["list", "table", "inet", "bankai"], { encoding: "utf8" }).includes(`skuid ${SCAN_USER} drop`)) stop("the rule is missing.");
+} catch (error) { stop(error instanceof Error ? error.message : "unknown"); }
 
 const { server, refused } = scanProxy();
 server.listen(SCAN_PROXY_PORT, "127.0.0.1");
