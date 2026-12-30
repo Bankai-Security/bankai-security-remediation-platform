@@ -68,7 +68,7 @@ describe("the repository profile", () => {
     row().approved_at = "2026-12-30T00:00:00Z";
     const { current } = await get();
     expect(current.profile.apps[0]).toMatchObject({ version: null, versionProblem: null, routes: [{ path: "/a", mounted: false, inputs: [] }] });
-    expect(current.approval.apps[0]).toEqual({ root: ".", ecosystem: "node", version: null, install: null, build: null, start: "npm start", test: null, port: 3000, services: [], settings: [] });
+    expect(current.approval.apps[0]).toEqual({ root: ".", ecosystem: "node", version: null, install: null, build: null, start: "npm start", test: null, port: 3000, services: [], settings: [], login: null });
     // The same commit, read again by a newer profiler: what was approved is only a suggestion.
     table("repository_profiles").unshift({ ...row(), id: "33333333-3333-4333-8333-333333333333", profiler_version: 2, approval: null, approved_by: null, approved_at: null });
     expect(await get()).toMatchObject({ current: { approval: null }, suggested: [{ start: "npm start" }] });
@@ -100,6 +100,16 @@ describe("the repository profile", () => {
     ["a value of two lines", [{ ...approved, settings: [{ name: "DB_HOST", value: "a\nb" }] }]], ["what looks like a real key", [{ ...approved, settings: [{ name: "DB_HOST", value: `sk_${"live"}_0123456789abcdef` }] }]],
   ])("does not approve %s", async (_name, apps) => {
     expect((await approve(apps))[0]).toBe(422);
+    expect(row().approval).toBeNull();
+  });
+
+  const login = { path: "/login", format: "json", fields: [{ name: "email", value: "a@example.com" }, { name: "password", value: "made-up" }], passwordField: "password", signup: { path: "/signup", fields: [] } };
+  it("keeps a made-up test account, and refuses a wrong or real one", async () => {
+    expect((await approve([{ ...approved, login }]))[1].approval.apps[0].login).toEqual(login);
+    await approve([]);
+    for (const wrong of [{ path: "http://other.example/login" }, { path: "/a b" }, { passwordField: "pin" }, { fields: [] }, { fields: [{ name: "password", value: `sk_${"live"}_0123456789abcdef` }] }, { signup: { path: "signup", fields: [] } }]) {
+      expect((await approve([{ ...approved, login: { ...login, ...wrong } }]))[0], JSON.stringify(wrong)).toBe(422);
+    }
     expect(row().approval).toBeNull();
   });
 

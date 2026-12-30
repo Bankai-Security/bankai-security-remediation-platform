@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { ApiError, approveRepositoryProfile, getRepositoryProfile, type ApprovedApp, type ProfiledApp, type ProjectRole, type RepositoryProfileResponse } from '../lib/api';
+import { ApiError, approveRepositoryProfile, getRepositoryProfile, type ApprovedApp, type ApprovedLogin, type ProfiledApp, type ProjectRole, type RepositoryProfileResponse } from '../lib/api';
 import { canManageProject } from '../lib/roles';
 import './RepositoryProfile.css';
 
@@ -12,7 +12,41 @@ const MISSING = {
 };
 const keyOf = (app: { root: string; ecosystem: string }) => `${app.ecosystem}:${app.root}`;
 
-interface Draft { include: boolean; install: string; build: string; start: string; test: string; port: string; version: string; services: string[]; settings: Record<string, string> }
+interface Draft { include: boolean; install: string; build: string; start: string; test: string; port: string; version: string; services: string[]; settings: Record<string, string>; login: LoginDraft }
+
+interface LoginDraft { on: boolean; path: string; format: ApprovedLogin['format']; userField: string; user: string; passwordField: string; password: string; signUp: boolean; signUpPath: string; signUpFields: string }
+
+/** Starts from an approved login, else from the login and sign-up routes found in the code. It is never switched on by a guess. */
+function loginDraftOf(app: ProfiledApp, approved: ApprovedLogin | null | undefined): LoginDraft {
+  if (approved) {
+    const password = approved.fields.find((field) => field.name === approved.passwordField);
+    const user = approved.fields.find((field) => field !== password);
+    return {
+      on: true, path: approved.path, format: approved.format, userField: user?.name ?? '', user: user?.value ?? '', passwordField: approved.passwordField, password: password?.value ?? '',
+      signUp: approved.signup !== null, signUpPath: approved.signup?.path ?? '', signUpFields: approved.signup?.fields.map((field) => `${field.name}=${field.value}`).join('\n') ?? '',
+    };
+  }
+  const post = app.routes.filter((route) => route.method === 'POST' && route.mounted);
+  const login = post.find((route) => /(log|sign)[-_]?in\b|\/token\b/i.test(route.path));
+  const names = login?.inputs.map((input) => input.name) ?? [];
+  const passwordField = names.find((name) => /pass|pwd/i.test(name)) ?? 'password';
+  return {
+    on: false, path: login?.path ?? '', format: 'json', userField: names.find((name) => name !== passwordField && /user|mail|login|name/i.test(name)) ?? 'email', user: 'bankai-test@example.com', passwordField, password: '',
+    signUp: false, signUpPath: post.find((route) => /(sign[-_]?up|register)\b/i.test(route.path))?.path ?? '', signUpFields: '',
+  };
+}
+
+function approvedLogin(draft: LoginDraft): ApprovedLogin | null {
+  if (!draft.on) return null;
+  return {
+    path: draft.path.trim(), format: draft.format, passwordField: draft.passwordField.trim(),
+    fields: [{ name: draft.userField.trim(), value: draft.user }, { name: draft.passwordField.trim(), value: draft.password }],
+    signup: draft.signUp ? {
+      path: draft.signUpPath.trim(),
+      fields: draft.signUpFields.split('\n').filter((line) => line.trim()).map((line) => { const [name, ...value] = line.split('='); return { name: name!.trim(), value: value.join('=').trim() }; }),
+    } : null,
+  };
+}
 
 /** Starts from an approval when there is one, else from the guess. Services are never switched on by a guess. */
 function draftOf(app: ProfiledApp, approved: ApprovedApp | undefined, include: boolean): Draft {
@@ -21,11 +55,12 @@ function draftOf(app: ProfiledApp, approved: ApprovedApp | undefined, include: b
       include, install: approved.install ?? '', build: approved.build ?? '', start: approved.start, test: approved.test ?? '', port: String(approved.port),
       version: approved.version ?? app.version?.value ?? '', services: approved.services.filter((name) => app.services.some((service) => service.name === name)),
       settings: Object.fromEntries(approved.settings.filter((setting) => app.settings.some((item) => item.name === setting.name)).map((setting) => [setting.name, setting.value])),
+      login: loginDraftOf(app, approved.login),
     };
   }
   return {
     include, install: app.install?.value ?? '', build: app.build?.value ?? '', start: app.start?.value ?? '', test: app.test?.value ?? '', port: String(app.port?.value ?? ''),
-    version: app.version?.value ?? '', services: [], settings: {},
+    version: app.version?.value ?? '', services: [], settings: {}, login: loginDraftOf(app, null),
   };
 }
 
@@ -83,6 +118,7 @@ export default function RepositoryProfile({ projectId, role }: { projectId: stri
         root: app.root, ecosystem: app.ecosystem as ApprovedApp['ecosystem'], install: draft.install.trim() || null, build: draft.build.trim() || null, start: draft.start.trim(),
         test: draft.test.trim() || null, port: Number(draft.port), version: draft.version, services: draft.services,
         settings: Object.entries(draft.settings).flatMap(([name, value]) => (value.trim() ? [{ name, value: value.trim() }] : [])),
+        login: approvedLogin(draft.login),
       };
     }));
   };
@@ -187,6 +223,9 @@ function AppFacts({ app, approved, partly }: { app: ProfiledApp; approved: Appro
           <dd className="repo-profile-from">{approved ? `Allowed: ${approved.services.join(', ') || 'none'}` : app.services.map((service) => service.from).join(', ')}</dd>
         </div>
       </dl>
+      {approved?.login && (
+        <p className="ws-card-hint">Logs in at <code>{approved.login.path}</code> with a test account{approved.login.signup && <>, created at <code>{approved.login.signup.path}</code></>}.</p>
+      )}
       {app.versionProblem && <p className="repo-profile-missing repo-profile-problem">{app.versionProblem} It will probably not start until that is fixed in the repository.</p>}
       {!approved && app.missing.length > 0 && <ul className="repo-profile-missing">{app.missing.map((item) => <li key={item}>{MISSING[item]}</li>)}</ul>}
       {app.settings.length > 0 && (
@@ -241,6 +280,7 @@ function AppForm({ app, versions, draft, onChange }: { app: ProfiledApp; version
               Allow an empty test {service.name} beside it
             </label>
           ))}
+          <LoginForm app={app} id={id} draft={draft.login} onChange={(part) => onChange({ login: { ...draft.login, ...part } })} />
           {app.settings.length > 0 && (
             <details className="repo-profile-more" open={app.settings.some((item) => !item.optional)}>
               <summary>Test values for {app.settings.length} {app.settings.length === 1 ? 'setting' : 'settings'}</summary>
@@ -258,5 +298,54 @@ function AppForm({ app, versions, draft, onChange }: { app: ProfiledApp; version
         </>
       )}
     </fieldset>
+  );
+}
+
+function LoginForm({ app, id, draft, onChange }: { app: ProfiledApp; id: string; draft: LoginDraft; onChange: (part: Partial<LoginDraft>) => void }) {
+  const input = (key: 'path' | 'userField' | 'user' | 'passwordField' | 'password' | 'signUpPath', label: string, address = false) => (
+    <div className="settings-jira-field">
+      <label htmlFor={`${id}-login-${key}`} className="settings-field-label">{label}</label>
+      <input id={`${id}-login-${key}`} className="settings-jira-input" value={draft[key]} required maxLength={300} spellCheck={false} autoComplete="off" onChange={(event) => onChange({ [key]: event.target.value })}
+        {...(address ? { list: `${id}-login-routes`, pattern: '/[^ ]*', title: 'Starts with / and has no spaces' } : {})} />
+    </div>
+  );
+  return (
+    <>
+      <label className="repo-profile-check">
+        <input type="checkbox" checked={draft.on} onChange={(event) => onChange({ on: event.target.checked })} /> Log in with a test account during a live test
+      </label>
+      {draft.on && (
+        <>
+          <p className="ws-card-hint">Use a made-up account, never a real one. It is only used inside the sandbox.</p>
+          <datalist id={`${id}-login-routes`}>{app.routes.filter((route) => route.method === 'POST').map((route) => <option key={`${route.file}:${route.line}`} value={route.path} />)}</datalist>
+          <div className="repo-profile-inputs">
+            {input('path', 'Login address', true)}
+            <div className="settings-jira-field">
+              <label htmlFor={`${id}-login-format`} className="settings-field-label">Sent as</label>
+              <select id={`${id}-login-format`} className="settings-jira-input" value={draft.format} onChange={(event) => onChange({ format: event.target.value as LoginDraft['format'] })}>
+                <option value="json">JSON</option>
+                <option value="form">HTML form</option>
+              </select>
+            </div>
+            {input('userField', 'Name of the user field')}
+            {input('user', 'Test user')}
+            {input('passwordField', 'Name of the password field')}
+            {input('password', 'Test password')}
+          </div>
+          <label className="repo-profile-check">
+            <input type="checkbox" checked={draft.signUp} onChange={(event) => onChange({ signUp: event.target.checked })} /> Create the account first, because the app starts empty
+          </label>
+          {draft.signUp && (
+            <div className="repo-profile-inputs">
+              {input('signUpPath', 'Sign-up address', true)}
+              <div className="settings-jira-field">
+                <label htmlFor={`${id}-login-extra`} className="settings-field-label">Other sign-up fields (optional, one name=value per line)</label>
+                <textarea id={`${id}-login-extra`} className="settings-jira-input" rows={3} value={draft.signUpFields} maxLength={2000} spellCheck={false} onChange={(event) => onChange({ signUpFields: event.target.value })} />
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </>
   );
 }

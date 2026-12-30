@@ -43,14 +43,72 @@ setTimeout(finish, Number(seconds) * 1000);
 let next = 0;
 const worker = async () => {
   while (next < requests.length) {
+    // Many pages answer with a redirect to the login instead of 401.
+    const toLogin = (response) => response.statusCode >= 300 && response.statusCode < 400 && /(log|sign)[-_]?in\\b/i.test(String(response.headers.location));
     const index = next++, { method, path, headers, body } = requests[index];
     statuses[index] = await new Promise((done) => {
-      const request = http.request({ host, port: Number(port), method, path, headers: { ...headers, ...(body ? { "Content-Length": Buffer.byteLength(body) } : {}) }, timeout: 5000 }, (response) => { response.resume(); done(response.statusCode); });
+      const request = http.request({ host, port: Number(port), method, path, headers: { ...headers, ...(body ? { "Content-Length": Buffer.byteLength(body) } : {}) }, timeout: 5000 }, (response) => { response.resume(); done(toLogin(response) ? 401 : response.statusCode); });
       request.on("error", () => done(null)); request.on("timeout", () => request.destroy()); request.end(body);
     });
   }
 };
 Promise.all([worker(), worker(), worker()]).then(finish);
+`;
+
+/** Signs up when asked to, signs in, and prints the headers that carry the session. A token in the answer is proof enough; a
+ *  cookie is only when a wrong password gives another answer. Usage: login.js FILE HOST PORT */
+export const LOGIN = `
+const http = require("http"), setup = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
+const [host, port] = process.argv.slice(3);
+const finish = (result) => { console.log(JSON.stringify(result)); process.exit(0); };
+setTimeout(() => finish({ ok: false, why: "timeout" }), 40000);
+const cookies = (jar) => [...jar].map(([name, value]) => name + "=" + value).join("; ");
+const send = (jar, method, path, type, body) => new Promise((done) => {
+  const headers = { ...(jar.size ? { Cookie: cookies(jar) } : {}), ...(body ? { "Content-Type": type, "Content-Length": Buffer.byteLength(body) } : {}) };
+  const request = http.request({ host, port: Number(port), method, path, headers, timeout: 10000 }, (response) => {
+    let text = ""; response.setEncoding("utf8");
+    response.on("data", (part) => { if (text.length < 1e6) text += part; });
+    response.on("end", () => {
+      let set = 0;
+      for (const line of response.headers["set-cookie"] || []) {
+        const match = /^([^=;\\s]+)=([^;]*)/.exec(line);
+        if (match && match[2]) { jar.set(match[1], match[2]); set++; } else if (match) jar.delete(match[1]);
+      }
+      done({ status: response.statusCode, location: String(response.headers.location || ""), text, set });
+    });
+  });
+  request.on("error", () => done({ status: 0, location: "", text: "", set: 0 })); request.on("timeout", () => request.destroy()); request.end(body || undefined);
+});
+const post = async (jar, path, fields) => {
+  if (setup.format === "json") return send(jar, "POST", path, "application/json", JSON.stringify(Object.fromEntries(fields)));
+  // A form may carry hidden fields, such as a CSRF token.
+  const page = await send(jar, "GET", path), all = new URLSearchParams();
+  for (const [tag] of page.text.matchAll(/<input[^<>]{1,2000}>/gi)) {
+    const has = Object.fromEntries([...tag.matchAll(/([a-z-]+)\\s*=\\s*(?:"([^"]*)"|'([^']*)')/gi)].map((match) => [match[1].toLowerCase(), match[2] ?? match[3]]));
+    if (/^hidden$/i.test(has.type || "") && has.name) all.set(has.name, (has.value || "").replace(/&amp;/g, "&"));
+  }
+  for (const [name, value] of fields) all.set(name, value);
+  return send(jar, "POST", path, "application/x-www-form-urlencoded", all.toString());
+};
+const token = (value, depth) => {
+  if (!value || typeof value !== "object" || depth > 4) return null;
+  for (const [name, item] of Object.entries(value)) if (/^(access[-_]?token|token|jwt|id[-_]?token|auth[-_]?token|bearer)$/i.test(name) && typeof item === "string" && /^[\\x21-\\x7e]{8,6000}$/.test(item)) return item;
+  for (const item of Object.values(value)) { const found = token(item, depth + 1); if (found) return found; }
+  return null;
+};
+const tokenOf = (answer) => { try { return token(JSON.parse(answer.text), 0); } catch { return null; } };
+(async () => {
+  const fields = setup.fields.map(({ name, value }) => [name, value]);
+  const signup = setup.signup ? (await post(new Map(), setup.signup.path, [...fields, ...setup.signup.fields.map(({ name, value }) => [name, value])])).status : null;
+  const wrong = await post(new Map(), setup.path, fields.map(([name, value]) => [name, name === setup.passwordField ? value + "-wrong" : value]));
+  const jar = new Map(), answer = await post(jar, setup.path, fields), bearer = tokenOf(answer);
+  const worked = answer.status >= 200 && answer.status < 400, differs = answer.status !== wrong.status || answer.location !== wrong.location;
+  const base = { signup, login: answer.status };
+  if (!worked) return finish({ ...base, ok: false, why: "refused" });
+  if (!bearer && !jar.size) return finish({ ...base, ok: false, why: "no session" });
+  if (!bearer && !differs) return finish({ ...base, ok: false, why: "unproven" });
+  finish({ ...base, ok: true, headers: { ...(bearer ? { Authorization: "Bearer " + bearer } : {}), ...(jar.size ? { Cookie: cookies(jar) } : {}) } });
+})();
 `;
 
 /** Waits until a port answers. Usage: probe.js http|tcp HOST PORT SECONDS */

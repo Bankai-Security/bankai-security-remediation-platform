@@ -19,6 +19,9 @@ export function concretePath(path: string): string {
   return encodeURI(filled.startsWith("/") ? filled : `/${filled}`).replaceAll("?", "%3F").replaceAll("#", "%23");
 }
 
+/** A visit there would end the session. */
+export const LOGOUT = /(log|sign)[-_]?(out|off)\b/i;
+
 export function requestsFor(routes: Route[]): TestRequest[] {
   const all: TestRequest[] = [{ method: "GET", path: "/", headers: {}, body: "", route: null }];
   routes.forEach((route, index) => {

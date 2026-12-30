@@ -502,6 +502,16 @@ export interface ApprovedApp {
   services: string[];
   /** Made-up values for a test run. */
   settings: { name: string; value: string }[];
+  /** A made-up account. Null when the app is tested without a login. */
+  login: ApprovedLogin | null;
+}
+
+export interface ApprovedLogin {
+  path: string;
+  format: "json" | "form";
+  fields: { name: string; value: string }[];
+  passwordField: string;
+  signup: { path: string; fields: { name: string; value: string }[] } | null;
 }
 
 export interface ProfileApproval { apps: ApprovedApp[]; approvedAt: string }
@@ -567,6 +577,8 @@ export interface LiveAppRun {
     reason: string | null;
     /** `failing` is missing in results from before it was counted. */
     routes: { known: number; answered: number; behindLogin: number; failing?: number };
+    /** Null or missing when no login was set up. */
+    login?: { ok: boolean; opened: number } | null;
     problems: LiveProblem[];
   } | null;
 }

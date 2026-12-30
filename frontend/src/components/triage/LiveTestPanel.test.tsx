@@ -82,6 +82,15 @@ it('does not call an app safe when nothing was found, and says what was not reac
   expect(screen.getByText(/4 of 5 known routes answered. 1 asked for a login/)).toBeTruthy();
 });
 
+it('says what a login opened, and offers one when it is missing', async () => {
+  await show({ lastResult: done(tested()) });
+  expect(screen.getByText(/You can add a test account/)).toBeTruthy();
+  cleanup();
+  await show({ lastResult: done(tested({ routes: { known: 5, answered: 4, behindLogin: 1 }, login: { ok: true, opened: 3 } })) });
+  expect(screen.getByText(/Bankai logged in, which opened 3 routes. 1 refused the test account/)).toBeTruthy();
+  expect(screen.queryByText(/You can add a test account/)).toBeNull();
+});
+
 it('says when routes returned only server errors', async () => {
   await show({ lastResult: done(tested({ routes: { known: 5, answered: 3, behindLogin: 0, failing: 2 } })) });
   expect(screen.getByText(/3 of 5 known routes answered. 2 returned only server errors, so they were probably not really tested/)).toBeTruthy();
