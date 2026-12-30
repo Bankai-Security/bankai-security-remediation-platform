@@ -14,6 +14,17 @@ const samePath = (path: string) => path.replaceAll("\\", "/").toLowerCase();
 const runsOf = (runs: ScannerRun[], scanner: string) => runs.filter((run) => scannerName({ findingType: run.scanner }) === scanner);
 const includes = (paths: string[] | undefined, path: string) => paths?.some((item) => samePath(item) === samePath(path)) ?? false;
 
+/** Files for which Trivy also reads other servers. What it says about any other file does not depend on them. */
+const TRIVY_FETCHES = /(?:^|[\\/])(?:pom\.xml|[^\\/]+\.(?:jar|war|ear|par|tf|tf\.json))$/i;
+
+/** Why a host that the scan may not reach could hide this finding, or null. */
+export function couldNotReach(scan: Pick<RepositoryScan, "scanners">, finding: AbsentFinding): string | null {
+  const scanner = scannerName(finding);
+  const hosts = [...new Set(runsOf(scan.scanners, scanner).flatMap((run) => run.unreached ?? []))];
+  if (!hosts.length || (scanner === "trivy" && finding.filePath && !TRIVY_FETCHES.test(finding.filePath))) return null;
+  return `${scanner} could not reach ${hosts.slice(0, 5).join(", ")}.`;
+}
+
 /** Why this scan cannot show that the finding is gone, or null when its scanner looked. A file that no longer exists needs no reading. */
 export function whyNotChecked(scan: RepositoryScan, finding: AbsentFinding): string | null {
   const scanner = scannerName(finding);
@@ -22,6 +33,8 @@ export function whyNotChecked(scan: RepositoryScan, finding: AbsentFinding): str
   if (!runs.length || runs.some((run) => run.status === "failed")) return `${scanner} did not finish.`;
   if (!absenceIsEvidence(scan.partialPythonAudits, finding)) return "pip-audit could not check this package.";
   if (!npmLockfileWasRead(scan.unreadNpmLockfiles, finding)) return "npm could not read the lockfile.";
+  const unreached = couldNotReach(scan, finding);
+  if (unreached && !(finding.filePath && scan.files && !includes(scan.files, finding.filePath))) return unreached;
   const read = scan.filesRead?.[scanner];
   if (finding.filePath && includes(read, finding.filePath)) return null;
   if (finding.filePath && scan.files && !includes(scan.files, finding.filePath)) return null;

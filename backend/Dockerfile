@@ -22,7 +22,7 @@ RUN addgroup -S -g 10001 bankai \
 # Scanner releases are pinned. These tools analyze repository files only; Bankai
 # never runs a customer's build or package installation as part of a scan.
 ARG TARGETARCH
-RUN apk add --no-cache ca-certificates curl tar python3 libffi libstdc++ \
+RUN apk add --no-cache ca-certificates curl tar python3 libffi libstdc++ nftables \
     && case "$TARGETARCH" in arm64) BINARCH=ARM64; GOARCH=arm64; GITLEAKS_ARCH=arm64 ;; *) BINARCH=64bit; GOARCH=amd64; GITLEAKS_ARCH=x64 ;; esac \
     && curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-${BINARCH}.tar.gz" -o /tmp/trivy.tgz \
     && tar -xzf /tmp/trivy.tgz -C /usr/local/bin trivy \

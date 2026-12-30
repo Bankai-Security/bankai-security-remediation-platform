@@ -1,5 +1,5 @@
 // Runs each scan in a machine of its own (a Railway sandbox) that is destroyed afterwards. The machine gets the code and
-// nothing else: no token, no settings, no private network. What comes back is read as untrusted data.
+// nothing else: no token, no settings, no private network, and only the scanners' own sources on the internet. What comes back is read as untrusted data.
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import type { ReadableStream } from "node:stream/web";
@@ -43,15 +43,14 @@ export async function scanInSandbox(settings: SandboxSettings, input: { archive:
   try {
     if (sandbox.networkIsolation !== "ISOLATED") throw new Error("The scan's sandbox is not isolated.");
     await sandbox.files.write("/job/repo.tar.gz", () => Readable.toWeb(createReadStream(archive)) as ReadableStream<Uint8Array>);
-    // `timeout` also ends the scan when this backend stops and nobody waits for it any more.
-    const scan = `timeout -s KILL ${SCAN_MINUTES * 60} node /app/dist/modules/schrift/core/scan-job.js ${repo} ${commitSha} /job/repo.tar.gz /tmp/result.json`;
-    const run = await sandbox.exec(`if [ "$(id -u)" = 0 ]; then exec su -s /bin/sh bankai -c '${scan}'; else exec ${scan}; fi`, {
+    // The guard limits the network first. It also ends the scan when this backend stops and nobody waits for it any more.
+    const run = await sandbox.exec(`exec node /app/dist/modules/schrift/core/scan-guard.js ${SCAN_MINUTES * 60} ${repo} ${commitSha} /job/repo.tar.gz /tmp/result.json`, {
       cwd: "/app", timeoutSec: SCAN_MINUTES * 60 + 30, maxOutputBytes: 64 * 1024,
     });
     if (run.exitCode !== 0) throw new Error(run.timedOut || run.exitCode === 137 ? `The scan was stopped. It used too much memory or more than ${SCAN_MINUTES} minutes.` : `The scan failed in its sandbox (exit ${run.exitCode}). ${run.stderr.trim().slice(-800)}`);
     const { size } = await sandbox.files.stat("/tmp/result.json");
     if (size > MAX_RESULT_BYTES) throw new Error("The scan's result is too large.");
-    return readResult(await sandbox.files.read("/tmp/result.json", { length: MAX_RESULT_BYTES }), commitSha);
+    return withRefused(readResult(await sandbox.files.read("/tmp/result.json", { length: MAX_RESULT_BYTES }), commitSha), run.stdout);
   } finally {
     // It also destroys itself after five idle minutes.
     await sandbox.destroy().catch((err: unknown) => logger.error({ err, sandboxId: sandbox.id }, "Could not destroy a scan's sandbox"));
@@ -110,6 +109,24 @@ function resultSchema(commitSha: string) {
     // A profile in an unexpected form is left out. It never fails the scan.
     profile: repoProfileSchema.optional().catch(undefined),
   });
+}
+
+const refusedSchema = z.object({ refused: z.record(z.string(), z.array(z.string().regex(/^[a-z0-9. -]+$/).max(253)).max(20)) });
+
+/** Notes on each scanner which hosts it was refused. It comes from the guard, which the scan cannot change. */
+export function withRefused(scan: RepositoryScan, guardOutput: string): RepositoryScan {
+  let refused: Record<string, string[]>;
+  try { refused = refusedSchema.parse(JSON.parse(guardOutput)).refused; } catch { throw new Error("The scan's guard gave no report about the network."); }
+  if (Object.keys(refused).length) logger.warn({ refused }, "A scan was refused hosts that it asked for");
+  return {
+    ...scan,
+    scanners: scan.scanners.map((run) => {
+      const hosts = Object.hasOwn(refused, run.scanner) ? refused[run.scanner]! : [];
+      if (!hosts.length) return run;
+      const reason = `Bankai's scans may not reach ${hosts.slice(0, 5).join(", ")}${hosts.length > 5 ? ` and ${hosts.length - 5} more` : ""}, so what is only there was not checked.`;
+      return { ...run, unreached: hosts, reason: [run.reason, reason].filter(Boolean).join(" ") };
+    }),
+  };
 }
 
 /** Only the known fields, for this commit. Whether the scan is complete is decided here, not in the sandbox. */

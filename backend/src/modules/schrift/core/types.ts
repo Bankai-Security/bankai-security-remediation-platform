@@ -19,6 +19,8 @@ export interface ScannerRun {
   settings?: string;
   startedAt?: string;
   durationMs?: number;
+  /** Hosts it asked for that a scan may not reach; see couldNotReach. */
+  unreached?: string[];
 }
 
 export interface RepositoryScan {
