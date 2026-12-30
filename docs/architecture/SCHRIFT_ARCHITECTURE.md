@@ -108,6 +108,15 @@ ZAP is pinned to one exact image and runs on the app's closed network, so it can
 
 `npm run test:runner` tries it with made-up apps, one of them hostile. It changes the firewall and needs root, so only the `app-runner` job on GitHub runs it.
 
+### Routes from the app's own description
+
+Before the tests, `spec.py` looks for OpenAPI and Swagger descriptions, as JSON or YAML: files in the app's folder, and the usual addresses of the running app. It runs in Schemathesis's image, because that can read YAML.
+
+- A description can be old or about another app. A route that only a description names is tested when it answers unlike an address beside it that no app has. The others are counted as not found.
+- A route that also the code shows keeps its place in the code and gets the inputs only the description names.
+- A route from a description has no file or line, so its problems are not matched with findings.
+- The result's `described` says what was read, added and not found.
+
 ### Unexpected values with Schemathesis
 
 After ZAP, Schemathesis (also one exact image, on the same closed network) sends the routes values they do not expect, and reports server errors. Bankai describes the routes to it from the profile, with every input as optional text.

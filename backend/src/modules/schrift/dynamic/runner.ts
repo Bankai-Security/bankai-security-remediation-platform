@@ -2,12 +2,13 @@
 // afterwards. Their code is hostile until shown otherwise. An app's own container has no way out of its network; during an
 // install, only the package registries can be reached. Before any of its code runs, the runner tries both networks itself.
 import { posix } from "node:path";
-import { ESCAPE, FAILURES, LOGIN, PROBE, PROXY, VISIT } from "./guest-scripts.js";
+import { besideAddress, readDescriptions } from "./described.js";
+import { ESCAPE, FAILURES, LOGIN, PROBE, PROXY, SPEC, VISIT } from "./guest-scripts.js";
 import type { Machine } from "./machine.js";
-import { LOGOUT, requestsFor, type TestRequest } from "./requests.js";
+import { LOGOUT, openPath, requestsFor, type Route, type TestRequest } from "./requests.js";
 import { connectionSettings, service } from "./services.js";
 import { ANSWER_LIMIT, LONG_HEADERS, openApi, problemsOf, readSchemathesis, type Failure, SCHEMATHESIS_CONFIG, SCHEMATHESIS_IMAGE, SCHEMATHESIS_VERSION } from "./schemathesis.js";
-import type { ApiRun, AppRun, AppToRun, LiveRun, LoginSetup, Problem, RunStep, TestRun } from "./types.js";
+import type { ApiRun, AppRun, AppToRun, Described, LiveRun, LoginSetup, Problem, RunStep, TestRun } from "./types.js";
 import { readReport, scanEnded, ZAP_IMAGE, ZAP_VERSION, zapPlan } from "./zap.js";
 
 /** Seconds each part may take. */
@@ -69,7 +70,7 @@ const image = (app: AppToRun) => `${app.ecosystem}:${app.version}`;
 async function prepare(machine: Machine, { archive, apps, test }: { archive: string; apps: AppToRun[]; test: boolean }): Promise<void> {
   await must(machine, "mkdir -p /job/bankai && for i in $(seq 30); do docker info >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1", 60, "The machine has no working Docker.");
   await machine.upload("/job/repo.tar.gz", archive);
-  for (const [name, text] of Object.entries({ "proxy.js": PROXY, "escape.js": ESCAPE, "probe.js": PROBE, "visit.js": VISIT, "login.js": LOGIN, "failures.js": FAILURES, firewall: FIREWALL })) await machine.write(`/job/bankai/${name}`, text);
+  for (const [name, text] of Object.entries({ "proxy.js": PROXY, "escape.js": ESCAPE, "probe.js": PROBE, "visit.js": VISIT, "login.js": LOGIN, "failures.js": FAILURES, "spec.py": SPEC, firewall: FIREWALL })) await machine.write(`/job/bankai/${name}`, text);
   await must(machine, "chmod -R a+rX /job/bankai && nft -f /job/bankai/firewall && nft list table inet bankai", 20, "The machine's firewall could not be set.");
   await must(machine, "docker network create --label bankai bankai-out", 30, "The machine's network could not be set.");
   const images = new Set([HELPER, ...(test && apps.some(canRun) ? [ZAP_IMAGE, SCHEMATHESIS_IMAGE] : []), ...apps.filter(canRun).flatMap((app) => [image(app), ...app.services.flatMap((name) => service(name)?.image ?? [])])]);
@@ -87,11 +88,11 @@ async function runApp(machine: Machine, app: AppToRun, wantsTest: boolean, limit
   const report = { root: app.root, ecosystem: app.ecosystem, version: app.version, filledIn: Object.keys(filled).sort() };
   try {
     const { httpStatus, log } = await installAndStart(machine, app, filled, limits, left);
-    const { test, api } = wantsTest ? await testApp(machine, app, Math.min(limits.test, left()), () => Math.min(limits.api, left())) : { test: null, api: null };
-    return { ...report, outcome: "ran", step: null, reason: null, httpStatus, log, test, api, seconds: seconds(began) };
+    const tested = wantsTest ? await testApp(machine, app, Math.min(limits.test, left()), () => Math.min(limits.api, left())) : { test: null, api: null, described: null };
+    return { ...report, outcome: "ran", step: null, reason: null, httpStatus, log, ...tested, seconds: seconds(began) };
   } catch (error) {
     if (!(error instanceof CouldNotTest)) throw error;
-    return { ...report, outcome: "could_not_test", step: error.step, reason: error.message, httpStatus: null, log: error.log, test: null, api: null, seconds: seconds(began) };
+    return { ...report, outcome: "could_not_test", step: error.step, reason: error.message, httpStatus: null, log: error.log, test: null, api: null, described: null, seconds: seconds(began) };
   } finally {
     await stop(machine);
   }
@@ -292,6 +293,47 @@ function reached(app: AppToRun, requests: TestRequest[], statuses: Array<number 
   return { answered: which((codes) => codes.some((code) => code < 500)), behindLogin: which((codes) => codes.every(refused)), failing: which((codes) => codes.every((code) => code >= 500)) };
 }
 
+/** The candidates that the running app has. At least one request must get another answer there than at an address that no app has. */
+async function confirm(machine: Machine, app: AppToRun, candidates: Route[][], session: Session): Promise<Map<Route[], Route>> {
+  const flat = candidates.flat();
+  const requests = requestsFor(flat).filter((request) => request.route !== null && !LOGOUT.test(request.path));
+  if (!requests.length) return new Map();
+  const beside = new Map<string, TestRequest>();
+  const keyOf = (request: TestRequest) => { const { method, path } = flat[request.route!]!; return JSON.stringify([method, besideAddress(path), request.headers, request.body]); };
+  for (const request of requests) beside.set(keyOf(request), { ...request, path: besideAddress(flat[request.route!]!.path), route: null });
+  const controls = [...beside.keys()];
+  // The addresses that do not exist come first, so that nothing there depends on what the others changed.
+  const statuses = await visit(machine, app, [...beside.values(), ...requests], session);
+  const there = new Set(requests.flatMap((request, index) => {
+    const [status, other] = [statuses[controls.length + index], statuses[controls.indexOf(keyOf(request))]];
+    return status != null && other != null && status !== 404 && status !== 405 && status !== other ? [request.route!] : [];
+  }));
+  const found = new Map<Route[], Route>();
+  for (const candidate of candidates) {
+    const route = candidate.find((item) => there.has(flat.indexOf(item)));
+    if (route) found.set(candidate, route);
+  }
+  return found;
+}
+
+/** Adds the routes of the app's own OpenAPI description that the running app really has. */
+async function withDescribed(machine: Machine, app: AppToRun): Promise<{ app: AppToRun; described: Described | null }> {
+  const { output } = await machine.run(`timeout -s KILL 60 docker run --rm ${HELPERS} --memory 1g --network bankai-app -v /job/app/repo:/repo:ro --entrypoint python ${SCHEMATHESIS_IMAGE} /bankai/spec.py ${quote(posix.join("/repo", app.root))} app ${app.port} 2>/dev/null`, 90);
+  const found = readDescriptions(json(output), app.routes);
+  if (!found || (!found.from.length && !found.unreadable.length)) return { app, described: null };
+  const confirmed = await confirm(machine, app, found.candidates, {});
+  // An app that asks for a login everywhere shows its addresses only after one.
+  const hidden = found.candidates.filter((candidate) => !confirmed.has(candidate));
+  if (app.login && hidden.length) {
+    const early = await signIn(machine, app, app.login);
+    if ("session" in early) for (const [candidate, route] of await confirm(machine, app, hidden, early.session)) confirmed.set(candidate, route);
+  }
+  // Two descriptions can lead to the same address.
+  const added = [...new Map([...confirmed.values()].map((route) => [`${route.method} ${openPath(route.path).path}`, route])).values()];
+  const { from, unreadable, cut } = found;
+  return { app: { ...app, routes: [...found.routes, ...added] }, described: { from, unreadable, added: added.length, unconfirmed: found.candidates.length - confirmed.size, cut } };
+}
+
 /** `crashed`: those of the opened routes that answer with a server error, not with a refusal, when nobody is logged in. */
 interface Explored { requests: TestRequest[]; session: Session; opened: number[]; crashed: number[]; loginProblem: string | null; seen: ReturnType<typeof reached>; login: TestRun["login"]; routes: TestRun["routes"] }
 
@@ -369,19 +411,21 @@ const STOPPED = "The app stopped during the test.";
 const LOGIN_ENDED = "The login ended during the test, so what is behind it was tested only in part.";
 
 /** Attacks the running app with ZAP, and then sends its routes unexpected values with Schemathesis. */
-async function testApp(machine: Machine, app: AppToRun, limit: number, apiLimit: () => number): Promise<{ test: TestRun; api: ApiRun }> {
+async function testApp(machine: Machine, approved: AppToRun, limit: number, apiLimit: () => number): Promise<{ test: TestRun; api: ApiRun; described: Described | null }> {
   const began = Date.now();
   await must(machine, "mkdir -p /job/app/zap /job/app/api && chown -R 1000:1000 /job/app/zap /job/app/api", 20, "The tests' folders could not be made.");
   if (limit < 180) {
     const none = { version: "", status: "failed" as const, reason: OUT_OF_TIME, problems: [] };
     return {
-      test: { ...none, tool: "zap", version: ZAP_VERSION, routes: { known: app.routes.length, answered: 0, behindLogin: 0, failing: 0 }, login: null },
-      api: { ...none, tool: "schemathesis", version: SCHEMATHESIS_VERSION, routes: { known: app.routes.length, tested: 0 } },
+      described: null,
+      test: { ...none, tool: "zap", version: ZAP_VERSION, routes: { known: approved.routes.length, answered: 0, behindLogin: 0, failing: 0 }, login: null },
+      api: { ...none, tool: "schemathesis", version: SCHEMATHESIS_VERSION, routes: { known: approved.routes.length, tested: 0 } },
     };
   }
+  const { app, described } = await withDescribed(machine, approved);
   const explored = await explore(machine, app);
   const test = await attack(machine, app, explored, limit - seconds(began));
-  return { test, api: await sendUnexpected(machine, app, explored, apiLimit()) };
+  return { test, api: await sendUnexpected(machine, app, explored, apiLimit()), described };
 }
 
 /** A test that does not finish says so, and keeps what it found until then. */

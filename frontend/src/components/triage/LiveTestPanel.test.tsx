@@ -157,3 +157,10 @@ it('keeps the last result when a later test failed, and says so', async () => {
   expect(screen.getByText('Tested')).toBeTruthy();
   expect(button().disabled).toBe(false);
 });
+
+it("says what the app's own description added, and what it could not find or read", async () => {
+  const described = { from: ['docs/openapi.yaml'], unreadable: ['swagger.json'], added: 2, unconfirmed: 1, cut: false };
+  await show({ lastResult: done({ ...tested(), described }) });
+  const line = screen.getByText(/The app describes its routes/);
+  expect(line.textContent).toBe('The app describes its routes in docs/openapi.yaml. It added 2 routes that the code did not show. 1 route in it could not be found in the running app, and was not tested. Bankai could not read swagger.json.');
+});
