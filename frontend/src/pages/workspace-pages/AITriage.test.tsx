@@ -58,7 +58,7 @@ it('keeps static and dynamic findings in separate lists', async () => {
   const live = screen.getByRole('tabpanel', { name: /Dynamic/ });
   expect(within(live).getByText('Title of live-one')).toBeTruthy();
   expect(within(live).queryByText('Title of code-one')).toBeNull();
-  expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Dynamic 1' }));
+  expect(document.activeElement).toBe(await screen.findByRole('tab', { name: 'Dynamic 1' }));
 });
 
 it('assigns only what was selected in the list on screen', async () => {
@@ -107,4 +107,22 @@ it('opens the finding behind a live problem, and shows there what was seen in th
   fireEvent.click(await screen.findByRole('button', { name: 'Title of code-one', hidden: true }));
   expect(await screen.findByText('SEEN IN THE RUNNING APP')).toBeTruthy();
   expect(screen.getByText(/Likely the cause. Same route./)).toBeTruthy();
+});
+
+it('shows no number for dynamic problems until the live tests are loaded, or when they cannot be', async () => {
+  let answer!: (value: object) => void, fail!: (reason: Error) => void;
+  getLiveTests.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+  const { unmount } = show();
+  expect(await screen.findByRole('tab', { name: 'Static 2' })).toBeTruthy();
+  expect(screen.getByRole('tab', { name: 'Dynamic' })).toBeTruthy();
+  answer({ repository: null, scannedCommit: null, approved: null, latest: null, lastResult: null, left: 20, monthly: 20 });
+  expect(await screen.findByRole('tab', { name: 'Dynamic 0' })).toBeTruthy();
+  unmount();
+
+  getLiveTests.mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }));
+  show('/?type=dynamic');
+  await screen.findByRole('tab', { name: 'Static 2' });
+  fail(new Error('down'));
+  expect(await screen.findByText(/Could not load the live tests/)).toBeTruthy();
+  expect(screen.getByRole('tab', { name: 'Dynamic' })).toBeTruthy();
 });
