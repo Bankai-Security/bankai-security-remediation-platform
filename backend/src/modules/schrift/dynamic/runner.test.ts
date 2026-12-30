@@ -4,7 +4,7 @@ import { connectionSettings } from "./services.js";
 import type { AppToRun } from "./types.js";
 import { ZAP_IMAGE } from "./zap.js";
 
-const app = (extra: Partial<AppToRun> = {}): AppToRun => ({ root: ".", ecosystem: "node", version: "22", install: "npm ci", build: null, start: "npm start", port: 3000, services: [], notAllowed: [], settings: [], reads: [], routes: [], ...extra });
+const app = (extra: Partial<AppToRun> = {}): AppToRun => ({ root: ".", ecosystem: "node", version: "22", install: "npm ci", build: null, start: "npm start", port: 3000, services: [], notAllowed: [], settings: [], reads: [], routes: [], login: null, ...extra });
 const CLOSED = JSON.stringify({ networks: 1, reached: [] });
 
 let commands: string[];
@@ -157,6 +157,36 @@ describe("testing an app with ZAP", () => {
     expect((await test({ routes: [route("/a")], notAllowed: ["MySQL"] })).test).toMatchObject({ status: "partial", reason: expect.stringContaining("uses MySQL"), routes: { answered: 1 } });
     answers = [finished, alive, visit("[200,500]")];
     expect((await test({ routes: [route("/a")] })).test).toMatchObject({ status: "partial", reason: expect.stringContaining("None of the known routes"), routes: { answered: 0, failing: 1 } });
+  });
+
+  describe("with a login", () => {
+    const setup = { path: "/login", format: "json" as const, fields: [{ name: "user", value: "u" }, { name: "password", value: "p" }], passwordField: "password", signup: { path: "/signup", fields: [] } };
+    const routes = [route("/open"), route("/mine"), route("/logout")];
+    /** The visits answer in this order; the last one repeats. */
+    const visits = (...outputs: string[]) => { let next = 0; answers.push([/visit\.js/, { get output() { return outputs[Math.min(next++, outputs.length - 1)]!; } }]); };
+    const signedIn: [RegExp, { output: string }] = [/login\.js/, { output: JSON.stringify({ ok: true, signup: 201, login: 200, headers: { Cookie: "a=1; s=secret-session", "X-Other": "no" } }) }];
+
+    it("signs in, tells ZAP, and says what it opened", async () => {
+      answers = [finished, alive, signedIn];
+      report = JSON.stringify({ site: [{ alerts: [{ pluginid: "40012", alert: "XSS", riskcode: "3", confidence: "2", instances: [{ uri: "http://app:3000/mine", method: "GET", param: "q", attack: "x", evidence: "id secret-session" }] }] }] });
+      visits("[200,200,401,302]", "[200,200,200]", "[200]");
+      const { test: result } = await test({ routes, login: setup });
+      expect(result).toMatchObject({ status: "complete", login: { ok: true, opened: 1 }, routes: { known: 3, answered: 2, behindLogin: 0 } });
+      const plan = files["/job/app/zap/plan.yaml"]!;
+      expect(plan).toContain('"matchString":"Cookie"');
+      expect(plan).not.toContain("X-Other");
+      expect(plan).not.toContain("http://app:3000/logout");
+      expect(result!.problems).toMatchObject([{ evidence: "id [session]" }]);
+    });
+
+    it("is not complete when the login failed or ended", async () => {
+      answers = [finished, alive, [/login\.js/, { output: JSON.stringify({ ok: false, why: "refused", signup: 400, login: 401 }) }]];
+      visits("[200,200,401,302]");
+      expect((await test({ routes, login: setup })).test).toMatchObject({ status: "partial", login: { ok: false, opened: 0 }, reason: expect.stringMatching(/could not log in.*answered 401.*sign-up answered 400/) });
+      answers = [finished, alive, signedIn];
+      visits("[200,200,401,302]", "[200,200,200]", "[401]");
+      expect((await test({ routes, login: setup })).test).toMatchObject({ status: "partial", reason: expect.stringContaining("login ended") });
+    });
   });
 
   it("does not start a test it has no time for, and tests nothing that did not run", async () => {

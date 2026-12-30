@@ -23,7 +23,10 @@ describe("ZAP's plan", () => {
   it("stays on the app, and follows links only when no route is known", () => {
     const plan = (routes: Route[], services: string[] = []) => JSON.parse(zapPlan("http://app:3000", requestsFor(routes), services, 4));
     const { env, jobs } = plan([route("GET", "/a")], ["MySQL", "Redis"]);
-    expect(env.contexts).toEqual([{ name: "app", urls: ["http://app:3000"], includePaths: ["http://app:3000.*"] }]);
+    expect(env.contexts).toEqual([{ name: "app", urls: ["http://app:3000"], includePaths: ["http://app:3000.*"], excludePaths: [] }]);
+    const signedIn = zapPlan("http://app:3000", requestsFor([]), [], 4, { Authorization: "Bearer x" });
+    expect(JSON.parse(signedIn).jobs[0]).toMatchObject({ type: "replacer", rules: [{ matchType: "req_header", matchString: "Authorization", replacementString: "Bearer x" }] });
+    expect(signedIn).toContain("(out|off)");
     expect(jobs.map((job: { type: string }) => job.type)).not.toContain("spider");
     expect(JSON.stringify(jobs)).toContain('"id":40019');
     expect(plan([]).jobs.map((job: { type: string }) => job.type)).toContain("spider");

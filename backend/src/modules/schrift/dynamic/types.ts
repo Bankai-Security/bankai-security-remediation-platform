@@ -22,6 +22,17 @@ export interface AppToRun {
   reads: string[];
   /** Addresses from the profile. They only become requests to the app itself. */
   routes: Route[];
+  login: LoginSetup | null;
+}
+
+/** How to sign in with a made-up account that a person entered. The app starts empty, so most need the sign-up first. */
+export interface LoginSetup {
+  path: string;
+  format: "json" | "form";
+  fields: Array<{ name: string; value: string }>;
+  /** Which of the fields is the password. */
+  passwordField: string;
+  signup: { path: string; /** Sent beside the login's own fields. */ fields: Array<{ name: string; value: string }> } | null;
 }
 
 export type RunStep = "prepare" | "services" | "install" | "build" | "start";
@@ -53,9 +64,12 @@ export interface TestRun {
   /** "complete" means that ZAP finished, not that the app is safe. "partial" and "failed" always have a reason. */
   status: "complete" | "partial" | "failed";
   reason: string | null;
-  /** How much of the app was reached: routes known from the code, those that answered, those that asked for a login, and those that
+  /** How much of the app was reached: routes known from the code, those that answered, those that asked for a login
+   *  (also after logging in, when there is one), and those that
    *  gave nothing but server errors. The last kind does not count as answered. */
   routes: { known: number; answered: number; behindLogin: number; failing: number };
+  /** Null when no login was set up. `opened`: routes that asked for a login, and answered once Bankai had logged in. */
+  login: { ok: boolean; opened: number } | null;
   problems: Problem[];
 }
 

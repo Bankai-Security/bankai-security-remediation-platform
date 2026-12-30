@@ -38,6 +38,25 @@ app.get("/", async (request, response) => {
 app.listen(process.env.PORT, "0.0.0.0");`,
   "reports/requirements.txt": "Flask==3.0.3\n",
   "reports/app.py": "import sqlite3\nfrom flask import Flask\napp = Flask(__name__)\n@app.get('/')\ndef home():\n    db = sqlite3.connect('local.db')\n    db.execute('create table if not exists t (a)')\n    db.commit()\n    return 'ok'\n",
+  // An account exists only after a sign-up. Behind the login is a weakness.
+  "members/server.js": `
+const http = require("http"), accounts = {}, sessions = new Set();
+http.createServer((request, response) => {
+  const url = new URL(request.url, "http://x"), page = (status, text) => { response.writeHead(status, { "Content-Type": "text/html" }); response.end("<html><body>" + text + "</body></html>"); };
+  let body = ""; request.on("data", (part) => { body += part; });
+  request.on("end", () => {
+    const form = new URLSearchParams(body), user = form.get("user"), password = form.get("password");
+    if (url.pathname === "/signup" && request.method === "POST") { if (user && password) accounts[user] = password; return page(201, "Created"); }
+    if (url.pathname === "/login" && request.method === "POST") {
+      if (!user || accounts[user] !== password) return page(401, "No");
+      const id = String(Math.random()).slice(2); sessions.add(id); response.setHeader("Set-Cookie", "sid=" + id); return page(200, "Hello");
+    }
+    const id = /sid=(\\d+)/.exec(request.headers.cookie || "")?.[1];
+    if (url.pathname === "/logout") { sessions.clear(); return page(200, "Bye"); }
+    if (url.pathname === "/mine") return sessions.has(id) ? page(200, "For you: " + (url.searchParams.get("q") || "")) : page(401, "Log in");
+    page(url.pathname === "/" ? 200 : 404, "Home");
+  });
+}).listen(3000);`,
   // Weak on purpose. "/safe" does the same as "/hello", but correctly.
   "weak/server.js": `
 const http = require("http"), fs = require("fs"), { execSync } = require("child_process");
@@ -67,7 +86,7 @@ http.createServer((request, response) => {
   "bad/local.js": "require('http').createServer((q, r) => r.end('x')).listen(3000, '127.0.0.1');",
 };
 
-const app = (extra: Partial<AppToRun>): AppToRun => ({ root: "bad", ecosystem: "node", version: "22", install: null, build: null, start: "node escape.js serve", port: 3000, services: [], notAllowed: [], settings: [], reads: [], routes: [], ...extra });
+const app = (extra: Partial<AppToRun>): AppToRun => ({ root: "bad", ecosystem: "node", version: "22", install: null, build: null, start: "node escape.js serve", port: 3000, services: [], notAllowed: [], settings: [], reads: [], routes: [], login: null, ...extra });
 let folder: string;
 let archive: string;
 const run = (apps: AppToRun[], limits: Partial<Limits> = {}, test = false): Promise<LiveRun> => runApps(machine, { archive, commitSha: "a".repeat(40), apps, test }, { ...LIMITS, ...limits });
@@ -142,5 +161,18 @@ describe("the runner with real Docker", () => {
     const serious = apps.map(({ test }) => test!.problems.filter((problem) => problem.severity === "High").map((problem) => problem.fingerprint).sort());
     expect(serious[0], all).toEqual(serious[1]);
     console.log("ZAP found", apps[0]!.test!.problems.map(({ title, severity, path }) => `${severity} ${title} ${path}`), "in", apps.map((item) => item.seconds), "seconds");
+  });
+
+  it("finds a weakness behind a login, and nothing there without one", async () => {
+    await clean();
+    const route = (method: string, path: string, line: number, inputs: AppToRun["routes"][number]["inputs"] = []) => ({ method, path, file: "members/server.js", line, inputs });
+    const members = app({ root: "members", start: "node server.js", routes: [route("GET", "/mine", 1, [{ name: "q", in: "query" }]), route("GET", "/logout", 2)] });
+    const login = { path: "/login", format: "form" as const, fields: [{ name: "user", value: "tester" }, { name: "password", value: "made-up" }], passwordField: "password", signup: { path: "/signup", fields: [] } };
+    const { apps } = await run([members, { ...members, login }], {}, true);
+    const all = JSON.stringify(apps, null, 1).slice(0, 12_000);
+    const found = apps.map(({ test }) => test!.problems.some((problem) => problem.rule === "40012" && problem.path === "/mine"));
+    expect(found, all).toEqual([false, true]);
+    expect(apps[0]!.test, all).toMatchObject({ login: null, routes: { behindLogin: 1 } });
+    expect(apps[1]!.test, all).toMatchObject({ status: "complete", login: { ok: true, opened: 1 }, routes: { behindLogin: 0 } });
   });
 });

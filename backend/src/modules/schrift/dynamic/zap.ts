@@ -19,9 +19,13 @@ const RULES = [
 ];
 const DATABASE_RULES: Record<string, number> = { MySQL: 40019, PostgreSQL: 40022 };
 
-export function zapPlan(origin: string, requests: TestRequest[], services: string[], scanMinutes: number): string {
+export function zapPlan(origin: string, requests: TestRequest[], services: string[], scanMinutes: number, session: Record<string, string> = {}): string {
   const rules = [...RULES, ...services.flatMap((name) => DATABASE_RULES[name] ?? [])];
-  const jobs: object[] = [{
+  const signedIn = Object.keys(session).length > 0;
+  const jobs: object[] = [...(signedIn ? [{
+    type: "replacer", parameters: { deleteAllRules: true },
+    rules: Object.entries(session).map(([name, value]) => ({ description: name, matchType: "req_header", matchString: name, matchRegex: false, replacementString: value })),
+  }] : []), {
     type: "requestor",
     requests: requests.map(({ method, path, headers, body }) => ({ url: `${origin}${path}`, method, headers: Object.entries(headers).map(([name, value]) => `${name}: ${value}`), data: body })),
   }];
@@ -34,7 +38,7 @@ export function zapPlan(origin: string, requests: TestRequest[], services: strin
     { type: "report", parameters: { template: "traditional-json", reportDir: "/zap/wrk", reportFile: "report.json" } },
   );
   // JSON is also YAML, which is what ZAP reads.
-  return JSON.stringify({ env: { contexts: [{ name: "app", urls: [origin], includePaths: [`${origin.replaceAll(".", "\\.")}.*`] }], parameters: { failOnError: false, progressToStdout: true } }, jobs });
+  return JSON.stringify({ env: { contexts: [{ name: "app", urls: [origin], includePaths: [`${origin.replaceAll(".", "\\.")}.*`], excludePaths: signedIn ? [".*(?i)(log|sign)[-_]?(out|off)\\b.*"] : [] }], parameters: { failOnError: false, progressToStdout: true } }, jobs });
 }
 
 /** Whether the attack part ran to its end, from ZAP's own log. */

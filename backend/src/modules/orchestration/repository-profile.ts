@@ -8,6 +8,17 @@ import { OFFERED_VERSIONS, PROFILER_VERSION, repoProfileSchema, type ProfiledApp
 /** One line, so that it is what the person saw. */
 const command = z.string().trim().max(300).regex(/^[^\u0000-\u001f\u007f]*$/, "Must be a single line").transform((text) => text || null).nullable();
 
+const address = z.string().trim().max(300).regex(/^\/[\x21-\x7e]*$/, "Must start with / and have no spaces");
+const field = z.object({ name: z.string().trim().min(1).max(100).regex(/^[^\u0000-\u001f\u007f]*$/), value: z.string().max(500).regex(/^[^\u0000-\u001f\u007f]*$/, "Must be a single line") });
+/** A made-up account for the test. Every member of the project can read it. */
+const loginSchema = z.object({
+  path: address,
+  format: z.enum(["json", "form"]),
+  fields: z.array(field).min(1).max(10),
+  passwordField: z.string().min(1).max(100),
+  signup: z.object({ path: address, fields: z.array(field).max(20) }).nullable(),
+}).refine((login) => login.fields.some((item) => item.name === login.passwordField), "Needs a password field");
+
 export const approvedAppSchema = z.object({
   root: z.string().min(1).max(300),
   ecosystem: z.enum(["node", "python"]),
@@ -22,6 +33,7 @@ export const approvedAppSchema = z.object({
   services: z.array(z.string().max(300)).max(20),
   /** Made-up values for a test run. Every member of the project can read them. */
   settings: z.array(z.object({ name: z.string().min(1).max(300), value: z.string().min(1).max(500).regex(/^[^\u0000-\u001f\u007f]*$/, "Must be a single line") })).max(200).default([]),
+  login: loginSchema.nullable().default(null),
 });
 export const approvalSchema = z.object({ profileId: z.uuid(), apps: z.array(approvedAppSchema).max(50) });
 export type ApprovedApp = z.infer<typeof approvedAppSchema>;
@@ -102,6 +114,7 @@ export function approvalProblem(profile: RepoProfile, apps: ApprovedApp[]): stri
     if (unread) return `${unread} is not a setting of ${app.root}, or is listed twice.`;
     const real = app.settings.find((setting) => REAL_SECRET.test(setting.value));
     if (real) return `The value of ${real.name} looks like a real secret. Use a made-up value.`;
+    if ([...app.login?.fields ?? [], ...app.login?.signup?.fields ?? []].some((item) => REAL_SECRET.test(item.value))) return "The test account holds something that looks like a real secret. Use made-up values.";
   }
   return null;
 }

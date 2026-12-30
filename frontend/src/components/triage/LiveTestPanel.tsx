@@ -120,7 +120,11 @@ function AppResult({ app }: { app: LiveAppRun }) {
       {test && test.status !== 'failed' && (
         <p className="live-test-reach">
           {test.routes.known === 0 ? 'No routes were known from the code, so ZAP followed links only.' : `${test.routes.answered} of ${test.routes.known} known routes answered.`}
-          {test.routes.behindLogin > 0 && ` ${test.routes.behindLogin} asked for a login, so what is behind it was not tested.`}
+          {test.login?.ok && ` Bankai logged in, which opened ${test.login.opened} ${test.login.opened === 1 ? 'route' : 'routes'}.`}
+          {test.routes.behindLogin > 0 && (test.login?.ok
+            ? ` ${test.routes.behindLogin} refused the test account, so what is behind ${test.routes.behindLogin === 1 ? 'it' : 'them'} was not tested.`
+            : ` ${test.routes.behindLogin} asked for a login, so what is behind it was not tested.`)}
+          {test.routes.behindLogin > 0 && !test.login && ' You can add a test account in Settings under “How it runs”.'}
           {(test.routes.failing ?? 0) > 0 && ` ${test.routes.failing} returned only server errors, so ${test.routes.failing === 1 ? 'it was' : 'they were'} probably not really tested.`}
         </p>
       )}

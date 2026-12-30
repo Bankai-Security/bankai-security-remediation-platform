@@ -41,4 +41,4 @@ Timers in the worker deliver evidence every 15 seconds, and check deadlines and 
 
 ## Not built
 
-Interactive scanning, matching static with dynamic findings, policy rules, security immunity, the dependency graph and Soul King do not exist. No part of Bankai pretends to have them. Dynamic scanning is limited to testing an approved app with ZAP, without a login, when a person starts it.
+Interactive scanning, matching static with dynamic findings, policy rules, security immunity, the dependency graph and Soul King do not exist. No part of Bankai pretends to have them. Dynamic scanning is limited to testing an approved app with ZAP, with a made-up test account when one was approved, when a person starts it.

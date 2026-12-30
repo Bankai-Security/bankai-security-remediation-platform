@@ -15,7 +15,7 @@ const answer = (apps: api.ProfiledApp[], extra: Partial<api.RepositoryProfileRes
   repository: 'acme/shop', scannedCommit: 'a'.repeat(40), suggested: [], versions: { node: ['22', '24', '20'], python: ['3.12', '3.9'] },
   current: { id: 'p1', commitSha: 'a'.repeat(40), createdAt: '', approval, profile: { version: 1, monorepo: false, incomplete: null, apps } }, ...extra,
 });
-const approved: api.ApprovedApp = { root: '.', ecosystem: 'node', install: 'npm ci', build: null, start: 'node server.js', test: null, port: 3000, version: '22', services: ['Redis'], settings: [] };
+const approved: api.ApprovedApp = { root: '.', ecosystem: 'node', install: 'npm ci', build: null, start: 'node server.js', test: null, port: 3000, version: '22', services: ['Redis'], settings: [], login: null };
 const get = vi.spyOn(api, 'getRepositoryProfile');
 const put = vi.spyOn(api, 'approveRepositoryProfile');
 const show = (role: api.ProjectRole = 'owner') => render(<RepositoryProfile projectId="p" role={role} />);
@@ -65,6 +65,26 @@ describe('RepositoryProfile', () => {
     await user.click(screen.getByRole('button', { name: 'Approve for this commit' }));
     expect(put.mock.calls[0]![2]).toMatchObject([{ version: '20', settings: [{ name: 'DB_HOST', value: 'database' }] }]);
     expect(await screen.findByText('Node.js 20')).toBeInTheDocument();
+  });
+
+  it('suggests the login it found, and sends it only when switched on', async () => {
+    const post = (path: string, inputs: string[]) => ({ method: 'POST', path, file: 'a.js', line: 1, mounted: true, inputs: inputs.map((name) => ({ name, in: 'body' as const })) });
+    get.mockResolvedValue(answer([app({ routes: [post('/auth/login', ['username', 'pass']), post('/auth/register', ['username'])] })]));
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Review and approve' }));
+    expect(screen.queryByLabelText('Login address')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: /Log in with a test account/ }));
+    expect(screen.getByLabelText('Login address')).toHaveValue('/auth/login');
+    await user.type(screen.getByLabelText('Test password'), 'made-up');
+    await user.click(screen.getByRole('checkbox', { name: /Create the account first/ }));
+    expect(screen.getByLabelText('Sign-up address')).toHaveValue('/auth/register');
+    await user.type(screen.getByLabelText(/Other sign-up fields/), 'name=Test=1');
+    await user.click(screen.getByRole('button', { name: 'Approve for this commit' }));
+    expect(put.mock.calls[0]![2]).toMatchObject([{ login: {
+      path: '/auth/login', format: 'json', passwordField: 'pass', fields: [{ name: 'username', value: 'bankai-test@example.com' }, { name: 'pass', value: 'made-up' }],
+      signup: { path: '/auth/register', fields: [{ name: 'name', value: 'Test=1' }] },
+    } }]);
   });
 
   it('says when no version fits, leaves that app out, and makes the person choose', async () => {
