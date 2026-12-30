@@ -14,7 +14,7 @@ const messageOf = (reason: unknown, fallback: string) => (reason instanceof ApiE
 type OpenFinding = (id: string) => (() => void) | null;
 
 /** Starts a live test and shows what the last one found. Its results are not findings: they make no tickets. */
-export default function LiveTestPanel({ projectId, role, onResult, openFinding }: { projectId: string; role: ProjectRole | undefined; onResult: (test: LiveTest | null) => void; openFinding: OpenFinding }) {
+export default function LiveTestPanel({ projectId, role, onResult, openFinding }: { projectId: string; role: ProjectRole | undefined; onResult: (test: LiveTest | null | undefined) => void; openFinding: OpenFinding }) {
   const [data, setData] = useState<LiveTestsResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
@@ -36,7 +36,9 @@ export default function LiveTestPanel({ projectId, role, onResult, openFinding }
   }, [running, load]);
 
   const result = data?.lastResult ?? null;
-  useEffect(() => { onResult(result); return () => onResult(null); }, [onResult, result]);
+  const loaded = data !== null;
+  // Until the tests are loaded, nobody knows whether there is a result.
+  useEffect(() => { onResult(loaded ? result : undefined); return () => onResult(undefined); }, [onResult, loaded, result]);
 
   const start = async () => {
     if (!data?.approved) return;
@@ -61,7 +63,7 @@ export default function LiveTestPanel({ projectId, role, onResult, openFinding }
       <div className="ws-header-row">
         <div className="triage-panel-intro">
           <h3 id="live-test-title" className="triage-panel-title">Found in the running app</h3>
-          <p className="triage-panel-hint">Bankai starts the approved app in a sandbox without internet access opens its pages in a browser and attacks it with ZAP. Then Schemathesis sends its routes values they do not expect. This takes up to 20 minutes.</p>
+          <p className="triage-panel-hint">Bankai starts the approved app in a sandbox without internet access, opens its pages in a browser and attacks it with ZAP. Then Schemathesis sends its routes values they do not expect. This takes up to 20 minutes.</p>
         </div>
         <button type="button" className="ws-btn ws-btn-primary" disabled={!data || running || starting || blocked !== null} onClick={() => void start()}>
           {running ? 'Test running…' : starting ? 'Starting…' : 'Run live test'}
@@ -146,6 +148,7 @@ function AppResult({ app, openFinding }: { app: LiveAppRun; openFinding: OpenFin
   const { test, api, browser } = app;
   const [label, badge] = STATUS[statusOf(app)];
   const ofRoutes = api?.problems.filter((problem) => problem.path !== ANY_ADDRESS).length ?? 0;
+  const unrecorded = test && app.trace ? test.routes.known - app.trace.routes.length : 0;
   const reason = test ? test.reason : app.reason ?? 'It was not tested.';
   return (
     <div className="live-test-app">
@@ -209,7 +212,8 @@ function AppResult({ app, openFinding }: { app: LiveAppRun; openFinding: OpenFin
           {app.trace.reason && <p className="live-test-note is-warning">{app.trace.reason}</p>}
           {app.trace.routes.length > 0 && (
             <details className="live-test-log">
-              <summary>Recorded for {app.trace.routes.length} {app.trace.routes.length === 1 ? 'route' : 'routes'}</summary>
+              <summary>Recorded for {unrecorded > 0 ? `${app.trace.routes.length} of ${test!.routes.known} known routes` : `${app.trace.routes.length} ${app.trace.routes.length === 1 ? 'route' : 'routes'}`}</summary>
+              {unrecorded > 0 && app.trace.status === 'complete' && <p>{unrecorded === 1 ? 'The other one' : `The other ${unrecorded}`} gave nothing to record. A route that answers “not found” to a made-up value is left out, for example.</p>}
               <ul className="live-test-trace">{app.trace.routes.map((route) => <li key={`${route.method} ${route.path}`}><code>{route.method} {route.path}</code> {route.files.join(', ')}</li>)}</ul>
             </details>
           )}
