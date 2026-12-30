@@ -270,7 +270,7 @@ export default function AITriage() {
           const props = { findings: byKind[key], openId, editable: canEdit(project?.myRole), busy, onOpen: openFinding, onAssign: handleMarkForJira };
           return (
             <section key={key} role="tabpanel" id={`triage-panel-${key}`} aria-labelledby={`triage-tab-${key}`} hidden={kind !== key}>
-              {key === 'static' ? <StaticFindings {...props} /> : <DynamicFindings {...props} projectId={project?.id} role={project?.myRole} onLiveResult={setLiveResult} openFinding={openLinked} />}
+              {key === 'static' ? <StaticFindings {...props} projectId={project?.id} /> : <DynamicFindings {...props} projectId={project?.id} role={project?.myRole} onLiveResult={setLiveResult} openFinding={openLinked} />}
             </section>
           );
         })
